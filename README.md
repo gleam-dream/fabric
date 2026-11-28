@@ -342,10 +342,11 @@ fn tell(
 
 <!-- prettier-ignore-end -->
 
-Only a run that ended `HandedOver` has a handover history. A run parked on an
-approval under the earlier approach and then ended with `fabric.cancel` cannot
-be continued this way in 0.3.0: an application moving from parking to handing
-over tells those in-flight cases from its own record or starts a fresh run.
+Only a run that ended `HandedOver` has a handover history;
+`fabric.handover_history` returns `NotHandedOver` for any other run. A run that
+parked on an approval and was then ended with `fabric.cancel` cannot be
+continued this way: the application tells those cases from its own record or
+starts a fresh run.
 
 A graph run takes no handover; it waits for the other system as a signal. See
 [`usage/handover`](https://github.com/gleam-dream/fabric/blob/main/examples/usage/src/usage/handover.gleam) and
