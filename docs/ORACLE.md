@@ -13,14 +13,14 @@ and [AGENTS.md](../AGENTS.md#references) lists both.
 
 ## Pin
 
-| Item         | Value                                                                                                                                        |
-| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| Oracle       | BeamWeaver fork `lostbean/beam_weaver`, commit `d0aa1f90d31c55d49be2f7b5a24224b5e18145a1`                                                    |
-| Relationship | Upstream `caudena/beam_weaver` tag `v0.1.23` (`60fdcd7`) plus four fork-only durability commits (`3c36caa`, `caaa129`, `9bd7057`, `d0aa1f9`) |
-| Pin by       | SHA only. The fork's `mix.exs` still says `0.1.23`, which differs from the Hex 0.1.23 release.                                               |
-| Toolchain    | Elixir 1.19.5 on OTP 28.5 (historical execution provenance in ADR 0011), `MIX_ENV=test`                                                      |
-| License      | Apache-2.0. No NOTICE file. The LICENSE appendix copyright line is the unfilled template.                                                    |
-| Local copy   | Read-only fork at `/code/edgar/forks/beam_weaver`; fixtures are produced from a scratch clone, never from the fork itself.                   |
+| Item         | Value                                                                                                                                                                                                                                                                                              |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Oracle       | BeamWeaver fork `lostbean/beam_weaver`, commit `d0aa1f90d31c55d49be2f7b5a24224b5e18145a1`                                                                                                                                                                                                          |
+| Relationship | Upstream `caudena/beam_weaver` tag `v0.1.23` (`60fdcd7`) plus four fork-only durability commits (`3c36caa`, `caaa129`, `9bd7057`, `d0aa1f9`)                                                                                                                                                       |
+| Pin by       | SHA only. The fork's `mix.exs` still says `0.1.23`, which differs from the Hex 0.1.23 release.                                                                                                                                                                                                     |
+| Toolchain    | Elixir 1.19.5 on OTP 28.5 (historical execution provenance in ADR 0011), `MIX_ENV=test`                                                                                                                                                                                                            |
+| License      | Apache-2.0. No NOTICE file. The LICENSE appendix copyright line is the unfilled template.                                                                                                                                                                                                          |
+| Source       | <https://github.com/lostbean/beam_weaver>; fixtures are produced from a scratch clone at the pin, never from the fork itself. Its public `master` holds upstream `60fdcd7` only: the four fork-only commits, the pin among them, are not on it, so a recapture at the pin needs them pushed first. |
 
 ## Categories
 
