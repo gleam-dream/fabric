@@ -2,6 +2,12 @@
 
 <a id="adr-0023"></a>
 
+> **Superseded in part by [ADR 0025](0025-build-an-agent-only-from-its-builder.md).**
+> The builder function this record calls `agent.build_with` is now named
+> `agent.build`, and the old `agent.build(Spec)` is removed. The
+> "`agent.build` is deprecated" point and the Compatibility section no
+> longer hold; the rest of the decision stands.
+
 Accepted by the owner's ruling (option A, "maybe we should consider
 deprecate the other one unless there is some benefit to keep them"), after a
 production deployment of Fabric 0.4.0 ran out of memory.
