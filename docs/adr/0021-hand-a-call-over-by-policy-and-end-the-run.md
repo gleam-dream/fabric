@@ -2,6 +2,11 @@
 
 <a id="adr-0021"></a>
 
+> **Superseded in part by [ADR 0026](0026-lead-with-a-fresh-follow-on-run-after-a-handover.md).**
+> A follow-on run now starts fresh, with input built from current state and
+> the decision in it. Continuing the handover history, as the "Continuing
+> elsewhere" point describes, stays for short waits.
+
 Accepted 2026-11-16 in answer to gleam-dream/fabric issue 5, whose text the
 `decisions` repository retains in
 `docs/requests/fabric-tool-outcome-that-ends-a-run.md`. An application that
