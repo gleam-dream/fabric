@@ -2,19 +2,25 @@
 //// (`policy.HandOver`): the run ends `run.HandedOver` at once, with no
 //// further model turn and no approval that could expire, and the tool
 //// never runs. The application files the call where it is decided, keyed
-//// by the action's text form (`run.action_ref_to_string`), and once the
-//// decision is recorded continues the conversation in a follow-on run:
-//// its original input is the handed-over run's history with the decision
-//// as the call's result (`input.continuation`), so the model continues
-//// from that result with no invented prompt.
+//// by the action's text form (`run.action_ref_to_string`).
+////
+//// Once the decision is recorded, possibly days later, a fresh follow-on
+//// run tells the customer: its input is built from the world as it is
+//// now, with the decision in it, and not from what the handed-over run
+//// read when it asked. Here the customer's address changed while the
+//// refund waited, and the follow-on run tells the new one.
 ////
 //// The follow-on run has the same agent and the same policy. Its context
 //// says it is the follow-on (`Telling`), and the policy denies a second
 //// refund there instead of handing it over again.
+////
+//// For a short wait the application may instead continue the handed-over
+//// conversation (`fabric.handover_history`, `input.continuation`), with
+//// the decision as the call's result. That transcript carries every read
+//// of the waiting run, which may be stale by then.
 
 import fabric
 import fabric/agent
-import fabric/input
 import fabric/model
 import fabric/policy
 import fabric/run
@@ -26,17 +32,22 @@ import gleam/result
 import gleam/string
 import gleam/time/duration
 import json/blueprint/codec
+import usage/handover/continuation
 import usage/support
 
 /// What the example shows: the call that was handed over, its action key,
-/// how the handed-over run stays, and what the follow-on run answered.
+/// how the handed-over run stays, the fresh follow-on run's transcript
+/// and answer, and the answer of a run that continued the handed-over
+/// history instead.
 pub type Shown {
   Shown(
     tool: String,
     arguments_json: String,
     key: String,
     first_run: run.Status(String),
+    follow_on_transcript: List(model.Message),
     follow_on: run.Status(String),
+    continued: run.Status(String),
   )
 }
 
@@ -49,11 +60,25 @@ fn refund_definition() -> tool.Definition(Float, String) {
   )
 }
 
-/// The agent's model: it asks for the refund, then answers from the
-/// result it is given.
+/// The agent's model: asked for a refund, it calls `refund_fee` and
+/// answers from the result it is given; asked to tell a customer, it
+/// sends what its prompt says.
 fn desk_model() -> model.Model {
-  support.calling_once("refund_fee", "{\"amount\":80.0}", fn(results) {
-    "Ana, " <> string.join(results, "; ")
+  let refund =
+    support.call_once_then("refund_fee", "{\"amount\":80.0}", fn(results) {
+      "Refund: " <> string.join(results, "; ")
+    })
+  model.new(fn(request: model.Request) {
+    case request.messages {
+      [model.UserMessage("Tell Ana at " <> news)] -> {
+        let #(address, decision) = case string.split_once(news, " that ") {
+          Ok(parts) -> parts
+          Error(Nil) -> #(news, "")
+        }
+        Ok(model.FinalAnswer("Sent to " <> address <> ": " <> decision, None))
+      }
+      _ -> refund(request)
+    }
   })
 }
 
@@ -78,16 +103,39 @@ pub fn shown() -> Shown {
   let assert Ok(#(key, arguments_json)) = file_refund(runs, desk, first)
 
   // The decision arrives later, filed under `key`; the handed-over run
-  // itself stays ended.
-  let assert Ok(action) = run.parse_action_ref(key)
+  // itself stays ended. Meanwhile Ana's address has changed.
+  let assert Ok(_action) = run.parse_action_ref(key)
+  let ana = Customer(name: "Ana", email: "ana@new.example")
+  let assert Ok(next) = tell(runs, desk, ana, "refunded 60.00")
+  let assert Ok(follow_on) = fabric.await(next, within: duration.seconds(5))
+  let assert Ok(told) = fabric.snapshot(next)
+
+  // The alternative for a short wait: continue the handed-over history.
   let assert Ok(decided) =
     tool.reconciliation(refund_definition(), Ok("refunded 60.00"))
-  let assert Ok(next) = tell(runs, desk, action.run, decided)
-  let assert Ok(follow_on) = fabric.await(next, within: duration.seconds(5))
+  let assert Ok(again) =
+    continuation.continue_handed_over(
+      runs,
+      desk,
+      handed: first,
+      deciding: Deciding,
+      following: Telling,
+      decided:,
+    )
+  let assert Ok(continued) = fabric.await(again, within: duration.seconds(5))
+
   let assert Ok(handle) = fabric.open(runs, desk, Deciding, first)
   let assert Ok(first_run) = fabric.await(handle, within: duration.seconds(0))
   let assert Ok(Nil) = store.stop(runs)
-  Shown(tool: "refund_fee", arguments_json:, key:, first_run:, follow_on:)
+  Shown(
+    tool: "refund_fee",
+    arguments_json:,
+    key:,
+    first_run:,
+    follow_on_transcript: told.transcript,
+    follow_on:,
+    continued:,
+  )
 }
 
 // snips-start: handover
@@ -133,34 +181,32 @@ fn file_refund(
   }
 }
 
-/// Once the decision is recorded: a follow-on run continues the handed-over
-/// conversation from the decision, given as the call's result.
+/// The customer as the application reads it when the decision is
+/// recorded, not as the handed-over run read it.
+pub type Customer {
+  Customer(name: String, email: String)
+}
+
+/// Once the decision is recorded: a fresh follow-on run, built from the
+/// customer as they are now, with the decision in its prompt.
 fn tell(
   runs: store.Store,
   desk: agent.Agent(Stage, String),
-  handed: run.RunId,
-  decided: String,
+  customer: Customer,
+  decision: String,
 ) -> Result(fabric.Run(Stage, String), String) {
-  use first <- result.try(
-    fabric.open(runs, desk, Deciding, handed)
-    |> result.map_error(string.inspect),
-  )
-  use snapshot <- result.try(
-    fabric.snapshot(first) |> result.map_error(string.inspect),
-  )
-  use history <- result.try(
-    fabric.handover_history(snapshot, result: decided)
-    |> result.map_error(string.inspect),
-  )
-  use follow <- result.try(
-    input.continuation(history) |> result.map_error(string.inspect),
-  )
-  fabric.start_with_input(
+  fabric.start(
     runs,
     desk,
     id: run.new_id(),
     context: Telling,
-    input: follow,
+    prompt: "Tell "
+      <> customer.name
+      <> " at "
+      <> customer.email
+      <> " that finance decided her refund: "
+      <> decision
+      <> ".",
     correlation: None,
   )
   |> result.map_error(string.inspect)
