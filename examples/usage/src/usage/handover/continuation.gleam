@@ -16,10 +16,12 @@ import gleam/string
 // snips-start: handover-continuation
 /// For a short wait: a follow-on run that continues the handed-over
 /// conversation from the decision, given as the call's result. It carries
-/// every read the handed-over run made, however old.
+/// every read the handed-over run made, however old. The caller retains
+/// `id` first; a retry after an unconfirmed start reuses it.
 pub fn continue_handed_over(
   runs: store.Store,
   desk: agent.Agent(context, answer),
+  id id: run.RunId,
   handed handed: run.RunId,
   deciding deciding: context,
   following following: context,
@@ -42,7 +44,7 @@ pub fn continue_handed_over(
   fabric.start_with_input(
     runs,
     desk,
-    id: run.new_id(),
+    id:,
     context: following,
     input: follow,
     correlation: None,

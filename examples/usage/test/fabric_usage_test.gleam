@@ -120,6 +120,16 @@ pub fn a_handed_over_call_ends_the_run_and_a_fresh_follow_on_run_tells_test() {
   shown.follow_on |> should.equal(run.Finished(run.Completed(told)))
 }
 
+pub fn each_follow_on_run_starts_under_the_id_retained_from_the_key_test() {
+  // A follow-on run's id comes from the filed key before it starts, so a
+  // retry after an unconfirmed start names the same run.
+  let shown = handover.shown()
+  shown.follow_on_id
+  |> should.equal(run.id_from_parts("told", [shown.key]))
+  shown.continued_id
+  |> should.equal(run.id_from_parts("continued", [shown.key]))
+}
+
 pub fn a_short_wait_may_continue_the_handed_over_history_test() {
   let shown = handover.shown()
   shown.continued

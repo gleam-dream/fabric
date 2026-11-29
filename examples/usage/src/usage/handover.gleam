@@ -36,17 +36,19 @@ import usage/handover/continuation
 import usage/support
 
 /// What the example shows: the call that was handed over, its action key,
-/// how the handed-over run stays, the fresh follow-on run's transcript
-/// and answer, and the answer of a run that continued the handed-over
-/// history instead.
+/// how the handed-over run stays, the fresh follow-on run's id,
+/// transcript and answer, and the id and answer of a run that continued
+/// the handed-over history instead.
 pub type Shown {
   Shown(
     tool: String,
     arguments_json: String,
     key: String,
     first_run: run.Status(String),
+    follow_on_id: run.RunId,
     follow_on_transcript: List(model.Message),
     follow_on: run.Status(String),
+    continued_id: run.RunId,
     continued: run.Status(String),
   )
 }
@@ -105,18 +107,23 @@ pub fn shown() -> Shown {
   // The decision arrives later, filed under `key`; the handed-over run
   // itself stays ended. Meanwhile Ana's address has changed.
   let assert Ok(_action) = run.parse_action_ref(key)
+  // Each follow-on run's id comes from the key before it starts, so a
+  // retry after an unconfirmed start names the same run.
+  let told_id = run.id_from_parts("told", [key])
   let ana = Customer(name: "Ana", email: "ana@new.example")
-  let assert Ok(next) = tell(runs, desk, ana, "refunded 60.00")
+  let assert Ok(next) = tell(runs, desk, told_id, ana, "refunded 60.00")
   let assert Ok(follow_on) = fabric.await(next, within: duration.seconds(5))
   let assert Ok(told) = fabric.snapshot(next)
 
   // The alternative for a short wait: continue the handed-over history.
   let assert Ok(decided) =
     tool.reconciliation(refund_definition(), Ok("refunded 60.00"))
+  let continued_id = run.id_from_parts("continued", [key])
   let assert Ok(again) =
     continuation.continue_handed_over(
       runs,
       desk,
+      id: continued_id,
       handed: first,
       deciding: Deciding,
       following: Telling,
@@ -132,8 +139,10 @@ pub fn shown() -> Shown {
     arguments_json:,
     key:,
     first_run:,
+    follow_on_id: fabric.id(next),
     follow_on_transcript: told.transcript,
     follow_on:,
+    continued_id: fabric.id(again),
     continued:,
   )
 }
@@ -188,17 +197,19 @@ pub type Customer {
 }
 
 /// Once the decision is recorded: a fresh follow-on run, built from the
-/// customer as they are now, with the decision in its prompt.
+/// customer as they are now, with the decision in its prompt. The caller
+/// retains `id` first; a retry after an unconfirmed start reuses it.
 fn tell(
   runs: store.Store,
   desk: agent.Agent(Stage, String),
+  id: run.RunId,
   customer: Customer,
   decision: String,
 ) -> Result(fabric.Run(Stage, String), String) {
   fabric.start(
     runs,
     desk,
-    id: run.new_id(),
+    id:,
     context: Telling,
     prompt: "Tell "
       <> customer.name

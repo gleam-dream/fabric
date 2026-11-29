@@ -316,17 +316,19 @@ pub type Customer {
 }
 
 /// Once the decision is recorded: a fresh follow-on run, built from the
-/// customer as they are now, with the decision in its prompt.
+/// customer as they are now, with the decision in its prompt. The caller
+/// retains `id` first; a retry after an unconfirmed start reuses it.
 fn tell(
   runs: store.Store,
   desk: agent.Agent(Stage, String),
+  id: run.RunId,
   customer: Customer,
   decision: String,
 ) -> Result(fabric.Run(Stage, String), String) {
   fabric.start(
     runs,
     desk,
-    id: run.new_id(),
+    id:,
     context: Telling,
     prompt: "Tell "
       <> customer.name
@@ -358,10 +360,12 @@ have changed meanwhile.
 ```gleam
 /// For a short wait: a follow-on run that continues the handed-over
 /// conversation from the decision, given as the call's result. It carries
-/// every read the handed-over run made, however old.
+/// every read the handed-over run made, however old. The caller retains
+/// `id` first; a retry after an unconfirmed start reuses it.
 pub fn continue_handed_over(
   runs: store.Store,
   desk: agent.Agent(context, answer),
+  id id: run.RunId,
   handed handed: run.RunId,
   deciding deciding: context,
   following following: context,
@@ -384,7 +388,7 @@ pub fn continue_handed_over(
   fabric.start_with_input(
     runs,
     desk,
-    id: run.new_id(),
+    id:,
     context: following,
     input: follow,
     correlation: None,
