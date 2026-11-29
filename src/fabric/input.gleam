@@ -57,8 +57,10 @@ pub fn new(
 /// be a tool result (`NotEndingInToolResults` otherwise); a missing result
 /// of the last turn is `UnresolvedCalls`.
 ///
-/// Prefer it for a run that carries on a conversation whose calls are now
-/// answered, such as a follow-on run after a handover. Use `new` instead
+/// Use it for a run that carries on a conversation whose calls are now
+/// answered, such as a follow-on run after a short handover; the history
+/// keeps every read of the run that made the calls, so after a long wait
+/// start a fresh run from current state instead. Use `new` instead
 /// when the application has something new to say to the model: a
 /// customer's next message, or an instruction the original run never had.
 pub fn continuation(history: List(Message)) -> Result(Input, InputError) {

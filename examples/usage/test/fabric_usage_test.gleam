@@ -1,5 +1,6 @@
 import fabric
 import fabric/budget
+import fabric/model
 import fabric/run
 import fabric/store
 import gleam/erlang/process
@@ -95,7 +96,7 @@ pub fn the_summarizer_returns_the_models_answer_test() {
   |> should.equal(Ok(run.Finished(run.Completed("A short summary."))))
 }
 
-pub fn a_handed_over_call_ends_the_run_and_a_follow_on_run_continues_test() {
+pub fn a_handed_over_call_ends_the_run_and_a_fresh_follow_on_run_tells_test() {
   let shown = handover.shown()
   shown.tool |> should.equal("refund_fee")
   shown.arguments_json |> should.equal("{\"amount\":80.0}")
@@ -104,8 +105,35 @@ pub fn a_handed_over_call_ends_the_run_and_a_follow_on_run_continues_test() {
   run.action_ref_to_string(action) |> should.equal(shown.key)
   let assert run.Finished(run.HandedOver(tool: "refund_fee", ..)) =
     shown.first_run
-  shown.follow_on
-  |> should.equal(run.Finished(run.Completed("Ana, \"refunded 60.00\"")))
+  // The follow-on run starts fresh: its transcript is its one prompt,
+  // built from the customer as read now with the decision in it, and its
+  // answer. Nothing of the handed-over run is in it.
+  let told =
+    "Sent to ana@new.example: finance decided her refund: refunded 60.00."
+  shown.follow_on_transcript
+  |> should.equal([
+    model.UserMessage(
+      "Tell Ana at ana@new.example that finance decided her refund: refunded 60.00.",
+    ),
+    model.AssistantMessage(model.AssistantTurn(told, [], None)),
+  ])
+  shown.follow_on |> should.equal(run.Finished(run.Completed(told)))
+}
+
+pub fn each_follow_on_run_starts_under_the_id_retained_from_the_key_test() {
+  // A follow-on run's id comes from the filed key before it starts, so a
+  // retry after an unconfirmed start names the same run.
+  let shown = handover.shown()
+  shown.follow_on_id
+  |> should.equal(run.id_from_parts("told", [shown.key]))
+  shown.continued_id
+  |> should.equal(run.id_from_parts("continued", [shown.key]))
+}
+
+pub fn a_short_wait_may_continue_the_handed_over_history_test() {
+  let shown = handover.shown()
+  shown.continued
+  |> should.equal(run.Finished(run.Completed("Refund: \"refunded 60.00\"")))
 }
 
 /// What the model saw after asking to pay `to` with a desk that may pay

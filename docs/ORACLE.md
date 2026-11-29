@@ -13,14 +13,14 @@ and [AGENTS.md](../AGENTS.md#references) lists both.
 
 ## Pin
 
-| Item         | Value                                                                                                                                        |
-| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| Oracle       | BeamWeaver fork `lostbean/beam_weaver`, commit `d0aa1f90d31c55d49be2f7b5a24224b5e18145a1`                                                    |
-| Relationship | Upstream `caudena/beam_weaver` tag `v0.1.23` (`60fdcd7`) plus four fork-only durability commits (`3c36caa`, `caaa129`, `9bd7057`, `d0aa1f9`) |
-| Pin by       | SHA only. The fork's `mix.exs` still says `0.1.23`, which differs from the Hex 0.1.23 release.                                               |
-| Toolchain    | Elixir 1.19.5 on OTP 28.5 (historical execution provenance in ADR 0011), `MIX_ENV=test`                                                      |
-| License      | Apache-2.0. No NOTICE file. The LICENSE appendix copyright line is the unfilled template.                                                    |
-| Local copy   | Read-only fork at `/code/edgar/forks/beam_weaver`; fixtures are produced from a scratch clone, never from the fork itself.                   |
+| Item         | Value                                                                                                                                                                                                                                                                                                      |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Oracle       | BeamWeaver `caudena/beam_weaver`, tag `v1.0.2`, commit `5df5a9a52d3d11a4d6322674e583d43828c2bb34`                                                                                                                                                                                                          |
+| Relationship | The canonical upstream repository at a public release tag. No fork commit is involved. Until [ADR 0027](adr/0027-pin-the-oracle-to-a-public-upstream-release.md) the pin was fork commit `d0aa1f9` of `lostbean/beam_weaver`, whose fork-only commits were lost; every fixture was recaptured at this pin. |
+| Pin by       | Commit SHA; the tag and the `mix.exs` version (`1.0.2`) agree with it.                                                                                                                                                                                                                                     |
+| Toolchain    | Elixir 1.19.6 on OTP 28.5.0.8 from the Nix store paths in the recorded command (Fabric's locked nixpkgs, `beam.packages.erlang_28.elixir_1_19`), `MIX_ENV=test`                                                                                                                                            |
+| License      | Apache-2.0 (`mix.exs` `licenses`, `LICENSE`). No NOTICE file. The LICENSE appendix copyright line is the unfilled template.                                                                                                                                                                                |
+| Source       | <https://github.com/caudena/beam_weaver>; fixtures are produced from a disposable scratch clone at the pin.                                                                                                                                                                                                |
 
 ## Categories
 
@@ -44,7 +44,7 @@ and [AGENTS.md](../AGENTS.md#references) lists both.
    command, the capture date, and the license note.
 3. Capture scripts that transcribe BeamWeaver test scenarios carry the notice
    "Portions derived from BeamWeaver (https://github.com/caudena/beam_weaver,
-   Apache-2.0), as of commit 60fdcd7 / fork d0aa1f9."
+   Apache-2.0), as of tag v1.0.2, commit 5df5a9a."
 4. Fixtures hold only normalized observables: transcript roles, tool call ids
    and names, tool message status and content, effect-log entries, outcome
    tags. Message UUIDs, checkpoint ids, run ids, timestamps, provider metadata,
@@ -89,9 +89,19 @@ The package tests compare the committed normalized fixtures with Fabric:
 nix develop --command gleam test
 ```
 
-For recapture, prepare and compile a disposable clone at the exact oracle pin
-in an appropriate Nix shell containing the recorded Elixir/OTP toolchain.
-Use the committed capture script from that clone:
+For recapture, clone `caudena/beam_weaver`, check out the pin, and fetch and
+compile it with `MIX_ENV=test` (`mix deps.get && mix compile`) using the
+recorded Elixir/OTP toolchain. From Fabric's root, this builds it from the
+locked nixpkgs:
+
+```sh
+nix build --no-link --print-out-paths --impure --expr \
+  'let p = (builtins.getFlake (toString ./.)).inputs.nixpkgs.legacyPackages.${builtins.currentSystem};
+   in [ p.beam.packages.erlang_28.elixir_1_19 p.beam.packages.erlang_28.erlang ]'
+```
+
+Then run the committed capture script from the clone, with that toolchain
+first on `PATH`:
 
 ```sh
 MIX_ENV=test FIXTURE_DIR=/path/to/fabric/test/oracle/fixtures \
@@ -104,11 +114,20 @@ store paths are historical provenance, not portable setup instructions. Review
 the resulting fixtures and rerun the comparisons; never repair a mismatch by
 hand-editing an expected observable.
 
-The cold-restart capture starts separate VMs over temporary SQLite storage and a
-file-backed effect log. Its preload step is necessary for the pinned oracle's
-existing-atom checkpoint decoder. Fabric's matching scenario has its own store
-and process lifecycle; equality of normalized observables does not make their
-storage guarantees identical.
+The cold-restart capture starts separate VMs over temporary SQLite storage
+(BeamWeaver's own `Checkpoint.Ecto` and its test SQLite repo) and a
+file-backed effect log. The resuming VM preloads nothing before it reads the
+checkpoint; the earlier fork pin needed every module preloaded for its
+existing-atom checkpoint decoder, and the pinned release does not. Fabric's
+matching scenario has its own store and process lifecycle; equality of
+normalized observables does not make their storage guarantees identical.
+
+The recapture at this pin changed only values the comparison excludes: the
+rejection tool message now reads "User rejected the tool call for `<tool>`
+with reason: …" (an upstream 1.0.0 change) and the final answer embeds it; a
+failing tool's error message carries the tool's own text; concurrent tool
+effects were logged in another order. The script ran without an API change
+and every compared observable is unchanged.
 
 ## Comparison limits
 
@@ -144,6 +163,8 @@ storage guarantees identical.
 
 [ADR 0011](adr/0011-limit-oracle-evidence-and-reject-upstream-hazards.md)
 records the capture history, measured correspondence and upstream hazards.
+[ADR 0027](adr/0027-pin-the-oracle-to-a-public-upstream-release.md) records
+the re-pin from the lost fork commit to the public upstream release.
 [ADR 0002](adr/0002-retain-agent-controller-and-managed-composition.md)
 records the controller counterexample. The [native design](design/design.typ)
 owns current Fabric behavior and retained intended scope.

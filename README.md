@@ -248,12 +248,15 @@ policy hands it over with `policy.HandOver(reason)`. The run ends at once as
 tool never runs, the model takes no further turn, and no approval is left to
 answer or expire. Other calls of the same model reply that had not started are
 withdrawn. The application files the call keyed by its action's text form
-(`run.action_ref_to_string`, read back with `run.parse_action_ref`). When the
-decision is recorded, `fabric.handover_history` returns the conversation with
-the decision as the call's result, and `input.continuation` starts a follow-on
-run from it with no new user message, so the model continues from the decision
-as it would have in the original run. Add a prompt with `input.new` only when
-the application has something new to tell the model.
+(`run.action_ref_to_string`, read back with `run.parse_action_ref`).
+
+When the decision is recorded, the application starts a fresh follow-on run
+under its own id. It builds that run's input from the world as it is then,
+with the recorded decision in it. It does not reuse what the handed-over run
+read: a decision can take days, and a customer's address that changed
+overnight would otherwise be told from the old read. The follow-on run loses
+the handed-over run's reasoning; the decision and the application's own record
+of the call carry what it needs. The handed-over run itself never continues.
 
 The follow-on run has the same agent and the same policy. A policy that always
 hands the call over hands it over again if the follow-on model repeats the
@@ -306,16 +309,70 @@ fn file_refund(
   }
 }
 
-/// Once the decision is recorded: a follow-on run continues the handed-over
-/// conversation from the decision, given as the call's result.
+/// The customer as the application reads it when the decision is
+/// recorded, not as the handed-over run read it.
+pub type Customer {
+  Customer(name: String, email: String)
+}
+
+/// Once the decision is recorded: a fresh follow-on run, built from the
+/// customer as they are now, with the decision in its prompt. The caller
+/// retains `id` first; a retry after an unconfirmed start reuses it.
 fn tell(
   runs: store.Store,
   desk: agent.Agent(Stage, String),
-  handed: run.RunId,
-  decided: String,
+  id: run.RunId,
+  customer: Customer,
+  decision: String,
 ) -> Result(fabric.Run(Stage, String), String) {
+  fabric.start(
+    runs,
+    desk,
+    id:,
+    context: Telling,
+    prompt: "Tell "
+      <> customer.name
+      <> " at "
+      <> customer.email
+      <> " that finance decided her refund: "
+      <> decision
+      <> ".",
+    correlation: None,
+  )
+  |> result.map_error(string.inspect)
+}
+```
+
+<!-- prettier-ignore-end -->
+
+For a short wait, a follow-on run may instead continue the handed-over
+conversation. `fabric.handover_history` returns the run's transcript with the
+decision as the call's result, and `input.continuation` takes it as the
+follow-on run's whole input with no new user message, so the model continues
+from the decision as it would have in the original run. That input carries
+every read the waiting run made, however stale, and `input.continuation`
+takes nothing beside the history, so use it only when nothing the run read can
+have changed meanwhile.
+
+<!-- prettier-ignore-start -->
+
+<!-- snips: examples/usage/src/usage/handover/continuation.gleam#handover-continuation -->
+```gleam
+/// For a short wait: a follow-on run that continues the handed-over
+/// conversation from the decision, given as the call's result. It carries
+/// every read the handed-over run made, however old. The caller retains
+/// `id` first; a retry after an unconfirmed start reuses it.
+pub fn continue_handed_over(
+  runs: store.Store,
+  desk: agent.Agent(context, answer),
+  id id: run.RunId,
+  handed handed: run.RunId,
+  deciding deciding: context,
+  following following: context,
+  decided decided: String,
+) -> Result(fabric.Run(context, answer), String) {
   use first <- result.try(
-    fabric.open(runs, desk, Deciding, handed)
+    fabric.open(runs, desk, deciding, handed)
     |> result.map_error(string.inspect),
   )
   use snapshot <- result.try(
@@ -331,8 +388,8 @@ fn tell(
   fabric.start_with_input(
     runs,
     desk,
-    id: run.new_id(),
-    context: Telling,
+    id:,
+    context: following,
     input: follow,
     correlation: None,
   )
@@ -342,14 +399,18 @@ fn tell(
 
 <!-- prettier-ignore-end -->
 
-Only a run that ended `HandedOver` has a handover history. A run parked on an
-approval under the earlier approach and then ended with `fabric.cancel` cannot
-be continued this way in 0.3.0: an application moving from parking to handing
-over tells those in-flight cases from its own record or starts a fresh run.
+Only a run that ended `HandedOver` has a handover history;
+`fabric.handover_history` returns `NotHandedOver` for any other run. A run that
+parked on an approval and was then ended with `fabric.cancel` cannot be
+continued this way: the application tells those cases from its own record or
+starts a fresh run.
 
 A graph run takes no handover; it waits for the other system as a signal. See
-[`usage/handover`](https://github.com/gleam-dream/fabric/blob/main/examples/usage/src/usage/handover.gleam) and
-[ADR 0021](https://github.com/gleam-dream/fabric/blob/main/docs/adr/0021-hand-a-call-over-by-policy-and-end-the-run.md).
+[`usage/handover`](https://github.com/gleam-dream/fabric/blob/main/examples/usage/src/usage/handover.gleam),
+[ADR 0021](https://github.com/gleam-dream/fabric/blob/main/docs/adr/0021-hand-a-call-over-by-policy-and-end-the-run.md),
+[ADR 0026](https://github.com/gleam-dream/fabric/blob/main/docs/adr/0026-lead-with-a-fresh-follow-on-run-after-a-handover.md)
+and the decision it follows,
+[ADR 0053 of gleam-dream/decisions](https://github.com/gleam-dream/decisions/blob/main/docs/adr/0053-a-follow-on-run-starts-fresh-from-the-world-as-it-is.md).
 
 ## Examples
 
