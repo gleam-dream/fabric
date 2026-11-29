@@ -472,11 +472,19 @@ pub type HandoverHistoryError {
 /// result, a refused call its refusal as the model would have seen it, and
 /// a call withdrawn by the handover an error that says it never ran.
 ///
-/// Start the follow-on run with `input.continuation(history)` and
-/// `start_with_input`, under a run id of its own: its model continues from
-/// the decision as it would have in the handed-over run, with no prompt
-/// invented for it. Use `input.new(history, prompt)` instead only when the
-/// application has something new to tell the model, such as the
+/// Prefer a fresh follow-on run to this history: start it under a run id
+/// of its own with input built from the world as it is when the decision
+/// is recorded, with the decision in it. This history is the alternative
+/// for a short wait. It carries every read the handed-over run made, however
+/// stale by the time the decision arrives, and a continuation takes
+/// nothing beside it, so use it only when nothing the run read can have
+/// changed meanwhile.
+///
+/// To continue, start the follow-on run with `input.continuation(history)`
+/// and `start_with_input`, under a run id of its own: its model continues
+/// from the decision as it would have in the handed-over run, with no
+/// prompt invented for it. Use `input.new(history, prompt)` instead only
+/// when the application has something new to tell the model, such as the
 /// customer's next message. The handed-over run itself never continues.
 ///
 /// The follow-on run is driven by the same agent and the same policy. A
