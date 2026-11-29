@@ -2,6 +2,11 @@
 
 <a id="adr-0011"></a>
 
+> **Superseded in part by [ADR 0027](0027-pin-the-oracle-to-a-public-upstream-release.md).**
+> The fork pin below was lost and the oracle is now a public upstream
+> release; the fixtures were recaptured there. The limits and the upstream
+> hazards recorded here still stand.
+
 BeamWeaver is a partial agent-loop oracle. The selected fork is
 `d0aa1f90d31c55d49be2f7b5a24224b5e18145a1`, upstream v0.1.23 `60fdcd7` plus four
 durability commits. Its package version alone cannot identify those fixes.
