@@ -97,7 +97,7 @@ fn fixture(name: String) -> Observed {
     )
     use effects <- decode.field("effects", decode.list(decode.string))
     // Fixtures are only valid at the pinned oracle commit.
-    let assert "d0aa1f90d31c55d49be2f7b5a24224b5e18145a1" = commit
+    let assert "5df5a9a52d3d11a4d6322674e583d43828c2bb34" = commit
     decode.success(observed_effects(transcript, effects))
   }
   let assert Ok(observed) = json.parse(text, observed)

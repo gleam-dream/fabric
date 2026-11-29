@@ -1,7 +1,7 @@
 # Captures BeamWeaver oracle fixtures for Fabric's differential tests.
 #
 # Portions derived from BeamWeaver (https://github.com/caudena/beam_weaver,
-# Apache-2.0), as of commit 60fdcd7 / fork d0aa1f9. The scenario shapes follow
+# Apache-2.0), as of tag v1.0.2, commit 5df5a9a. The scenario shapes follow
 # the transcript-pure scripted-model pattern of BeamWeaver's own tests
 # (test/beam_weaver/agent/dsl_test.exs, human_in_the_loop_test.exs), the
 # sub-agent gate scenarios follow the `task` tool of
@@ -9,12 +9,12 @@
 # cold-restart scenario follows the separate-VM pattern of
 # test/beam_weaver/graph/cold_replay_test.exs.
 #
-# Run from a scratch clone of the fork at the pinned commit, never from the
-# fork itself (see docs/ORACLE.md). The exact command is recorded in every
-# fixture's "command" field; <scratch clone> is the clone and <fabric> is the
-# Fabric repository root:
+# Run from a disposable scratch clone of caudena/beam_weaver at the pinned
+# commit, compiled with MIX_ENV=test (see docs/ORACLE.md). The exact command is
+# recorded in every fixture's "command" field; <scratch clone> is the clone and
+# <fabric> is the Fabric repository root:
 #
-#   cd <scratch clone> && PATH=/nix/store/5fbjxaaizi26pmghbyn09llww48qg01q-elixir-1.19.5/bin:/nix/store/cyr4xsis8csd0sjvmy6lxaw9214f1sjf-erlang-28.5/bin:$PATH \
+#   cd <scratch clone> && PATH=/nix/store/ppdpjrnnvwx92dvq80yf9ypyk5q416l4-elixir-1.19.6/bin:/nix/store/9vyw8k1l4c3m0g16aixs0kg60qan8p1c-erlang-28.5.0.8/bin:$PATH \
 #     MIX_ENV=test FIXTURE_DIR=<fabric>/test/oracle/fixtures \
 #     mix run --no-compile <fabric>/test/oracle/capture/capture.exs < /dev/null
 #
@@ -32,7 +32,7 @@ alias BeamWeaver.Checkpoint.ETS, as: CheckpointETS
 alias BeamWeaver.Core.Message
 alias BeamWeaver.Core.Tool
 
-# The fork's SQLite test repo, used by the cold-restart VMs (cwd is the clone).
+# BeamWeaver's SQLite test repo, used by the cold-restart VMs (cwd is the clone).
 Code.require_file(Path.expand("support/live_sqlite.exs", File.cwd!()))
 
 defmodule Oracle.Effects do
@@ -305,10 +305,8 @@ end
 
 defmodule Oracle.ColdVM do
   @moduledoc """
-  One half of hitl_cold_restart, run in its own `mix run` VM. Every
-  :beam_weaver module is loaded first: the JSON checkpoint decoder uses
-  String.to_existing_atom, and a fresh VM otherwise fails the read with
-  :checkpoint_read_failed ("atom is not loaded in the current VM").
+  One half of hitl_cold_restart, run in its own `mix run` VM. No module is
+  preloaded: the VM reads the checkpoint as a fresh process would.
   """
   alias BeamWeaver.Checkpoint.Ecto, as: CheckpointEcto
   alias BeamWeaver.Test.SQLiteRepo
@@ -319,8 +317,6 @@ defmodule Oracle.ColdVM do
   def decision, do: @decision
 
   def run(mode, database, log, out) do
-    {:ok, mods} = :application.get_key(:beam_weaver, :modules)
-    Enum.each(mods, &Code.ensure_loaded/1)
     {:ok, _} = Oracle.Effects.start_link(log)
 
     Application.put_env(:beam_weaver, SQLiteRepo, database: database, pool_size: 1)
@@ -376,15 +372,15 @@ case Enum.reject(System.argv(), &(&1 == "--")) do
 
     provenance = %{
       "oracle" => %{
-        "repository" => "lostbean/beam_weaver (fork of caudena/beam_weaver)",
+        "repository" => "caudena/beam_weaver",
         "commit" => String.trim(commit),
         "elixir" => System.version(),
         "otp" => System.otp_release()
       },
       "script" => "test/oracle/capture/capture.exs",
       "command" =>
-        "cd <scratch clone> && PATH=/nix/store/5fbjxaaizi26pmghbyn09llww48qg01q-elixir-1.19.5/bin:" <>
-          "/nix/store/cyr4xsis8csd0sjvmy6lxaw9214f1sjf-erlang-28.5/bin:$PATH MIX_ENV=test " <>
+        "cd <scratch clone> && PATH=/nix/store/ppdpjrnnvwx92dvq80yf9ypyk5q416l4-elixir-1.19.6/bin:" <>
+          "/nix/store/9vyw8k1l4c3m0g16aixs0kg60qan8p1c-erlang-28.5.0.8/bin:$PATH MIX_ENV=test " <>
           "FIXTURE_DIR=<fabric>/test/oracle/fixtures mix run --no-compile " <>
           "<fabric>/test/oracle/capture/capture.exs < /dev/null",
       "captured" => Date.utc_today() |> Date.to_iso8601(),
@@ -554,7 +550,7 @@ case Enum.reject(System.argv(), &(&1 == "--")) do
             "a fresh VM 2 resumes with approve, runs pay once, and the model answers.",
         "vm_setup" =>
           "Each VM is a separate `mix run --no-compile` of this script sharing one SQLite file; " <>
-            "every :beam_weaver module is loaded first because the JSON checkpoint decoder uses String.to_existing_atom.",
+            "no module is preloaded before the checkpoint is read.",
         "steps" => [Map.put(vm1, "vm", 1), Map.put(vm2, "vm", 2)],
         "result" => vm2["result"],
         "effects" => effects
