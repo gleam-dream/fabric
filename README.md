@@ -4,7 +4,7 @@
 >
 > - `agent.build_with` is renamed `agent.build`, and the deprecated `agent.build(spec)` is removed.
 > - A proof answers one request: `approvers.check` takes the request's reference, and a graph request is checked with `graph.check_approval`.
-> - Fabric depends on `llm_wire >= 0.3.0 and < 0.4.0`, `http_gun >= 0.4.0 and < 0.5.0`, `json_blueprint >= 3.0.0 and < 4.0.0` and `sinal >= 0.2.0 and < 0.3.0`.
+> - Fabric depends on `llm_wire >= 0.3.0 and < 0.4.0`, `http_gun >= 0.4.0 and < 0.5.0`, `json_blueprint >= 3.0.0 and < 4.0.0` and `sinal >= 0.2.0 and < 0.3.0`. From 0.6.1 it also accepts `llm_wire` 0.4 and `sinal` 0.3: `llm_wire >= 0.3.0 and < 0.5.0` and `sinal >= 0.2.0 and < 0.4.0`.
 > - A graph runner retries a store that is briefly unavailable, as the agent runner does.
 > - The PostgreSQL adapter for Fabric 0.6 is `fabric_postgres-v0.5.0`; `fabric_postgres-v0.4.0` accepts only Fabric 0.5.
 > - Depend on `fabric >= 0.6.0 and < 0.7.0`.
