@@ -846,6 +846,49 @@ pub fn every_reply_adds_up_to_the_runs_usage_test() {
   let assert Ok(_) = read_with(run.RepliesMissing([first, third]))
 }
 
+/// A finished root run with two replies, as this release stores it, with
+/// the write token `w`. `integrations/fabric_postgres` stores the same text
+/// in its round-trip test (`record_test.gleam` there), because it builds
+/// against the published core and cannot encode a record of this one.
+const stored_with_replies =
+  "{\"format\":\"fabric.run\",\"version\":10,\"write\":\"w\",\"run\":\"run-01\",\"agent\":{\"name\":\"desk\",\"version\":3},\"incarnation\":1,\"parent\":null,\"depth\":0,\"limits\":{\"max_turns\":8,\"token_budget\":20000,\"max_children\":3,\"max_depth\":2},\"turns_used\":2,\"usage\":{\"input_tokens\":12,\"output_tokens\":4,\"unreported_replies\":1,\"thought_tokens\":1},\"transcript\":[{\"tag\":\"user\",\"text\":\"go\"}],\"history\":[],\"approvals_issued\":0,\"phase\":{\"tag\":\"ended\",\"outcome\":{\"tag\":\"completed\",\"text\":\"done\"}},\"initial_message_count\":1,\"family_budget\":null,\"replies\":{\"tag\":\"every\",\"replies\":[{\"turn\":1,\"usage\":{\"input_tokens\":12,\"output_tokens\":4,\"thought_tokens\":1},\"duration_ms\":1250},{\"turn\":2,\"usage\":null,\"duration_ms\":7}]}}"
+
+/// `encoded` with its random write token replaced by `w`.
+fn with_fixed_write_token(encoded: String) -> String {
+  let assert Ok(#(before, rest)) = string.split_once(encoded, "\"write\":\"")
+  let assert Ok(#(_token, after)) = string.split_once(rest, "\"")
+  before <> "\"write\":\"w\"" <> after
+}
+
+/// The stored text of a run with replies is exactly what this release
+/// writes and reads back, so a backend that returns it byte for byte
+/// returns the run's replies.
+pub fn the_stored_record_with_replies_is_what_this_release_writes_test() {
+  let state =
+    controller.State(
+      ..base(),
+      run: "run-01",
+      incarnation: 1,
+      approvals_issued: 0,
+      parent: None,
+      depth: 0,
+      root: "run-01",
+      correlation: correlation.from_key("run-01"),
+      turns_used: 2,
+      usage: run.TokenUsage(12, 4, 1, Some(1)),
+      replies: run.EveryReply([
+        timed(1, Some(model.Usage(12, 4, Some(1))), 1250),
+        timed(2, None, 7),
+      ]),
+      transcript: [model.UserMessage("go")],
+      history: [],
+      phase: controller.Ended(run.Completed("done")),
+    )
+  with_fixed_write_token(record.encode(state))
+  |> should.equal(stored_with_replies)
+  record.decode(stored_with_replies) |> should.equal(Ok(state))
+}
+
 fn record_state(encoded: String) -> State {
   let assert Ok(state) = record.decode(encoded)
   state

@@ -1,19 +1,27 @@
 //// A retained run keeps each model reply it recorded: the attempt it
 //// answered, the usage the provider reported for it, and how long its model
 //// call took. A run that completes, fails or is cancelled keeps them alike,
-//// and an attempt whose call failed has none.
+//// and an attempt whose call failed has none. A reply and the totals it
+//// adds to are committed in one write, so a lost write or a lost runner
+//// loses or keeps both.
 
 import fabric
 import fabric/agent
 import fabric/model.{FinalAnswer, ToolRequest, Usage}
 import fabric/policy
 import fabric/run
+import fabric/store.{type Store}
 import fabric/support
+import fabric/support/flaky.{type Flaky}
+import fabric/support/probe.{type Probe}
+import fabric/support/restart
 import fabric/tool
 import gleam/erlang/process
+import gleam/int
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/time/duration
+import gleam/time/timestamp
 import gleeunit/should
 import json/blueprint/codec
 
@@ -212,4 +220,247 @@ pub fn a_handed_over_run_keeps_its_replies_test() {
     fabric.await(started, within: duration.seconds(5))
   let assert Ok(snapshot) = fabric.snapshot(started)
   turns(snapshot.replies) |> should.equal([1, 2])
+}
+
+// --- the replies and the totals ------------------------------------------------
+
+/// The totals a run would have if `replies` were all of its replies,
+/// summed here independently of the runtime.
+fn summed(replies: List(run.ReplyRecord)) -> run.TokenUsage {
+  let reported =
+    list.filter_map(replies, fn(reply) { option.to_result(reply.usage, Nil) })
+  let thoughts =
+    list.filter_map(reported, fn(usage) {
+      option.to_result(usage.thought_tokens, Nil)
+    })
+  run.TokenUsage(
+    input_tokens: int.sum(list.map(reported, fn(usage) { usage.input_tokens })),
+    output_tokens: int.sum(
+      list.map(reported, fn(usage) { usage.output_tokens }),
+    ),
+    unreported_replies: list.length(replies) - list.length(reported),
+    thought_tokens: case thoughts {
+      [] -> None
+      counts -> Some(int.sum(counts))
+    },
+  )
+}
+
+/// On a run this release recorded from its start, the usage of its replies
+/// and the count of those that reported none are exactly the run's totals:
+/// reported and unreported replies, thought counts, and a failed attempt
+/// that adds a turn and no reply.
+pub fn the_replies_of_a_run_add_up_to_its_usage_test() {
+  let started =
+    run_with(
+      fn(turn) {
+        case turn {
+          1 -> Ok(echo_call("a"))
+          2 -> Error(model.error(model.Overloaded, "busy"))
+          3 ->
+            Ok(ToolRequest(
+              model.AssistantTurn(
+                "",
+                [
+                  model.tool_call(
+                    id: "b",
+                    name: "echo",
+                    arguments_json: "{\"text\":\"b\"}",
+                  ),
+                ],
+                None,
+              ),
+              None,
+            ))
+          4 ->
+            Ok(ToolRequest(
+              model.AssistantTurn(
+                "",
+                [
+                  model.tool_call(
+                    id: "c",
+                    name: "echo",
+                    arguments_json: "{\"text\":\"c\"}",
+                  ),
+                ],
+                None,
+              ),
+              Some(Usage(
+                input_tokens: 30,
+                output_tokens: 9,
+                thought_tokens: None,
+              )),
+            ))
+          _ ->
+            Ok(FinalAnswer(
+              "done",
+              Some(Usage(
+                input_tokens: 40,
+                output_tokens: 2,
+                thought_tokens: Some(0),
+              )),
+            ))
+        }
+      },
+      0,
+    )
+  let assert Ok(snapshot) = fabric.snapshot(started)
+  snapshot.status |> should.equal(run.Finished(run.Completed("done")))
+  snapshot.turns_used |> should.equal(5)
+  let assert run.EveryReply(replies) = snapshot.replies
+  list.map(replies, fn(reply) { reply.turn }) |> should.equal([1, 3, 4, 5])
+  summed(replies) |> should.equal(snapshot.usage)
+  snapshot.usage |> should.equal(run.TokenUsage(82, 15, 1, Some(1)))
+}
+
+/// The wait before a retry is not part of any reply's duration: the reply
+/// to the second attempt is timed from that attempt's call, which starts
+/// after the wait.
+pub fn the_wait_before_a_retry_is_outside_a_replys_duration_test() {
+  let wait = 600
+  let scripted =
+    model.new(fn(request: model.Request) {
+      case request.turn {
+        1 -> Error(model.error(model.Overloaded, "busy"))
+        _ -> Ok(FinalAnswer("done", None))
+      }
+    })
+  let desk =
+    agent.new("desk", scripted, [echo_tool()], policy.always_allow())
+    |> agent.with_model_retry_delay(duration.milliseconds(wait))
+    |> support.agent
+  let before = timestamp.system_time()
+  let assert Ok(started) =
+    fabric.start(
+      support.store(),
+      desk,
+      id: run.new_id(),
+      context: Nil,
+      prompt: "go",
+      correlation: None,
+    )
+  let assert Ok(run.Finished(run.Completed("done"))) =
+    fabric.await(started, within: duration.seconds(10))
+  let elapsed =
+    duration.to_milliseconds(timestamp.difference(
+      before,
+      timestamp.system_time(),
+    ))
+  let assert Ok(snapshot) = fabric.snapshot(started)
+  let assert run.EveryReply([reply]) = snapshot.replies
+  reply.turn |> should.equal(2)
+  // The run waited before its second attempt, and the reply's duration
+  // holds none of that wait.
+  { elapsed >= wait } |> should.be_true
+  { duration.to_milliseconds(reply.duration) < wait } |> should.be_true
+}
+
+// --- a reply and its commit ------------------------------------------------------
+
+const first_usage =
+  Usage(input_tokens: 12, output_tokens: 4, thought_tokens: Some(1))
+
+const final_usage =
+  Usage(input_tokens: 20, output_tokens: 5, thought_tokens: None)
+
+/// Calls `echo` once, then answers. The first attempt waits at the probe's
+/// barrier and every call is counted.
+fn gated_desk(probe: Probe) -> agent.Agent(Nil, String) {
+  let scripted =
+    model.new(fn(request: model.Request) {
+      probe.record(probe, "model")
+      case request.turn {
+        1 -> probe.gate(probe, "model")
+        _ -> Nil
+      }
+      let answered =
+        list.any(request.messages, fn(message) {
+          case message {
+            model.ToolResultMessage(..) -> True
+            _ -> False
+          }
+        })
+      case answered {
+        False -> Ok(echo_call("a"))
+        True -> Ok(FinalAnswer("done", Some(final_usage)))
+      }
+    })
+  agent.new("desk", scripted, [echo_tool()], policy.always_allow())
+  |> support.agent
+}
+
+/// Starts the run, lets its first model call return, and holds the commit of
+/// that reply in the backend unanswered. Then kills the runner: it is lost
+/// between receiving the reply and learning whether its commit was stored.
+fn lost_while_committing_the_first_reply(
+  backend: Flaky,
+  runs: Store,
+  probe: Probe,
+) -> run.RunId {
+  let assert Ok(started) =
+    fabric.start(
+      runs,
+      gated_desk(probe),
+      id: run.new_id(),
+      context: Nil,
+      prompt: "go",
+      correlation: None,
+    )
+  let id = fabric.id(started)
+  let calling = probe.arrival(probe)
+  let held = flaky.hold(backend, fn(written) { written == support.text(id) })
+  probe.release(calling)
+  let assert Ok(_) = process.receive(held, 30_000)
+  let assert Ok(runner) = restart.runner(runs, id)
+  restart.kill(runner)
+  id
+}
+
+/// The store never received the commit of a reply before its runner was
+/// lost. The record has neither the reply nor its tokens. Recovery calls the
+/// model again as a new attempt, and the finished run lists that attempt's
+/// reply once, with totals that count only the replies it lists.
+pub fn a_reply_whose_commit_was_lost_leaves_neither_reply_nor_usage_test() {
+  let backend = flaky.new()
+  let runs = flaky.store(backend)
+  let probe = probe.new()
+  let id = lost_while_committing_the_first_reply(backend, runs, probe)
+  flaky.drop_held(backend)
+
+  let assert Ok(recovered) = fabric.recover(runs, gated_desk(probe), Nil, id)
+  let assert Ok(run.Finished(run.Completed("done"))) =
+    fabric.await(recovered, within: duration.seconds(5))
+  let assert Ok(snapshot) = fabric.snapshot(recovered)
+  snapshot.turns_used |> should.equal(3)
+  let assert run.EveryReply(replies) = snapshot.replies
+  list.map(replies, fn(reply) { #(reply.turn, reply.usage) })
+  |> should.equal([#(2, Some(first_usage)), #(3, Some(final_usage))])
+  snapshot.usage |> should.equal(run.TokenUsage(32, 9, 0, Some(1)))
+  summed(replies) |> should.equal(snapshot.usage)
+  // The lost reply's call, its reissue and the final call.
+  probe.count(probe, "model") |> should.equal(3)
+}
+
+/// The store received the commit of a reply but its runner was lost before
+/// it learned so. The record has the reply and its tokens together.
+/// Recovery continues from it without calling the model for that attempt
+/// again, so the reply is listed once and counted once.
+pub fn a_reply_whose_commit_was_stored_is_kept_once_with_its_usage_test() {
+  let backend = flaky.new()
+  let runs = flaky.store(backend)
+  let probe = probe.new()
+  let id = lost_while_committing_the_first_reply(backend, runs, probe)
+  flaky.release_held(backend)
+
+  let assert Ok(recovered) = fabric.recover(runs, gated_desk(probe), Nil, id)
+  let assert Ok(run.Finished(run.Completed("done"))) =
+    fabric.await(recovered, within: duration.seconds(5))
+  let assert Ok(snapshot) = fabric.snapshot(recovered)
+  snapshot.turns_used |> should.equal(2)
+  let assert run.EveryReply(replies) = snapshot.replies
+  list.map(replies, fn(reply) { #(reply.turn, reply.usage) })
+  |> should.equal([#(1, Some(first_usage)), #(2, Some(final_usage))])
+  snapshot.usage |> should.equal(run.TokenUsage(32, 9, 0, Some(1)))
+  summed(replies) |> should.equal(snapshot.usage)
+  probe.count(probe, "model") |> should.equal(2)
 }

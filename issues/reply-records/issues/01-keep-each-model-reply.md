@@ -26,6 +26,12 @@ controller appends the entry when it applies the reply. Stored under a
 - Decoding refuses replies with a negative duration or token count, with
   turns repeated, out of order or beyond `turns_used`, and a full list
   that does not add up to the usage totals.
+- A reply whose commit was lost with its runner leaves neither the reply
+  nor its tokens, and one whose commit was stored is kept once with them.
+- A sub-agent's replies are in its own run and absent from its parent's.
+- On a run recorded from its start, the replies add up to the usage totals.
+- The retry wait is outside a reply's duration.
+- `fabric_postgres` returns a record with replies byte for byte.
 - `examples/usage` shows reading a rested run's calls, replies and totals.
 
 ## Comments
