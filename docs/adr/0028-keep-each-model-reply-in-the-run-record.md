@@ -114,6 +114,68 @@ The run record keeps one entry per recorded model reply.
   stores. The key is additive and a reader that ignores it is correct about
   everything else.
 
+## Verification
+
+Each part of the decision is checked by named tests. Paths are relative to
+the repository root; the gate (`scripts/test.sh`) runs all of them.
+
+**The codec and the controller** (`test/fabric/record_test.gleam`,
+`test/fabric/controller_test.gleam`), with no runner and no store:
+
+- Stored shape: `replies_are_stored_in_every_record_test` (both tags, every
+  writer version, the frozen version-2 reader ignoring the key) and
+  `the_stored_record_with_replies_is_what_this_release_writes_test` (the
+  exact stored text).
+- Historical completeness, a record written by a release that kept no
+  replies: `a_record_without_replies_reads_as_missing_them_test`,
+  `a_record_that_lost_replies_never_reads_as_holding_them_all_test` and
+  `a_reply_applied_to_a_record_that_lost_replies_is_kept_as_partial_test`.
+  The earlier release's write is reproduced by removing the key from the
+  stored text, which is what that release does; no 0.6.x writer runs in
+  the suite.
+- What decoding refuses: `replies_with_an_unknown_tag_are_corrupt_test`,
+  `a_reply_with_a_negative_duration_or_token_count_is_corrupt_test`,
+  `replies_out_of_order_repeated_or_beyond_the_turns_used_are_corrupt_test`
+  and `every_reply_adds_up_to_the_runs_usage_test`.
+- One reply per applied attempt:
+  `an_applied_reply_is_recorded_once_with_its_usage_and_duration_test` and
+  `handoff_and_recovery_keep_the_recorded_replies_test`.
+- The invalid-usage refusal as a pure transition:
+  `a_reply_with_a_negative_token_count_is_a_model_failure_test`.
+
+**The public runtime** (`fabric.start`, `fabric.recover`, `fabric.open`
+and `fabric.snapshot`, in `test/fabric/reply_record_test.gleam` unless
+another file is named):
+
+- Reply capture for each ending:
+  `a_completed_run_keeps_each_reply_with_its_usage_and_duration_test`,
+  `a_failed_run_keeps_the_replies_before_its_failure_test`,
+  `a_cancelled_run_keeps_the_replies_it_recorded_test`,
+  `a_handed_over_run_keeps_its_replies_test` and
+  `an_attempt_whose_call_failed_has_no_reply_test`.
+- The replies and the totals:
+  `the_replies_of_a_run_add_up_to_its_usage_test`, and for a sub-agent
+  `a_sub_agents_replies_are_in_its_own_run_test`
+  (`test/fabric/delegation_test.gleam`).
+- The duration: `the_wait_before_a_retry_is_outside_a_replys_duration_test`.
+- Interrupted commits, with the runner killed while the backend holds the
+  write: `a_reply_whose_commit_was_lost_leaves_neither_reply_nor_usage_test`
+  and `a_reply_whose_commit_was_stored_is_kept_once_with_its_usage_test`.
+- The invalid-usage refusal:
+  `a_reply_reporting_a_negative_token_count_is_an_invalid_reply_test` ends
+  the run as the model failure and opens it again from a directory store.
+- A consumer's reading:
+  `a_rested_run_reads_its_calls_replies_and_totals_test`
+  (`examples/usage/test/fabric_usage_test.gleam`).
+
+**PostgreSQL** (`integrations/fabric_postgres`, against a disposable
+cluster): `a_record_with_replies_round_trips_test` stores the text pinned
+by the core's stored-text test, reads it back byte for byte across an
+insert and a replacement, and decodes it with the published core that
+package builds against, which ignores the key. The adapter cannot run this
+release's core until its requirement moves, so a run with replies has not
+been driven end to end on PostgreSQL.
+
 ## Compatibility
 
 This is a breaking change to the public API. `run.Snapshot` gains the field
