@@ -1162,8 +1162,7 @@ fn receive_next(runner: Runner(context)) -> Nil {
       let runner =
         Runner(..runner, model_task: None, model_failures:, provider_delay:)
       apply(runner, case result {
-        Ok(reply) ->
-          controller.ModelReplied(turn, reply, duration.milliseconds(took))
+        Ok(reply) -> controller.ModelReplied(turn, reply, took)
         Error(error) -> controller.ModelFailed(turn, error)
       })
     }
@@ -1517,7 +1516,7 @@ fn perform(
                     True -> {
                       let started = monotonic_ms()
                       let result = call_model(model, request, model_timeout)
-                      let took = monotonic_ms() - started
+                      let took = duration.milliseconds(monotonic_ms() - started)
                       process.send(self, live.ModelDone(turn, result, took))
                     }
                   }

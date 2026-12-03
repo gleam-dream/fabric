@@ -26,7 +26,8 @@ The run record keeps one entry per recorded model reply.
   two entries.
 - **The duration.** The runner's model task reads its node's monotonic clock
   in milliseconds just before it calls the model and again when the call
-  returns, and sends the difference with the result. The retry wait and
+  returns, and sends the difference with the result as a `Duration`, so the
+  unit is fixed where the clock is read. The retry wait and
   Fabric's admission checks before the call are outside it. The runner read
   no clock at that point before; this is one process-local read on each
   side of the call, and no store clock is read. The controller stays pure:
