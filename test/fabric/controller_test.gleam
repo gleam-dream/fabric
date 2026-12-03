@@ -755,3 +755,89 @@ pub fn an_unreported_thought_count_is_not_zero_test() {
   controller.snapshot(state).usage
   |> should.equal(run.TokenUsage(9, 5, 0, Some(0)))
 }
+
+/// An applied reply appends exactly one record with the turn, the reported
+/// usage and the call's duration; a reply to another turn is refused and
+/// records nothing.
+pub fn an_applied_reply_is_recorded_once_with_its_usage_and_duration_test() {
+  let env = env()
+  let state = begin(env, limits())
+  let #(state, _) =
+    step(
+      env,
+      state,
+      controller.ModelReplied(
+        1,
+        ToolRequest(
+          model.AssistantTurn("", [weather("w", "Paris")], None),
+          usage(10),
+        ),
+        duration.milliseconds(420),
+      ),
+    )
+  controller.snapshot(state).replies
+  |> should.equal([
+    run.ReplyRecord(
+      turn: 1,
+      usage: usage(10),
+      duration: duration.milliseconds(420),
+    ),
+  ])
+  controller.step(
+    env,
+    state,
+    controller.ModelReplied(
+      1,
+      FinalAnswer("late", usage(3)),
+      duration.milliseconds(5),
+    ),
+  )
+  |> should.equal(Error(controller.StaleEvent))
+
+  let #(state, _) =
+    run_tool(env, state, ActionId(1, "w"), invocation.Returned("\"sunny\""))
+  let #(state, _) =
+    step(
+      env,
+      state,
+      controller.ModelReplied(2, FinalAnswer("done", None), duration.seconds(2)),
+    )
+  controller.snapshot(state).replies
+  |> list.map(fn(reply) { #(reply.turn, reply.usage, reply.duration) })
+  |> should.equal([
+    #(1, usage(10), duration.milliseconds(420)),
+    #(2, None, duration.seconds(2)),
+  ])
+}
+
+/// A handoff gives back a turn whose call was never made, and recovery of
+/// a lost call issues a new attempt: neither records nor drops a reply, so
+/// a recovered run records the reply of each turn at most once.
+pub fn handoff_and_recovery_keep_the_recorded_replies_test() {
+  let env = env()
+  let state = begin(env, limits())
+  let #(state, _) = tools_requested(env, state, [weather("w", "Paris")])
+  let #(state, _) =
+    run_tool(env, state, ActionId(1, "w"), invocation.Returned("\"sunny\""))
+  let recorded = controller.snapshot(state).replies
+  let assert [run.ReplyRecord(turn: 1, ..)] = recorded
+
+  let handed = controller.hand_off(env, state)
+  let assert Ok(read) = record.decode(record.encode(handed))
+  let #(recovered, _) = controller.recover(env, read)
+  controller.snapshot(recovered).replies |> should.equal(recorded)
+  let #(finished, _) =
+    step(
+      env,
+      recovered,
+      controller.ModelReplied(2, FinalAnswer("done", None), duration.seconds(1)),
+    )
+  controller.snapshot(finished).replies
+  |> list.map(fn(reply) { reply.turn })
+  |> should.equal([1, 2])
+
+  // A lost call is issued again as a new attempt; the lost one has no reply.
+  let #(lost, effects) = controller.recover(env, state)
+  let assert [CallModel(3, _)] = effects
+  controller.snapshot(lost).replies |> should.equal(recorded)
+}

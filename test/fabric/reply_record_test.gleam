@@ -178,3 +178,36 @@ pub fn a_cancelled_run_keeps_the_replies_it_recorded_test() {
   let assert Ok(snapshot) = fabric.snapshot(started)
   turns(snapshot.replies) |> should.equal([1])
 }
+
+pub fn a_handed_over_run_keeps_its_replies_test() {
+  let scripted =
+    model.new(fn(request: model.Request) {
+      case request.turn {
+        1 -> Ok(echo_call("a"))
+        _ -> Ok(echo_call("b"))
+      }
+    })
+  let hand_over_b = fn(_context, action: policy.Action) {
+    case action.step {
+      policy.ToolCall(run.ActionId(turn: 2, ..)) ->
+        Ok(policy.HandOver("decided elsewhere"))
+      _ -> Ok(policy.Allow)
+    }
+  }
+  let desk =
+    agent.new("desk", scripted, [echo_tool()], hand_over_b)
+    |> support.agent
+  let assert Ok(started) =
+    fabric.start(
+      support.store(),
+      desk,
+      id: run.new_id(),
+      context: Nil,
+      prompt: "go",
+      correlation: None,
+    )
+  let assert Ok(run.Finished(run.HandedOver(..))) =
+    fabric.await(started, within: duration.seconds(5))
+  let assert Ok(snapshot) = fabric.snapshot(started)
+  turns(snapshot.replies) |> should.equal([1, 2])
+}

@@ -2485,13 +2485,13 @@ pub fn live_runner(
   }
 }
 
-/// Calls the model in the calling task, bounded by `timeout` milliseconds
-/// when there is one. A call still running at its timeout is stopped and
-/// is a retryable failure; a crash is a non-retryable one.
 /// Monotonic milliseconds of this node, for the duration of a model call.
 @external(erlang, "fabric_ffi", "now_ms")
 fn monotonic_ms() -> Int
 
+/// Calls the model in the calling task, bounded by `timeout` milliseconds
+/// when there is one. A call still running at its timeout is stopped and
+/// is a retryable failure; a crash is a non-retryable one.
 fn call_model(
   model: Model,
   request: model.Request,
