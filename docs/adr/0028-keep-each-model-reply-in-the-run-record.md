@@ -64,6 +64,16 @@ The run record keeps one entry per recorded model reply.
   replies are a part of the run and are not held to the totals. The totals
   check confirms a claim the record makes; it is not how loss is detected.
 
+- **Usage a model cannot have reported.** The decoding check would make a
+  run unreadable if a model's negative count reached the record. The
+  controller therefore refuses a reply that reports a negative input,
+  output or thought count before applying anything of it: the attempt ends
+  as the existing `model.InvalidReply` failure, which is not retried, so
+  the run ends `Failed(ModelFailed)` with no reply recorded and its totals
+  unchanged. This is the one place a reply enters the controller, so it
+  covers `fabric/llm` and custom models alike. A non-negative reply is
+  recorded as before.
+
 ## Rejected alternatives
 
 - **Recording failed attempts too.** A failed call has a duration and an
@@ -93,6 +103,12 @@ The run record keeps one entry per recorded model reply.
 - **Reporting how many replies are missing.** Nothing in the record counts
   replies, and `turns_used` also counts failed attempts, so a number would
   be a guess.
+- **Making `model.Usage` opaque with a checked constructor.** The invalid
+  value could then not be built, but every custom model and test that
+  constructs or matches `model.Usage` would break, the published
+  `fabric_postgres` test agents among them, one release after ADR 0022
+  changed the same type. The check at the controller's entry gives the
+  same guarantee for the record with no change to the type.
 - **Record version 11.** As in ADR 0022, a new version would make a node
   still on the previous release refuse every record a new default writer
   stores. The key is additive and a reader that ignores it is correct about

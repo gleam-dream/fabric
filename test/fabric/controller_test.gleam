@@ -867,3 +867,32 @@ pub fn a_reply_applied_to_a_record_that_lost_replies_is_kept_as_partial_test() {
     ]),
   )
 }
+
+/// A reply that reports a negative token count is not applied: the attempt
+/// ends as an `InvalidReply` model failure, no reply is recorded, the totals
+/// are unchanged, and the state still encodes to a record that decodes.
+pub fn a_reply_with_a_negative_token_count_is_a_model_failure_test() {
+  let env = env()
+  let begun = begin(env, limits())
+  let #(state, effects) =
+    step(
+      env,
+      begun,
+      controller.ModelReplied(
+        1,
+        FinalAnswer(
+          "done",
+          Some(Usage(input_tokens: -1, output_tokens: 1, thought_tokens: None)),
+        ),
+        duration.milliseconds(5),
+      ),
+    )
+  effects |> should.equal([])
+  let assert run.Finished(run.Failed(run.ModelFailed(error))) =
+    controller.status(state)
+  model.error_kind(error) |> should.equal(model.InvalidReply)
+  let snapshot = controller.snapshot(state)
+  snapshot.replies |> should.equal(run.EveryReply([]))
+  snapshot.usage |> should.equal(controller.snapshot(begun).usage)
+  record.decode(record.encode(state)) |> should.equal(Ok(state))
+}

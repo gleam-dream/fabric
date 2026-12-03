@@ -464,3 +464,59 @@ pub fn a_reply_whose_commit_was_stored_is_kept_once_with_its_usage_test() {
   summed(replies) |> should.equal(snapshot.usage)
   probe.count(probe, "model") |> should.equal(2)
 }
+
+// --- usage a model cannot have reported ------------------------------------------
+
+/// A model that reports a negative token count has not sent a readable
+/// reply. The attempt ends as the model failure `InvalidReply`, which is
+/// not retried: nothing of the reply is applied, so the record holds no
+/// reply and no tokens for it, stays loadable, and the run can be opened
+/// again from the store.
+pub fn a_reply_reporting_a_negative_token_count_is_an_invalid_reply_test() {
+  list.each(
+    [
+      Usage(input_tokens: -1, output_tokens: 1, thought_tokens: None),
+      Usage(input_tokens: 1, output_tokens: -1, thought_tokens: None),
+      Usage(input_tokens: 1, output_tokens: 1, thought_tokens: Some(-1)),
+    ],
+    fn(usage) {
+      let dir = restart.temp_dir()
+      let desk =
+        agent.new(
+          "desk",
+          model.new(fn(request: model.Request) {
+            case request.turn {
+              1 -> Ok(echo_call("a"))
+              _ -> Ok(FinalAnswer("done", Some(usage)))
+            }
+          }),
+          [echo_tool()],
+          policy.always_allow(),
+        )
+        |> support.agent
+      let assert Ok(started) =
+        fabric.start(
+          support.directory(dir),
+          desk,
+          id: run.new_id(),
+          context: Nil,
+          prompt: "go",
+          correlation: None,
+        )
+      let assert Ok(run.Finished(run.Failed(run.ModelFailed(error)))) =
+        fabric.await(started, within: duration.seconds(5))
+      model.error_kind(error) |> should.equal(model.InvalidReply)
+      model.is_retryable(error) |> should.be_false
+
+      // Read again from the files by another store.
+      let assert Ok(opened) =
+        fabric.open(support.directory(dir), desk, Nil, fabric.id(started))
+      let assert Ok(snapshot) = fabric.snapshot(opened)
+      let assert run.Finished(run.Failed(run.ModelFailed(_))) = snapshot.status
+      snapshot.turns_used |> should.equal(2)
+      turns(snapshot.replies) |> should.equal([1])
+      snapshot.usage |> should.equal(run.TokenUsage(12, 4, 0, Some(1)))
+      restart.remove_dir(dir)
+    },
+  )
+}

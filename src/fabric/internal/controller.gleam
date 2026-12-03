@@ -474,7 +474,12 @@ fn step_phase(
     Ended(_), _ | NeverStarted, _ -> Error(RunEnded)
 
     AwaitingModel(turn), ModelReplied(t, reply, took) if t == turn ->
-      Ok(model_replied(env, state, turn, reply, took))
+      case usage_reported(reply) {
+        Ok(Nil) -> Ok(model_replied(env, state, turn, reply, took))
+        // Nothing of an unreadable reply is applied: no reply is recorded
+        // and no token is counted.
+        Error(error) -> Ok(model_failed(env, state, error))
+      }
     AwaitingModel(turn), ModelFailed(t, error) if t == turn ->
       Ok(model_failed(env, state, error))
     _, Cancel -> cancel(state)
@@ -1954,6 +1959,29 @@ pub fn add_usage(total: TokenUsage, usage: Option(model.Usage)) -> TokenUsage {
       )
     None ->
       run.TokenUsage(..total, unreported_replies: total.unreported_replies + 1)
+  }
+}
+
+/// A reply's usage as a provider can have reported it. A negative token
+/// count is no count: the reply is unreadable (`model.InvalidReply`, not
+/// retried), so that the totals and the recorded replies never hold one.
+/// This is the one place a reply enters the controller.
+fn usage_reported(reply: Reply) -> Result(Nil, ModelError) {
+  let counts = case reply_usage(reply) {
+    Some(model.Usage(input, output, thought)) -> [
+      input,
+      output,
+      option.unwrap(thought, 0),
+    ]
+    None -> []
+  }
+  case list.any(counts, fn(count) { count < 0 }) {
+    False -> Ok(Nil)
+    True ->
+      Error(model.error(
+        model.InvalidReply,
+        "the model reported a negative token count",
+      ))
   }
 }
 
