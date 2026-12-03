@@ -100,9 +100,19 @@ The run record keeps one entry per recorded model reply.
 
 ## Compatibility
 
-`run.Snapshot` gains a field. Code that reads it by label, or updates it with
-`..`, is unaffected; a construction that names every field adds `replies`.
-The snapshot's documentation already says Fabric may add fields.
+This is a breaking change to the public API. `run.Snapshot` gains the field
+`replies`, so code that constructs a `Snapshot` with every field, by label
+or by position, and code that matches it positionally with every field, no
+longer compiles until it adds the field. Code that reads fields by label,
+matches with `..` or updates with `..` is unaffected. The type's
+documentation asks callers to read it by label because Fabric may add
+fields; that narrows who is affected and does not make the addition
+compatible. `run.ReplyRecord` and `run.Replies` are new. The release that
+carries this change is chosen by the owner.
+
+The published `fabric_postgres` 0.5.0 (`fabric >= 0.6.0 and < 0.7.0`) does
+not construct or match `run.Snapshot` and uses no internal module, so it
+compiles against a core with this change.
 
 Stored data needs no migration. A record stored by 0.6.1 or earlier decodes;
 its replies read as missing (or as none, for a run that started no model
