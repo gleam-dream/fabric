@@ -74,6 +74,7 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/set
+import gleam/time/duration.{type Duration}
 import gleam/time/timestamp.{type Timestamp}
 import json/blueprint/codec
 import json/blueprint/value
@@ -196,6 +197,8 @@ pub type State {
     limits: Limits,
     turns_used: Int,
     usage: TokenUsage,
+    /// The model's replies, oldest first (`run.ReplyRecord`).
+    replies: List(run.ReplyRecord),
     transcript: List(Message),
     /// Number of original messages, including the current prompt.
     initial_message_count: Int,
@@ -223,7 +226,8 @@ pub type State {
 }
 
 pub type Event {
-  ModelReplied(turn: Int, reply: Reply)
+  /// The model's reply to attempt `turn`, whose call took `took`.
+  ModelReplied(turn: Int, reply: Reply, took: Duration)
   ModelFailed(turn: Int, error: ModelError)
   /// The fence: an executor asks to start an action's body.
   ToolStarting(ActionId)
@@ -388,6 +392,7 @@ pub fn start_with_input(
       limits:,
       turns_used: 0,
       usage: run.TokenUsage(0, 0, 0, None),
+      replies: [],
       transcript: messages,
       initial_message_count: list.length(messages),
       history: [],
@@ -467,8 +472,8 @@ fn step_phase(
   case state.phase, event {
     Ended(_), _ | NeverStarted, _ -> Error(RunEnded)
 
-    AwaitingModel(turn), ModelReplied(t, reply) if t == turn ->
-      Ok(model_replied(env, state, turn, reply))
+    AwaitingModel(turn), ModelReplied(t, reply, took) if t == turn ->
+      Ok(model_replied(env, state, turn, reply, took))
     AwaitingModel(turn), ModelFailed(t, error) if t == turn ->
       Ok(model_failed(env, state, error))
     _, Cancel -> cancel(state)
@@ -1305,8 +1310,17 @@ fn model_replied(
   state: State,
   turn: Int,
   reply: Reply,
+  took: Duration,
 ) -> #(State, List(Effect)) {
-  let state = State(..state, usage: add_usage(state.usage, reply_usage(reply)))
+  let usage = reply_usage(reply)
+  let state =
+    State(
+      ..state,
+      usage: add_usage(state.usage, usage),
+      replies: list.append(state.replies, [
+        run.ReplyRecord(turn:, usage:, duration: took),
+      ]),
+    )
   case reply {
     model.FinalAnswer(text, usage) -> {
       let rejected =
@@ -2243,6 +2257,7 @@ pub fn never_started(
     limits: parent.limits,
     turns_used: 0,
     usage: run.TokenUsage(0, 0, 0, None),
+    replies: [],
     transcript: [],
     initial_message_count: 0,
     history: [],
@@ -2346,5 +2361,6 @@ pub fn snapshot(state: State) -> run.Snapshot(String) {
     usage: state.usage,
     transcript: state.transcript,
     actions: list.append(state.history, current(state)),
+    replies: state.replies,
   )
 }

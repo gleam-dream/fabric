@@ -22,6 +22,7 @@ import gleam/list
 import gleam/option.{None}
 import gleam/result
 import gleam/string
+import gleam/time/duration
 import json/blueprint/codec
 
 pub fn initial(
@@ -87,7 +88,11 @@ pub fn runtime(
               )
             }),
           )
-          transition(env, state, controller.ModelReplied(turn, reply))
+          transition(
+            env,
+            state,
+            controller.ModelReplied(turn, reply, duration.milliseconds(0)),
+          )
           |> result.map(record.encode)
         }
         _ -> Error(tool.Explain("model node received another phase"))

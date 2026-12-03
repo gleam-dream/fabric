@@ -92,6 +92,12 @@
 //// without the key is a run whose thoughts were never reported. A reader
 //// that ignores the key loses only that total.
 ////
+//// The model's recorded replies (`run.ReplyRecord`) are stored as
+//// `"replies"`, in any version, once the run has one: each with its
+//// `turn`, its `usage` (`null` when not reported) and its `duration_ms`. A
+//// record without the key is a run with no recorded reply. A reader that
+//// ignores the key loses only the replies.
+////
 //// An approval request with a deadline (`agent.with_approval_expiry`)
 //// stores it as `"expires_at"`, in Unix milliseconds, in any version; one
 //// without the key never expires. An answer stores its reviewer's subject
@@ -442,8 +448,30 @@ fn encode_version(state: State, version: Int, phase: Phase) -> String {
     True -> fields
     False -> list.append(fields, [#("root", json.string(state.root))])
   }
+  // A run with no recorded reply stores none, keeping its bytes.
+  let fields = case state.replies {
+    [] -> fields
+    replies -> list.append(fields, [#("replies", json.array(replies, reply))])
+  }
   json.object(fields)
   |> json.to_string
+}
+
+fn reply(record: run.ReplyRecord) -> Json {
+  json.object([
+    #("turn", json.int(record.turn)),
+    #(
+      "usage",
+      json.nullable(record.usage, fn(usage) {
+        json.object([
+          #("input_tokens", json.int(usage.input_tokens)),
+          #("output_tokens", json.int(usage.output_tokens)),
+          #("thought_tokens", json.nullable(usage.thought_tokens, json.int)),
+        ])
+      }),
+    ),
+    #("duration_ms", json.int(duration.to_milliseconds(record.duration))),
+  ])
 }
 
 fn write_token() -> String {
@@ -1144,6 +1172,11 @@ fn state_decoder(found: Int) -> Decoder(State) {
     decode.map(decode.string, Some),
   )
   let #(root, root_exact) = lineage_root(run, parent, stored_root)
+  use replies <- decode.optional_field(
+    "replies",
+    [],
+    decode.list(reply_decoder()),
+  )
   decode.success(State(
     run:,
     agent:,
@@ -1153,6 +1186,7 @@ fn state_decoder(found: Int) -> Decoder(State) {
     limits:,
     turns_used:,
     usage:,
+    replies:,
     transcript:,
     initial_message_count:,
     history:,
@@ -1162,6 +1196,25 @@ fn state_decoder(found: Int) -> Decoder(State) {
     correlation:,
     root:,
     root_exact:,
+  ))
+}
+
+fn reply_decoder() -> Decoder(run.ReplyRecord) {
+  use turn <- decode.field("turn", decode.int)
+  use usage <- decode.field(
+    "usage",
+    decode.optional({
+      use input <- decode.field("input_tokens", decode.int)
+      use output <- decode.field("output_tokens", decode.int)
+      use thought <- decode.field("thought_tokens", decode.optional(decode.int))
+      decode.success(model.Usage(input, output, thought))
+    }),
+  )
+  use milliseconds <- decode.field("duration_ms", decode.int)
+  decode.success(run.ReplyRecord(
+    turn:,
+    usage:,
+    duration: duration.milliseconds(milliseconds),
   ))
 }
 

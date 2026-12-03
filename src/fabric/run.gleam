@@ -572,6 +572,19 @@ pub type TokenUsage {
   )
 }
 
+/// One model reply of a run: the model attempt `turn` it answered (the
+/// `turn` of the actions it requested, `ActionId.turn`), the usage the
+/// provider reported for it (`None`: not reported, never zero), and how
+/// long its model call took. Read it by label: Fabric may add fields.
+///
+/// `duration` is measured by the runner's node, on its monotonic clock,
+/// in whole milliseconds, from the start of the model call to its result.
+/// It excludes the wait before a retry and Fabric's own checks before the
+/// call.
+pub type ReplyRecord {
+  ReplyRecord(turn: Int, usage: Option(model.Usage), duration: Duration)
+}
+
 /// A run as stored. Read it by label: Fabric may add fields.
 pub type Snapshot(answer) {
   Snapshot(
@@ -583,10 +596,16 @@ pub type Snapshot(answer) {
     /// The action or graph activation that owns this run; `None` for a root.
     parent: Option(Parent),
     status: Status(answer),
+    /// Model attempts started, including retries and answer corrections.
     turns_used: Int,
     max_turns: Int,
     usage: TokenUsage,
     transcript: List(Message),
     actions: List(ActionRecord),
+    /// The model's replies, oldest first, one for each attempt whose reply
+    /// was recorded. An attempt has none when its call failed, was
+    /// cancelled or was lost with its runner, and when its reply was
+    /// recorded by a Fabric release that kept no replies.
+    replies: List(ReplyRecord),
   )
 }

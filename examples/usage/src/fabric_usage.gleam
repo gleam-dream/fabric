@@ -2,6 +2,7 @@
 //// `gleam run` from this directory. The tests assert the same results.
 
 import gleam/io
+import gleam/list
 import gleam/option.{None}
 import gleam/string
 import sinal/correlation
@@ -12,6 +13,7 @@ import usage/handover
 import usage/limits
 import usage/reconcile
 import usage/recovery
+import usage/run_record
 import usage/waiting
 
 pub fn main() -> Nil {
@@ -54,5 +56,16 @@ pub fn main() -> Nil {
     <> shown.key
     <> "; the follow-on run -> "
     <> string.inspect(shown.follow_on),
+  )
+  let record = run_record.read()
+  io.println(
+    "run record: "
+    <> string.inspect(list.length(record.calls))
+    <> " calls, "
+    <> string.inspect(list.length(record.replies))
+    <> " replies over "
+    <> string.inspect(record.turns)
+    <> " turns; "
+    <> record.ending,
   )
 }

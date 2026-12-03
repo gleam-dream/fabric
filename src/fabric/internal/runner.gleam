@@ -1145,7 +1145,7 @@ fn receive_next(runner: Runner(context)) -> Nil {
         }
       }
     live.CapacityUnavailable(_) -> Error(Superseded)
-    live.ModelDone(turn, result) -> {
+    live.ModelDone(turn, result, took) -> {
       let #(model_failures, provider_delay) = case result {
         Error(error) ->
           case model.is_retryable(error) {
@@ -1162,7 +1162,8 @@ fn receive_next(runner: Runner(context)) -> Nil {
       let runner =
         Runner(..runner, model_task: None, model_failures:, provider_delay:)
       apply(runner, case result {
-        Ok(reply) -> controller.ModelReplied(turn, reply)
+        Ok(reply) ->
+          controller.ModelReplied(turn, reply, duration.milliseconds(took))
         Error(error) -> controller.ModelFailed(turn, error)
       })
     }
@@ -1514,8 +1515,10 @@ fn perform(
                   case ancestors_open(runs, id, parent) {
                     False -> process.send(self, live.Apply(controller.Cancel))
                     True -> {
+                      let started = monotonic_ms()
                       let result = call_model(model, request, model_timeout)
-                      process.send(self, live.ModelDone(turn, result))
+                      let took = monotonic_ms() - started
+                      process.send(self, live.ModelDone(turn, result, took))
                     }
                   }
               }
@@ -2485,6 +2488,10 @@ pub fn live_runner(
 /// Calls the model in the calling task, bounded by `timeout` milliseconds
 /// when there is one. A call still running at its timeout is stopped and
 /// is a retryable failure; a crash is a non-retryable one.
+/// Monotonic milliseconds of this node, for the duration of a model call.
+@external(erlang, "fabric_ffi", "now_ms")
+fn monotonic_ms() -> Int
+
 fn call_model(
   model: Model,
   request: model.Request,

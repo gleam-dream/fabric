@@ -118,5 +118,6 @@ pub fn snapshot(
     usage: snapshot.usage,
     transcript: snapshot.transcript,
     actions: snapshot.actions,
+    replies: snapshot.replies,
   )
 }

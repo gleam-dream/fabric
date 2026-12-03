@@ -17,6 +17,7 @@ import fabric/support/apps
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
+import gleam/time/duration
 import gleeunit/should
 
 // --- fixtures ----------------------------------------------------------------
@@ -130,6 +131,7 @@ fn tools_requested(
     controller.ModelReplied(
       1,
       ToolRequest(model.AssistantTurn("", calls, None), usage(10)),
+      duration.milliseconds(0),
     ),
   )
 }
@@ -174,7 +176,11 @@ pub fn final_answer_completes_the_run_test() {
     step(
       env(),
       state,
-      controller.ModelReplied(1, FinalAnswer("done", usage(3))),
+      controller.ModelReplied(
+        1,
+        FinalAnswer("done", usage(3)),
+        duration.milliseconds(0),
+      ),
     )
   effects |> should.equal([])
   controller.status(state) |> should.equal(run.Finished(run.Completed("done")))
@@ -426,6 +432,7 @@ pub fn token_budget_uses_observed_usage_test() {
           model.AssistantTurn("", [weather("w", "Paris")], None),
           usage(12),
         ),
+        duration.milliseconds(0),
       ),
     )
   effects |> should.equal([])
@@ -455,6 +462,7 @@ pub fn missing_usage_under_a_token_budget_is_reported_test() {
           model.AssistantTurn("", [weather("w", "Paris")], None),
           None,
         ),
+        duration.milliseconds(0),
       ),
     )
   controller.status(state)
@@ -472,7 +480,15 @@ pub fn missing_usage_without_a_budget_is_counted_test() {
   let env = env()
   let state = begin(env, limits())
   let #(state, _) =
-    step(env, state, controller.ModelReplied(1, FinalAnswer("ok", None)))
+    step(
+      env,
+      state,
+      controller.ModelReplied(
+        1,
+        FinalAnswer("ok", None),
+        duration.milliseconds(0),
+      ),
+    )
   controller.snapshot(state).usage
   |> should.equal(run.TokenUsage(
     0,
@@ -492,6 +508,7 @@ pub fn malformed_tool_batches_are_protocol_violations_test() {
       controller.ModelReplied(
         1,
         ToolRequest(model.AssistantTurn("", [], None), usage(1)),
+        duration.milliseconds(0),
       ),
     )
   let assert run.Finished(run.Failed(run.ModelProtocolViolation(_))) =
@@ -546,7 +563,11 @@ pub fn cancel_while_the_model_is_called_abandons_the_reply_test() {
   controller.step(
     env,
     state,
-    controller.ModelReplied(1, FinalAnswer("late", None)),
+    controller.ModelReplied(
+      1,
+      FinalAnswer("late", None),
+      duration.milliseconds(0),
+    ),
   )
   |> should.equal(Error(controller.RunEnded))
 }
@@ -654,6 +675,7 @@ pub fn thought_tokens_are_totalled_without_spending_the_budget_twice_test() {
             thought_tokens: Some(5),
           )),
         ),
+        duration.milliseconds(0),
       ),
     )
   controller.snapshot(state).usage
@@ -670,6 +692,7 @@ pub fn thought_tokens_are_totalled_without_spending_the_budget_twice_test() {
           "ok",
           Some(Usage(input_tokens: 9, output_tokens: 7, thought_tokens: Some(3))),
         ),
+        duration.milliseconds(0),
       ),
     )
   controller.status(state) |> should.equal(run.Finished(run.Completed("ok")))
@@ -692,6 +715,7 @@ pub fn an_unreported_thought_count_is_not_zero_test() {
           model.AssistantTurn("", [weather("w", "Paris")], None),
           Some(Usage(input_tokens: 4, output_tokens: 2, thought_tokens: None)),
         ),
+        duration.milliseconds(0),
       ),
     )
   controller.snapshot(state).usage
@@ -708,6 +732,7 @@ pub fn an_unreported_thought_count_is_not_zero_test() {
           model.AssistantTurn("", [weather("x", "Rome")], None),
           Some(Usage(input_tokens: 4, output_tokens: 2, thought_tokens: Some(0))),
         ),
+        duration.milliseconds(0),
       ),
     )
   controller.snapshot(state).usage
@@ -724,6 +749,7 @@ pub fn an_unreported_thought_count_is_not_zero_test() {
           "ok",
           Some(Usage(input_tokens: 1, output_tokens: 1, thought_tokens: None)),
         ),
+        duration.milliseconds(0),
       ),
     )
   controller.snapshot(state).usage

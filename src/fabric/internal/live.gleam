@@ -40,7 +40,9 @@ pub type Message {
     claim: Claim,
     reply: Subject(CommandReply),
   )
-  ModelDone(turn: Int, result: Result(Reply, ModelError))
+  /// The model call of attempt `turn` ended with `result` after `took`
+  /// milliseconds, by the calling node's monotonic clock.
+  ModelDone(turn: Int, result: Result(Reply, ModelError), took: Int)
   /// Storage could not grant capacity. Leave the committed work for recovery.
   CapacityUnavailable(String)
   /// The fence: a tool task asks to start an action's body.

@@ -11,6 +11,7 @@ import fabric/support/apps
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
+import gleam/time/duration
 import gleeunit/should
 
 fn call(id: String, name: String) -> model.ToolCall {
@@ -100,6 +101,7 @@ fn base() -> State {
     ),
     turns_used: 2,
     usage: run.TokenUsage(120, 40, 1, None),
+    replies: [],
     initial_message_count: 1,
     transcript: [
       model.UserMessage("pay bob\nplease"),
@@ -303,6 +305,7 @@ pub fn a_version_1_record_is_read_as_a_root_run_without_sub_agents_test() {
       ),
       turns_used: 1,
       usage: run.TokenUsage(0, 0, 0, None),
+      replies: [],
       initial_message_count: 1,
       transcript: [model.UserMessage("pay")],
       history: [],
@@ -639,4 +642,50 @@ pub fn the_thought_total_is_an_optional_key_of_usage_test() {
   let assert Ok(for_old_reader) = record.encode_as(thinking, record.V2)
   let assert Ok(old) = old_record.decode(for_old_reader)
   old.usage |> should.equal(old_run.TokenUsage(120, 40, 1))
+}
+
+/// The model's replies are stored as an optional `replies` key: absent while
+/// the run has none, so a record written before the key existed reads as a
+/// run with no recorded reply. Every writer version keeps them, and a reader
+/// from before the key existed ignores them and keeps the rest.
+pub fn replies_are_an_optional_key_test() {
+  let without = base()
+  let encoded = record.encode(without)
+  string.contains(encoded, "\"replies\"") |> should.be_false
+  record.decode(encoded) |> should.equal(Ok(without))
+
+  let replied =
+    controller.State(..without, replies: [
+      run.ReplyRecord(
+        turn: 1,
+        usage: Some(model.Usage(100, 30, Some(12))),
+        duration: duration.milliseconds(1250),
+      ),
+      run.ReplyRecord(
+        turn: 2,
+        usage: Some(model.Usage(20, 10, None)),
+        duration: duration.milliseconds(0),
+      ),
+      run.ReplyRecord(turn: 4, usage: None, duration: duration.milliseconds(7)),
+    ])
+  let encoded = record.encode(replied)
+  string.contains(encoded, "\"duration_ms\":1250") |> should.be_true
+  record.decode(encoded) |> should.equal(Ok(replied))
+  controller.snapshot(record_state(encoded)).replies
+  |> should.equal(replied.replies)
+
+  list.each([record.V2, record.V9], fn(writer) {
+    let assert Ok(older) = record.encode_as(replied, writer)
+    record.decode(older) |> should.equal(Ok(replied))
+  })
+
+  let assert Ok(for_old_reader) = record.encode_as(replied, record.V2)
+  let assert Ok(old) = old_record.decode(for_old_reader)
+  old.usage |> should.equal(old_run.TokenUsage(120, 40, 1))
+  old.turns_used |> should.equal(2)
+}
+
+fn record_state(encoded: String) -> State {
+  let assert Ok(state) = record.decode(encoded)
+  state
 }
