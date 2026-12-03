@@ -22,6 +22,8 @@ Commit `gleam.toml` and `manifest.toml` to retain the resolved versions and Git 
 
 Release `fabric_postgres-v0.5.0` requires Fabric 0.6; `fabric_postgres-v0.4.0` stays the release for Fabric 0.5. Move both together as the [Fabric migration guide](https://github.com/gleam-dream/fabric/blob/main/docs/MIGRATION.md#the-postgresql-adapter-moves-with-fabric-06) describes. The adapter's API, table and stored records are unchanged, so stored runs need no migration.
 
+Release `fabric_postgres-v0.5.0` works only with Fabric 0.6: its requirement excludes Fabric 0.7. `fabric_postgres` 0.6.0 will require `fabric >= 0.7.0 and < 0.8.0` and change no adapter API and no table. It is released once Fabric 0.7.0 is published on Hex, because the adapter requires the published core. Until the tag `fabric_postgres-v0.6.0` exists, an application that uses this adapter stays on Fabric 0.6; the [Fabric migration guide](https://github.com/gleam-dream/fabric/blob/main/docs/MIGRATION.md#the-postgresql-adapter-follows-fabric-070) gives the lines to change then.
+
 The package targets Erlang, requires Gleam 1.18 or later, and is tested against
 PostgreSQL 16. Its pog 4.1 and pgo 0.20 ranges match Grind's shared-pool requirements.
 

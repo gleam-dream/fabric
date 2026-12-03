@@ -1,4 +1,161 @@
-# Migrating from Fabric 0.5 to 0.6
+# Migrating Fabric
+
+This guide has one part for each breaking release, newest first. An application that skips a release works through the older part first, then the newer one.
+
+- [From 0.6 to 0.7](#migrating-from-06-to-07)
+- [From 0.5 to 0.6](#migrating-from-05-to-06)
+
+## Migrating from 0.6 to 0.7
+
+Fabric 0.7.0 is a breaking release. Change the dependency to `fabric >= 0.7.0 and < 0.8.0` in `gleam.toml`, then work through the sections below. An application that uses `fabric_postgres` reads [the last section](#the-postgresql-adapter-follows-fabric-070) first: it stays on Fabric 0.6 until the adapter's next release exists.
+
+| Change                                                                                                 | Who must act                                                                                      |
+| ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------- |
+| [`run.Snapshot` has a `replies` field](#runsnapshot-has-a-replies-field)                               | Code that constructs a `run.Snapshot` with every field or matches it by position                  |
+| [A negative token count fails the model call](#a-negative-token-count-fails-the-model-call)            | Applications with a custom `model.Model`, and tests whose scripted model reports usage            |
+| [A record written by Fabric 0.6 is missing replies](#a-record-written-by-fabric-06-is-missing-replies) | Applications that read `Snapshot.replies` and have runs stored by 0.6 or nodes that still run 0.6 |
+| [The PostgreSQL adapter follows Fabric 0.7.0](#the-postgresql-adapter-follows-fabric-070)              | Applications that use `fabric_postgres`                                                           |
+
+New in 0.7.0: the types `run.ReplyRecord` and `run.Replies`. Fabric 0.7.0 depends on the same ranges of llm_wire, http_gun, json_blueprint and sinal as Fabric 0.6.1, so no sibling package moves. Stored records need no migration.
+
+### `run.Snapshot` has a `replies` field
+
+**What changed.** A run record now keeps one entry for each model reply that was applied to the run. `run.Snapshot` has a new last field, `replies: run.Replies`:
+
+- `run.EveryReply(replies)` holds every reply of the run, oldest first.
+- `run.RepliesMissing(kept)` says the record lost some replies and holds the ones it kept. [A later section](#a-record-written-by-fabric-06-is-missing-replies) says when a record reads this way.
+- Each entry is a `run.ReplyRecord(turn, usage, duration)`: the model attempt the reply answered (the same number as `ActionId.turn` of the calls it requested), the usage the provider reported for it (`None` when it reported none), and how long the model call took. The duration excludes the wait before a retry.
+
+An attempt whose call failed, was cancelled or was lost with its runner has no entry. The usage of the entries in `EveryReply` adds up to the run's `usage`.
+
+**Why.** In 0.6 the usage of one reply reached only the `model_turn` telemetry event, and nothing recorded how long a model call took. An application that keeps a run as training or evaluation data can now read each attempt's cost from the record, for any ending. The decision is [ADR 0028](https://github.com/gleam-dream/fabric/blob/main/docs/adr/0028-keep-each-model-reply-in-the-run-record.md).
+
+**Who is affected.** Code that constructs a `run.Snapshot` with every field, by label or by position, and code that matches it by position with every field: it no longer compiles. This is usually a test fixture. Code that reads fields by label (`snapshot.usage`), matches with `..` or updates with `..` compiles unchanged.
+
+**What to do.** Add the field to each construction, and add `..` or the new position to each positional match:
+
+```gleam
+// 0.6
+run.Snapshot(
+  run: id,
+  agent: run.DefinitionId(name: "desk", version: 1),
+  incarnation: 0,
+  parent: None,
+  status: run.Finished(run.Completed("done")),
+  turns_used: 1,
+  max_turns: 8,
+  usage: run.TokenUsage(
+    input_tokens: 12,
+    output_tokens: 5,
+    unreported_replies: 0,
+    thought_tokens: None,
+  ),
+  transcript: [],
+  actions: [],
+)
+
+// 0.7
+run.Snapshot(
+  run: id,
+  agent: run.DefinitionId(name: "desk", version: 1),
+  incarnation: 0,
+  parent: None,
+  status: run.Finished(run.Completed("done")),
+  turns_used: 1,
+  max_turns: 8,
+  usage: run.TokenUsage(
+    input_tokens: 12,
+    output_tokens: 5,
+    unreported_replies: 0,
+    thought_tokens: None,
+  ),
+  transcript: [],
+  actions: [],
+  replies: run.EveryReply([
+    run.ReplyRecord(
+      turn: 1,
+      usage: Some(model.Usage(
+        input_tokens: 12,
+        output_tokens: 5,
+        thought_tokens: None,
+      )),
+      duration: duration.milliseconds(40),
+    ),
+  ]),
+)
+```
+
+A fixture for a run that made no model attempt uses `replies: run.EveryReply([])`.
+
+Reading the replies is new and optional. Match on the variant; do not treat `kept` as the whole run:
+
+```gleam
+// 0.6: the record holds only the run's totals
+let tokens = snapshot.usage.input_tokens + snapshot.usage.output_tokens
+
+// 0.7: the record also holds each reply
+let per_reply = case snapshot.replies {
+  run.EveryReply(replies) ->
+    Ok(
+      list.map(replies, fn(reply) {
+        #(reply.turn, reply.usage, duration.to_milliseconds(reply.duration))
+      }),
+    )
+  run.RepliesMissing(kept: _) -> Error(Nil)
+}
+```
+
+The usage example [`usage/run_record`](https://github.com/gleam-dream/fabric/blob/main/examples/usage/src/usage/run_record.gleam) reads a run's calls, replies and totals this way.
+
+### A negative token count fails the model call
+
+**What changed.** A reply whose `model.Usage` has a negative `input_tokens`, `output_tokens` or `thought_tokens` is refused before anything of it is applied. The attempt fails with a model error of kind `model.InvalidReply`, which is not retried, so the run ends `Finished(Failed(ModelFailed(error)))`. The record holds no reply and no tokens for that attempt. In 0.6 Fabric applied the reply and added the negative count to the run's totals.
+
+**Why.** A token count cannot be negative, and a record that held one could not be read back: decoding refuses a stored reply with a negative count as corrupt.
+
+**Who is affected.** A custom `model.Model`, or a scripted model in a test, that returns a negative count, for example `-1` to mean that the provider reported nothing. `fabric/llm.model` passes on the counts llm_wire reports and is held to the same rule.
+
+**What to do.** Report usage that is not known as `None`, never as a negative number:
+
+```gleam
+// 0.6: applied, and -1 entered the totals
+Ok(model.FinalAnswer("done", Some(model.Usage(-1, -1, None))))
+
+// 0.7: the reply above ends the run as Failed(ModelFailed); report no usage instead
+Ok(model.FinalAnswer("done", None))
+```
+
+A reply without usage is counted in `TokenUsage.unreported_replies` and is not counted as zero tokens.
+
+### A record written by Fabric 0.6 is missing replies
+
+**What changed.** Fabric 0.6 keeps no replies. Fabric 0.7 stores them under a new `"replies"` key of the run record and adds no record version, so both releases read each other's records:
+
+- Fabric 0.7 reads a record that Fabric 0.6 wrote. If the run had started a model attempt (`turns_used` above 0), its replies read as `RepliesMissing([])`. If it had started none, they read as `EveryReply([])`.
+- Fabric 0.6 reads a record that Fabric 0.7 wrote and ignores the key. When that 0.6 node next writes the record, the replies recorded so far are dropped.
+- A reply applied to a record that is missing replies is appended to `kept`. A record that has read as `RepliesMissing` never reads as `EveryReply` again.
+
+`turns_used`, `usage` and `actions` cover the whole run in both cases.
+
+**Who is affected.** An application that reads `Snapshot.replies` and has runs stored by 0.6, or that deploys 0.7 node by node while 0.6 nodes still run. During such a rolling deployment, a run that has started a model attempt and that a 0.6 node writes even once reads as `RepliesMissing` from then on.
+
+**What to do.** Nothing in stored data: no migration, backfill or record rewrite is needed. In code that needs each attempt's cost, match `EveryReply` and handle `RepliesMissing` as a run whose per-reply figures are incomplete; its totals are still in `usage`. To have every reply of a run, start the run after every node that can write it runs 0.7.
+
+### The PostgreSQL adapter follows Fabric 0.7.0
+
+**What changed.** `fabric_postgres-v0.5.0` requires `fabric >= 0.6.0 and < 0.7.0`, so it works only with Fabric 0.6: a project that names it cannot resolve Fabric 0.7. The adapter requires the published core from Hex, so its next release cannot be made before Fabric 0.7.0 is on Hex. `fabric_postgres` 0.6.0 follows once Fabric 0.7.0 is published, under the tag `fabric_postgres-v0.6.0`. It will require `fabric >= 0.7.0 and < 0.8.0` and change no adapter API and no table. The adapter stores each record as Fabric encoded it, so the new key needs no schema migration.
+
+**What to do.** Stay on Fabric 0.6 and `fabric_postgres-v0.5.0` until the tag `fabric_postgres-v0.6.0` exists. Then move both together:
+
+```toml
+[dependencies]
+fabric = ">= 0.7.0 and < 0.8.0"
+fabric_postgres = { git = "https://github.com/gleam-dream/fabric.git", ref = "fabric_postgres-v0.6.0", path = "integrations/fabric_postgres" }
+```
+
+Stored runs need no migration. They read as [the previous section](#a-record-written-by-fabric-06-is-missing-replies) describes.
+
+## Migrating from 0.5 to 0.6
 
 Fabric 0.6.0 is a breaking release. Change the dependency to `fabric >= 0.6.0 and < 0.7.0` in `gleam.toml`, then work through the sections below in order. The first one affects every application.
 
@@ -13,7 +170,7 @@ Fabric 0.6.0 is a breaking release. Change the dependency to `fabric >= 0.6.0 an
 
 New in 0.6.0 and not breaking: `graph.check_approval`, `approvers.Request`, the `fabric/store/projection` module, and `encode_stored` and `inspect_stored` in `fabric/store/discovery`, `fabric/store/retention` and `fabric/store/statistics`.
 
-## `agent.build_with` is renamed `agent.build`
+### `agent.build_with` is renamed `agent.build`
 
 **What changed.** Fabric 0.5.1 had two constructors: `agent.build(spec)`, which took a built spec and was deprecated, and `agent.build_with(builder)`, which took a function that makes the spec. Fabric 0.6 removes the first and gives the second its name. `agent.build` now takes `fn() -> Spec(context, answer)`; its result is unchanged.
 
@@ -33,7 +190,7 @@ let assert Ok(legacy) = agent.build(fn() { summarizer_spec(model) })
 
 The rules for what a builder may capture are in the README section [Codecs in tools and answers](https://github.com/gleam-dream/fabric/blob/main/README.md#codecs-in-tools-and-answers).
 
-## Sibling packages moved to new ranges
+### Sibling packages moved to new ranges
 
 **What changed.** Fabric 0.6 depends on these ranges:
 
@@ -62,7 +219,7 @@ The rules for what a builder may capture are in the README section [Codecs in to
 
 - **Parse limits.** Tool and answer codecs are json_blueprint 3 codecs. Fabric decodes the model's tool arguments and final answers with json_blueprint's default parse limits (1 MiB, depth 128), so a larger argument or answer fails to decode like any other invalid one. Fabric reads its own stored records without those limits.
 
-## A proof answers one request
+### A proof answers one request
 
 **What changed.** A proof from `approvers.check` was bound to a requirement: a proof checked for one run's `"refund"` request could answer another run's `"refund"` request. Fabric 0.6 binds a proof to the exact request it answers: the run, the action or graph activation, and the revision of the request. Consequences:
 
@@ -96,7 +253,7 @@ let assert Ok(proof) = graph.check_approval(approvers, token, graph_ref)
 
 Check the credential again for each request, right before answering it; do not keep one proof for several requests. A `case` on `ProofError` that names `OtherRequirement` must name `OtherRequest`.
 
-## An unrecognized provider stop fails the model call
+### An unrecognized provider stop fails the model call
 
 **What changed.** llm_wire 0.3 reports a stop reason it does not recognize as `UnrecognizedStop`. Fabric's agent adapter (`fabric/llm`) turns it into a model error of kind `model.InvalidReply`, which ends the turn without retrying it. The graph decision adapter (`fabric/graph/llm`) fails the decision with `tool.Explain`. In 0.5 llm_wire did not report such a stop.
 
@@ -104,7 +261,7 @@ Check the credential again for each request, right before answering it; do not k
 
 **What to do.** Nothing, unless the application treats every `InvalidReply` as a schema problem. The error detail names the provider's reason and the size of the discarded text.
 
-## A graph runner retries its commits
+### A graph runner retries its commits
 
 **What changed.** A graph runner now commits a transition by the agent runner's rule: it retries a store that reports `Unavailable`, with a bounded backoff of about 0.6 seconds, and reads the record back after a conflict to confirm whether the write was its own. In 0.5 one transient store error stopped the graph run. A start fence whose write lands late is now confirmed as the runner's own write, and its body runs once; in 0.5 the run became `Unattended` and then blocked on an uncertain effect.
 
@@ -112,7 +269,7 @@ Check the credential again for each request, right before answering it; do not k
 
 **What to do.** Nothing in code. Tests that simulate an unconfirmed graph commit with a single store fault must inject faults for longer than the retries last.
 
-## The PostgreSQL adapter moves with Fabric 0.6
+### The PostgreSQL adapter moves with Fabric 0.6
 
 **What changed.** `fabric_postgres-v0.4.0` requires `fabric >= 0.5.0 and < 0.6.0`. `fabric_postgres-v0.5.0` requires `fabric >= 0.6.0 and < 0.7.0`. It changes no adapter API and no table: it derives a record's phase from the decoded record (`fabric/store/projection`), and its records stay byte for byte the same. Its version is a minor bump because its `Store` comes from Fabric 0.6.
 
@@ -126,6 +283,6 @@ fabric_postgres = { git = "https://github.com/gleam-dream/fabric.git", ref = "fa
 
 Rename `agent.build_with` and update approval checks as described above. Stored runs need no migration.
 
-## Store changes that need no action
+### Store changes that need no action
 
 The store process no longer keeps an entry for an ended watch, handles a runner exit or a commit without reading every run, and derives the retention, discovery and statistics projections from one decode of each record (`fabric/store/projection.project`). Record formats, phase tags and the versions of discovery and retention metadata are unchanged. A custom store backend may call `projection.project` instead of decoding a record once per projection.

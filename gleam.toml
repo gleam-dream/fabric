@@ -9,7 +9,7 @@ repository = { type = "github", user = "gleam-dream", repo = "fabric" }
 internal_modules = ["fabric/internal", "fabric/internal/*"]
 
 [[documentation.pages]]
-title = "Migrating from 0.5 to 0.6"
+title = "Migrating between releases"
 path = "migration.html"
 source = "docs/MIGRATION.md"
 
