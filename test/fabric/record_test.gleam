@@ -768,6 +768,84 @@ pub fn replies_with_an_unknown_tag_are_corrupt_test() {
   let assert Error(record.Corrupt(_)) = record.decode(encoded)
 }
 
+/// What reading a record of `replied()` with `replies` in place of its own
+/// reports.
+fn read_with(replies: run.Replies) -> Result(State, record.DecodeError) {
+  record.decode(record.encode(controller.State(..replied(), replies:)))
+}
+
+fn timed(
+  turn: Int,
+  usage: option.Option(model.Usage),
+  milliseconds: Int,
+) -> run.ReplyRecord {
+  run.ReplyRecord(turn:, usage:, duration: duration.milliseconds(milliseconds))
+}
+
+/// A stored reply cannot have taken negative time or report negative
+/// tokens.
+pub fn a_reply_with_a_negative_duration_or_token_count_is_corrupt_test() {
+  read_with(run.RepliesMissing([timed(1, None, -1)]))
+  |> should.equal(Error(record.Corrupt("a reply has a negative duration")))
+  list.each(
+    [
+      model.Usage(-1, 0, None),
+      model.Usage(0, -1, None),
+      model.Usage(0, 0, Some(-1)),
+    ],
+    fn(usage) {
+      read_with(run.RepliesMissing([timed(1, Some(usage), 0)]))
+      |> should.equal(
+        Error(record.Corrupt("a reply reports a negative token count")),
+      )
+    },
+  )
+}
+
+/// Each reply answers its own attempt of the run: the turns rise from 1
+/// and none is beyond the turns the run has used. The check applies to
+/// kept replies as to every reply.
+pub fn replies_out_of_order_repeated_or_beyond_the_turns_used_are_corrupt_test() {
+  let order =
+    Error(record.Corrupt(
+      "replies must answer different turns, in order, from turn 1",
+    ))
+  read_with(run.RepliesMissing([timed(2, None, 0), timed(1, None, 0)]))
+  |> should.equal(order)
+  read_with(run.RepliesMissing([timed(2, None, 0), timed(2, None, 0)]))
+  |> should.equal(order)
+  read_with(run.RepliesMissing([timed(0, None, 0)])) |> should.equal(order)
+  // `replied()` has used four turns.
+  let assert Ok(_) = read_with(run.RepliesMissing([timed(4, None, 0)]))
+  read_with(run.RepliesMissing([timed(5, None, 0)]))
+  |> should.equal(
+    Error(record.Corrupt("a reply answers a turn the run has not used")),
+  )
+}
+
+/// A record that says it holds every reply holds the replies its totals
+/// were summed from. One that lists fewer, or other figures, contradicts
+/// itself; kept replies are only a part and are not held to the totals.
+pub fn every_reply_adds_up_to_the_runs_usage_test() {
+  let assert run.EveryReply([first, second, third]) = replied().replies
+  let adds_up =
+    Error(record.Corrupt(
+      "the usage of every reply must add up to the run's usage",
+    ))
+  read_with(run.EveryReply([first, third])) |> should.equal(adds_up)
+  read_with(run.EveryReply([first, second])) |> should.equal(adds_up)
+  read_with(
+    run.EveryReply([
+      first,
+      second,
+      timed(4, Some(model.Usage(0, 0, None)), 7),
+    ]),
+  )
+  |> should.equal(adds_up)
+  let assert Ok(_) = read_with(run.EveryReply([first, second, third]))
+  let assert Ok(_) = read_with(run.RepliesMissing([first, third]))
+}
+
 fn record_state(encoded: String) -> State {
   let assert Ok(state) = record.decode(encoded)
   state

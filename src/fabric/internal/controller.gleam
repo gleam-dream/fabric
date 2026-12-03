@@ -1937,7 +1937,9 @@ fn update(
   }
 }
 
-fn add_usage(total: TokenUsage, usage: Option(model.Usage)) -> TokenUsage {
+/// The run's totals after a reply that reported `usage`: the totals are
+/// this sum over every reply, which a stored record is checked against.
+pub fn add_usage(total: TokenUsage, usage: Option(model.Usage)) -> TokenUsage {
   case usage {
     Some(model.Usage(input, output, thought)) ->
       run.TokenUsage(

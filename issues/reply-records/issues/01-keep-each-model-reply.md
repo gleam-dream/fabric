@@ -23,6 +23,9 @@ controller appends the entry when it applies the reply. Stored under a
 - A record without the key reads as missing replies, unless its run started
   no model attempt, and replies applied afterwards stay marked as kept: no
   write makes such a record read as holding every reply.
+- Decoding refuses replies with a negative duration or token count, with
+  turns repeated, out of order or beyond `turns_used`, and a full list
+  that does not add up to the usage totals.
 - `examples/usage` shows reading a rested run's calls, replies and totals.
 
 ## Comments

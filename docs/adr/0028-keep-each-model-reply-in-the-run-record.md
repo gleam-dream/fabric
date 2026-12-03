@@ -55,6 +55,15 @@ The run record keeps one entry per recorded model reply.
   node's next write removes the key again, and this release's writes keep
   the tag.
 
+- **What decoding checks.** As ADR 0020 has decoding validate shape and
+  links, a record is corrupt when a stored reply has a negative duration or
+  token count, when the replies' turns do not rise from 1 to at most
+  `turns_used` (so none is repeated and none answers an attempt the run
+  never made), or when a list tagged `every` does not add up to the
+  record's usage totals and its count of replies without usage. Kept
+  replies are a part of the run and are not held to the totals. The totals
+  check confirms a claim the record makes; it is not how loss is detected.
+
 ## Rejected alternatives
 
 - **Recording failed attempts too.** A failed call has a duration and an
