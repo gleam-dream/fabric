@@ -17,6 +17,7 @@ import fabric/support/apps
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
+import gleam/time/duration
 import gleeunit/should
 
 // --- fixtures ----------------------------------------------------------------
@@ -130,6 +131,7 @@ fn tools_requested(
     controller.ModelReplied(
       1,
       ToolRequest(model.AssistantTurn("", calls, None), usage(10)),
+      duration.milliseconds(0),
     ),
   )
 }
@@ -174,7 +176,11 @@ pub fn final_answer_completes_the_run_test() {
     step(
       env(),
       state,
-      controller.ModelReplied(1, FinalAnswer("done", usage(3))),
+      controller.ModelReplied(
+        1,
+        FinalAnswer("done", usage(3)),
+        duration.milliseconds(0),
+      ),
     )
   effects |> should.equal([])
   controller.status(state) |> should.equal(run.Finished(run.Completed("done")))
@@ -426,6 +432,7 @@ pub fn token_budget_uses_observed_usage_test() {
           model.AssistantTurn("", [weather("w", "Paris")], None),
           usage(12),
         ),
+        duration.milliseconds(0),
       ),
     )
   effects |> should.equal([])
@@ -455,6 +462,7 @@ pub fn missing_usage_under_a_token_budget_is_reported_test() {
           model.AssistantTurn("", [weather("w", "Paris")], None),
           None,
         ),
+        duration.milliseconds(0),
       ),
     )
   controller.status(state)
@@ -472,7 +480,15 @@ pub fn missing_usage_without_a_budget_is_counted_test() {
   let env = env()
   let state = begin(env, limits())
   let #(state, _) =
-    step(env, state, controller.ModelReplied(1, FinalAnswer("ok", None)))
+    step(
+      env,
+      state,
+      controller.ModelReplied(
+        1,
+        FinalAnswer("ok", None),
+        duration.milliseconds(0),
+      ),
+    )
   controller.snapshot(state).usage
   |> should.equal(run.TokenUsage(
     0,
@@ -492,6 +508,7 @@ pub fn malformed_tool_batches_are_protocol_violations_test() {
       controller.ModelReplied(
         1,
         ToolRequest(model.AssistantTurn("", [], None), usage(1)),
+        duration.milliseconds(0),
       ),
     )
   let assert run.Finished(run.Failed(run.ModelProtocolViolation(_))) =
@@ -546,7 +563,11 @@ pub fn cancel_while_the_model_is_called_abandons_the_reply_test() {
   controller.step(
     env,
     state,
-    controller.ModelReplied(1, FinalAnswer("late", None)),
+    controller.ModelReplied(
+      1,
+      FinalAnswer("late", None),
+      duration.milliseconds(0),
+    ),
   )
   |> should.equal(Error(controller.RunEnded))
 }
@@ -654,6 +675,7 @@ pub fn thought_tokens_are_totalled_without_spending_the_budget_twice_test() {
             thought_tokens: Some(5),
           )),
         ),
+        duration.milliseconds(0),
       ),
     )
   controller.snapshot(state).usage
@@ -670,6 +692,7 @@ pub fn thought_tokens_are_totalled_without_spending_the_budget_twice_test() {
           "ok",
           Some(Usage(input_tokens: 9, output_tokens: 7, thought_tokens: Some(3))),
         ),
+        duration.milliseconds(0),
       ),
     )
   controller.status(state) |> should.equal(run.Finished(run.Completed("ok")))
@@ -692,6 +715,7 @@ pub fn an_unreported_thought_count_is_not_zero_test() {
           model.AssistantTurn("", [weather("w", "Paris")], None),
           Some(Usage(input_tokens: 4, output_tokens: 2, thought_tokens: None)),
         ),
+        duration.milliseconds(0),
       ),
     )
   controller.snapshot(state).usage
@@ -708,6 +732,7 @@ pub fn an_unreported_thought_count_is_not_zero_test() {
           model.AssistantTurn("", [weather("x", "Rome")], None),
           Some(Usage(input_tokens: 4, output_tokens: 2, thought_tokens: Some(0))),
         ),
+        duration.milliseconds(0),
       ),
     )
   controller.snapshot(state).usage
@@ -724,8 +749,150 @@ pub fn an_unreported_thought_count_is_not_zero_test() {
           "ok",
           Some(Usage(input_tokens: 1, output_tokens: 1, thought_tokens: None)),
         ),
+        duration.milliseconds(0),
       ),
     )
   controller.snapshot(state).usage
   |> should.equal(run.TokenUsage(9, 5, 0, Some(0)))
+}
+
+/// An applied reply appends exactly one record with the turn, the reported
+/// usage and the call's duration; a reply to another turn is refused and
+/// records nothing.
+pub fn an_applied_reply_is_recorded_once_with_its_usage_and_duration_test() {
+  let env = env()
+  let state = begin(env, limits())
+  let #(state, _) =
+    step(
+      env,
+      state,
+      controller.ModelReplied(
+        1,
+        ToolRequest(
+          model.AssistantTurn("", [weather("w", "Paris")], None),
+          usage(10),
+        ),
+        duration.milliseconds(420),
+      ),
+    )
+  controller.snapshot(state).replies
+  |> should.equal(
+    run.EveryReply([
+      run.ReplyRecord(
+        turn: 1,
+        usage: usage(10),
+        duration: duration.milliseconds(420),
+      ),
+    ]),
+  )
+  controller.step(
+    env,
+    state,
+    controller.ModelReplied(
+      1,
+      FinalAnswer("late", usage(3)),
+      duration.milliseconds(5),
+    ),
+  )
+  |> should.equal(Error(controller.StaleEvent))
+
+  let #(state, _) =
+    run_tool(env, state, ActionId(1, "w"), invocation.Returned("\"sunny\""))
+  let #(state, _) =
+    step(
+      env,
+      state,
+      controller.ModelReplied(2, FinalAnswer("done", None), duration.seconds(2)),
+    )
+  let assert run.EveryReply(replies) = controller.snapshot(state).replies
+  replies
+  |> list.map(fn(reply) { #(reply.turn, reply.usage, reply.duration) })
+  |> should.equal([
+    #(1, usage(10), duration.milliseconds(420)),
+    #(2, None, duration.seconds(2)),
+  ])
+}
+
+/// A handoff gives back a turn whose call was never made, and recovery of
+/// a lost call issues a new attempt: neither records nor drops a reply, so
+/// a recovered run records the reply of each turn at most once.
+pub fn handoff_and_recovery_keep_the_recorded_replies_test() {
+  let env = env()
+  let state = begin(env, limits())
+  let #(state, _) = tools_requested(env, state, [weather("w", "Paris")])
+  let #(state, _) =
+    run_tool(env, state, ActionId(1, "w"), invocation.Returned("\"sunny\""))
+  let recorded = controller.snapshot(state).replies
+  let assert run.EveryReply([run.ReplyRecord(turn: 1, ..)]) = recorded
+
+  let handed = controller.hand_off(env, state)
+  let assert Ok(read) = record.decode(record.encode(handed))
+  let #(recovered, _) = controller.recover(env, read)
+  controller.snapshot(recovered).replies |> should.equal(recorded)
+  let #(finished, _) =
+    step(
+      env,
+      recovered,
+      controller.ModelReplied(2, FinalAnswer("done", None), duration.seconds(1)),
+    )
+  let assert run.EveryReply(replies) = controller.snapshot(finished).replies
+  list.map(replies, fn(reply) { reply.turn }) |> should.equal([1, 2])
+
+  // A lost call is issued again as a new attempt; the lost one has no reply.
+  let #(lost, effects) = controller.recover(env, state)
+  let assert [CallModel(3, _)] = effects
+  controller.snapshot(lost).replies |> should.equal(recorded)
+}
+
+/// A record that lost replies keeps the later ones as kept: applying a reply
+/// never turns it into a record that holds every reply.
+pub fn a_reply_applied_to_a_record_that_lost_replies_is_kept_as_partial_test() {
+  let env = env()
+  let state =
+    controller.State(..begin(env, limits()), replies: run.RepliesMissing([]))
+  let #(state, _) =
+    step(
+      env,
+      state,
+      controller.ModelReplied(
+        1,
+        FinalAnswer("done", usage(3)),
+        duration.seconds(1),
+      ),
+    )
+  controller.snapshot(state).replies
+  |> should.equal(
+    run.RepliesMissing(kept: [
+      run.ReplyRecord(turn: 1, usage: usage(3), duration: duration.seconds(1)),
+    ]),
+  )
+}
+
+/// A reply that reports a negative token count is not applied: the attempt
+/// ends as an `InvalidReply` model failure, no reply is recorded, the totals
+/// are unchanged, and the state still encodes to a record that decodes.
+pub fn a_reply_with_a_negative_token_count_is_a_model_failure_test() {
+  let env = env()
+  let begun = begin(env, limits())
+  let #(state, effects) =
+    step(
+      env,
+      begun,
+      controller.ModelReplied(
+        1,
+        FinalAnswer(
+          "done",
+          Some(Usage(input_tokens: -1, output_tokens: 1, thought_tokens: None)),
+        ),
+        duration.milliseconds(5),
+      ),
+    )
+  effects |> should.equal([])
+  let assert run.Finished(run.Failed(run.ModelFailed(error))) =
+    controller.status(state)
+  model.error_kind(error) |> should.equal(model.InvalidReply)
+  let snapshot = controller.snapshot(state)
+  snapshot.replies |> should.equal(run.EveryReply([]))
+  snapshot.usage |> should.equal(controller.snapshot(begun).usage)
+  record.decode(record.encode(state)) |> should.equal(Ok(state))
 }

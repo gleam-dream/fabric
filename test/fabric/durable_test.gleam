@@ -916,6 +916,7 @@ pub fn cancelling_a_record_a_lost_runner_left_stopping_ends_it_test() {
       ),
       turns_used: 1,
       usage: run.TokenUsage(0, 0, 0, None),
+      replies: run.EveryReply([]),
       initial_message_count: 1,
       transcript: [
         model.UserMessage("go"),

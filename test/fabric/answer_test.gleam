@@ -12,6 +12,7 @@ import fabric/support
 import fabric/support/apps
 import gleam/list
 import gleam/option.{None, Some}
+import gleam/time/duration
 import gleeunit/should
 
 // --- fixtures ----------------------------------------------------------------
@@ -109,6 +110,7 @@ fn suspended() -> #(State, run.PendingApproval) {
           model.AssistantTurn("", [transfer(), weather()], None),
           Some(Usage(1, 1, None)),
         ),
+        duration.milliseconds(0),
       ),
     )
   let #(state, _) = step(env, state, controller.ToolStarting(ActionId(1, "w")))
@@ -356,6 +358,7 @@ fn batch(calls: List(model.ToolCall)) -> State {
           model.AssistantTurn("", calls, None),
           Some(Usage(1, 1, None)),
         ),
+        duration.milliseconds(0),
       ),
     )
   state

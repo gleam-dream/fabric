@@ -4,6 +4,7 @@ import fabric/model
 import fabric/run
 import fabric/store
 import gleam/erlang/process
+import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
 import gleam/time/duration
@@ -18,6 +19,7 @@ import usage/handover
 import usage/limits
 import usage/reconcile
 import usage/recovery
+import usage/run_record
 import usage/summarize
 import usage/support
 import usage/waiting
@@ -175,4 +177,25 @@ pub fn a_payee_outside_the_runs_accounts_is_refused_test() {
 pub fn a_desk_with_a_repeated_account_is_refused_test() {
   let model = support.answering("done")
   let assert Error(_) = codecs.payer(model, ["ada", "ada"])
+}
+
+pub fn a_rested_run_reads_its_calls_replies_and_totals_test() {
+  let read = run_record.read()
+  read.calls
+  |> should.equal([
+    run_record.Call(
+      turn: 1,
+      tool: "echo",
+      arguments_json: "{\"text\":\"hello\"}",
+      state: run.Succeeded("\"hello\""),
+    ),
+  ])
+  let usage =
+    Some(model.Usage(input_tokens: 10, output_tokens: 5, thought_tokens: None))
+  let assert Ok(replies) = read.replies
+  list.map(replies, fn(reply) { #(reply.turn, reply.usage) })
+  |> should.equal([#(1, usage), #(2, usage)])
+  read.turns |> should.equal(2)
+  read.ending |> should.equal("the run completed")
+  read.usage |> should.equal(run.TokenUsage(20, 10, 0, None))
 }

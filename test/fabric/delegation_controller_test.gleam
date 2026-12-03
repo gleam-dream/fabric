@@ -18,6 +18,7 @@ import fabric/support/scripted
 import fabric/tool
 import gleam/list
 import gleam/option.{None, Some}
+import gleam/time/duration
 import gleeunit/should
 import json/blueprint/codec
 
@@ -102,6 +103,7 @@ fn acting(
     controller.ModelReplied(
       1,
       ToolRequest(model.AssistantTurn("", calls, None), None),
+      duration.milliseconds(0),
     ),
   )
 }

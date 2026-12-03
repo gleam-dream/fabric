@@ -78,6 +78,7 @@ fn cancelled() -> State {
       ),
       None,
     ),
+    duration.milliseconds(0),
   ))
   |> step(controller.ToolStarting(a))
   |> step(controller.ToolStarting(b))

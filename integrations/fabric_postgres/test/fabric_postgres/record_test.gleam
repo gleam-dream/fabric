@@ -2,6 +2,9 @@
 //// lets Fabric recognise its own write by its token after an
 //// `Unavailable`; the `phase` column follows the record's phase tag.
 
+import fabric/internal/controller
+import fabric/internal/record
+import fabric/run
 import fabric/store/backend
 import fabric_postgres
 import fabric_postgres/support
@@ -68,6 +71,47 @@ pub fn records_come_back_byte_for_byte_test() {
     |> should.equal(Ok(backend.Current(2, record, backend.Held("o1", True))))
     phase(connection, schema, run) |> should.equal(tag)
   })
+}
+
+/// A finished run whose record carries its model replies under `replies`,
+/// as a Fabric release that keeps replies stores it. The parent package
+/// asserts that this is exactly what it writes and reads
+/// (`test/fabric/record_test.gleam`, `stored_with_replies`). This package
+/// builds against the published core, which cannot encode such a record, so
+/// the text is repeated here.
+const stored_with_replies =
+  "{\"format\":\"fabric.run\",\"version\":10,\"write\":\"w\",\"run\":\"run-01\",\"agent\":{\"name\":\"desk\",\"version\":3},\"incarnation\":1,\"parent\":null,\"depth\":0,\"limits\":{\"max_turns\":8,\"token_budget\":20000,\"max_children\":3,\"max_depth\":2},\"turns_used\":2,\"usage\":{\"input_tokens\":12,\"output_tokens\":4,\"unreported_replies\":1,\"thought_tokens\":1},\"transcript\":[{\"tag\":\"user\",\"text\":\"go\"}],\"history\":[],\"approvals_issued\":0,\"phase\":{\"tag\":\"ended\",\"outcome\":{\"tag\":\"completed\",\"text\":\"done\"}},\"initial_message_count\":1,\"family_budget\":null,\"replies\":{\"tag\":\"every\",\"replies\":[{\"turn\":1,\"usage\":{\"input_tokens\":12,\"output_tokens\":4,\"thought_tokens\":1},\"duration_ms\":1250},{\"turn\":2,\"usage\":null,\"duration_ms\":7}]}}"
+
+/// A record with replies goes through the table untouched, so the release
+/// that wrote it reads its replies back. The published core this package
+/// builds against ignores the key and reads the rest of the same record.
+pub fn a_record_with_replies_round_trips_test() {
+  let connection = support.pool(1)
+  let schema = support.schema()
+  let backend =
+    fabric_postgres.backend(support.migrated(connection, "a", schema))
+  backend.insert("run-01", stored_with_replies, backend.Release)
+  |> should.equal(Ok(Nil))
+  backend.get("run-01")
+  |> should.equal(Ok(backend.Current(1, stored_with_replies, backend.Free)))
+  phase(connection, schema, "run-01") |> should.equal(Some("ended"))
+  // Written again by a lease holder: a new revision, the same bytes.
+  backend.compare_and_set(
+    "run-01",
+    1,
+    stored_with_replies,
+    backend.Claim("o1", 60_000),
+  )
+  |> should.equal(Ok(Nil))
+  let assert Ok(backend.Current(2, read, backend.Held("o1", True))) =
+    backend.get("run-01")
+  read |> should.equal(stored_with_replies)
+  string.contains(read, "\"replies\":{\"tag\":\"every\"") |> should.be_true
+
+  let assert Ok(state) = record.decode(read)
+  state.turns_used |> should.equal(2)
+  controller.status(state)
+  |> should.equal(run.Finished(run.Completed("done")))
 }
 
 /// A run id outside what the table accepts is refused by its CHECK, as an

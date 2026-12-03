@@ -30,6 +30,7 @@ fn state(phase: agent.Phase) -> agent.State {
     agent.Limits(4, None, 3, 3),
     1,
     run.TokenUsage(0, 0, 0, None),
+    run.EveryReply([]),
     [model.UserMessage("private prompt")],
     1,
     [],

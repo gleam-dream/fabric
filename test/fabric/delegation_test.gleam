@@ -322,6 +322,65 @@ pub fn a_sub_agent_starts_only_after_approval_even_across_a_restart_test() {
   restart.remove_dir(dir)
 }
 
+/// A sub-agent's model replies belong to its own run. The parent's record
+/// lists the parent's replies and totals only; the child's replies and
+/// their usage are read from the child run its action names.
+pub fn a_sub_agents_replies_are_in_its_own_run_test() {
+  let parent_usage = fn(input) { Some(model.Usage(input, 1, None)) }
+  let child_usage = Some(model.Usage(700, 70, Some(7)))
+  let child =
+    agent.new(
+      "researcher",
+      model.new(fn(_request) { Ok(model.FinalAnswer("found", child_usage)) }),
+      [],
+      policy.always_allow(),
+    )
+    |> support.agent
+  let parent =
+    agent.new(
+      "agent",
+      model.new(fn(request: model.Request) {
+        case request.turn {
+          1 ->
+            Ok(model.ToolRequest(
+              model.AssistantTurn("", [research_call("r", "gleam")], None),
+              parent_usage(10),
+            ))
+          _ -> Ok(model.FinalAnswer("final", parent_usage(20)))
+        }
+      }),
+      [],
+      policy.always_allow(),
+    )
+    |> agent.with_sub_agent(research(), to: child, prompt: fn(topic: Topic) {
+      topic.topic
+    })
+    |> support.agent
+  let assert Ok(run) =
+    fabric.start(
+      support.store(),
+      parent,
+      id: run.new_id(),
+      context: Nil,
+      prompt: "look it up",
+      correlation: None,
+    )
+  let assert Ok(run.Finished(run.Completed("final"))) =
+    fabric.await(run, within: duration.milliseconds(5000))
+
+  let assert Ok(own) = fabric.snapshot(run)
+  let assert run.EveryReply(replies) = own.replies
+  list.map(replies, fn(reply) { #(reply.turn, reply.usage) })
+  |> should.equal([#(1, parent_usage(10)), #(2, parent_usage(20))])
+  own.usage |> should.equal(run.TokenUsage(30, 2, 0, None))
+
+  let assert Ok(delegated) = fabric.snapshot(child_of(run))
+  let assert run.EveryReply(replies) = delegated.replies
+  list.map(replies, fn(reply) { #(reply.turn, reply.usage) })
+  |> should.equal([#(1, child_usage)])
+  delegated.usage |> should.equal(run.TokenUsage(700, 70, 0, Some(7)))
+}
+
 /// A rejected start never creates the child; the model sees the rejection.
 pub fn a_rejected_sub_agent_never_starts_test() {
   let probe = probe.new()

@@ -31,6 +31,7 @@ fn agent_root() {
     agent.Limits(3, None, 2, 2),
     1,
     run.TokenUsage(0, 0, 0, None),
+    run.EveryReply([]),
     [model.UserMessage("go")],
     1,
     [],

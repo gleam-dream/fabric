@@ -9,6 +9,7 @@ import fabric/model.{type ModelError, type Reply, type ToolCall}
 import fabric/run.{type ActionId}
 import gleam/erlang/process.{type Pid, type Subject}
 import gleam/option.{type Option}
+import gleam/time/duration.{type Duration}
 import sinal/correlation.{type Correlation}
 
 /// The work a committed transition starts, bound to the context it runs
@@ -40,7 +41,9 @@ pub type Message {
     claim: Claim,
     reply: Subject(CommandReply),
   )
-  ModelDone(turn: Int, result: Result(Reply, ModelError))
+  /// The model call of attempt `turn` ended with `result` after `took`,
+  /// measured by the calling task on its node's monotonic clock.
+  ModelDone(turn: Int, result: Result(Reply, ModelError), took: Duration)
   /// Storage could not grant capacity. Leave the committed work for recovery.
   CapacityUnavailable(String)
   /// The fence: a tool task asks to start an action's body.

@@ -92,6 +92,21 @@
 //// without the key is a run whose thoughts were never reported. A reader
 //// that ignores the key loses only that total.
 ////
+//// The model's replies (`run.Replies`) are stored as `"replies"`, in any
+//// version and in every write: `{"tag": "every", "replies": [...]}` when
+//// the record holds every reply, `{"tag": "missing", "kept": [...]}` when
+//// it lost some. Each reply has its `turn`, its `usage` (`null` when not
+//// reported) and its `duration_ms`. A reader that ignores the key loses
+//// only the replies, and drops the key when it writes. So a record without
+//// the key was last written by a release that kept no replies: it reads as
+//// `missing` with nothing kept, unless the run has started no model
+//// attempt (`turns_used` 0), when there was no reply to lose and it reads
+//// as `every` with none. Replies appended later stay under `missing`, so
+//// no write turns a record that lost replies into one that holds them all.
+//// Decoding refuses a reply with a negative duration or token count,
+//// replies whose turns do not rise from 1 to at most `turns_used`, and an
+//// `every` list whose usage does not add up to the record's `"usage"`.
+////
 //// An approval request with a deadline (`agent.with_approval_expiry`)
 //// stores it as `"expires_at"`, in Unix milliseconds, in any version; one
 //// without the key never expires. An answer stores its reviewer's subject
@@ -442,8 +457,36 @@ fn encode_version(state: State, version: Int, phase: Phase) -> String {
     True -> fields
     False -> list.append(fields, [#("root", json.string(state.root))])
   }
+  // Written in every record: its absence is how a reader learns that a
+  // release that kept no replies wrote the record last.
+  let fields =
+    list.append(fields, [
+      #("replies", case state.replies {
+        run.EveryReply(replies) ->
+          tag("every", [#("replies", json.array(replies, reply))])
+        run.RepliesMissing(kept) ->
+          tag("missing", [#("kept", json.array(kept, reply))])
+      }),
+    ])
   json.object(fields)
   |> json.to_string
+}
+
+fn reply(record: run.ReplyRecord) -> Json {
+  json.object([
+    #("turn", json.int(record.turn)),
+    #(
+      "usage",
+      json.nullable(record.usage, fn(usage) {
+        json.object([
+          #("input_tokens", json.int(usage.input_tokens)),
+          #("output_tokens", json.int(usage.output_tokens)),
+          #("thought_tokens", json.nullable(usage.thought_tokens, json.int)),
+        ])
+      }),
+    ),
+    #("duration_ms", json.int(duration.to_milliseconds(record.duration))),
+  ])
 }
 
 fn write_token() -> String {
@@ -858,6 +901,7 @@ fn linked(state: State, found: Int) -> Result(State, DecodeError) {
   use Nil <- result.try(
     validate_initial(state, found) |> result.map_error(Corrupt),
   )
+  use Nil <- result.try(validate_replies(state) |> result.map_error(Corrupt))
   use Nil <- result.try(
     budget_config.validate(state.parent == None, state.family_budget)
     |> result.map_error(Corrupt),
@@ -943,6 +987,65 @@ fn validate_initial(state: State, version: Int) -> Result(Nil, String) {
             _ -> Error("original input must end with the current user prompt")
           }
         }
+      }
+    }
+  }
+}
+
+/// A stored reply has a non-negative duration and token counts. The replies
+/// answer different attempts of the run, in order: their turns rise, from 1
+/// at least to `turns_used` at most. A record that holds every reply holds
+/// the ones its totals were summed from, so their usage adds up to
+/// `usage`; replies kept by a record that lost some are a part of it.
+fn validate_replies(state: State) -> Result(Nil, String) {
+  let replies = case state.replies {
+    run.EveryReply(replies) -> replies
+    run.RepliesMissing(kept) -> kept
+  }
+  use Nil <- result.try(
+    list.try_each(replies, fn(reply) {
+      let counts = case reply.usage {
+        Some(model.Usage(input, output, thought)) -> [
+          input,
+          output,
+          option.unwrap(thought, 0),
+        ]
+        None -> []
+      }
+      case
+        duration.to_milliseconds(reply.duration) < 0,
+        list.any(counts, fn(count) { count < 0 })
+      {
+        True, _ -> Error("a reply has a negative duration")
+        _, True -> Error("a reply reports a negative token count")
+        False, False -> Ok(Nil)
+      }
+    }),
+  )
+  use last <- result.try(
+    list.try_fold(replies, 0, fn(previous, reply) {
+      case reply.turn > previous {
+        True -> Ok(reply.turn)
+        False ->
+          Error("replies must answer different turns, in order, from turn 1")
+      }
+    }),
+  )
+  use Nil <- result.try(case last <= state.turns_used {
+    True -> Ok(Nil)
+    False -> Error("a reply answers a turn the run has not used")
+  })
+  case state.replies {
+    run.RepliesMissing(_) -> Ok(Nil)
+    run.EveryReply(replies) -> {
+      let total =
+        list.fold(replies, run.TokenUsage(0, 0, 0, None), fn(total, reply) {
+          controller.add_usage(total, reply.usage)
+        })
+      case total == state.usage {
+        True -> Ok(Nil)
+        False ->
+          Error("the usage of every reply must add up to the run's usage")
       }
     }
   }
@@ -1144,6 +1247,18 @@ fn state_decoder(found: Int) -> Decoder(State) {
     decode.map(decode.string, Some),
   )
   let #(root, root_exact) = lineage_root(run, parent, stored_root)
+  use stored_replies <- decode.optional_field(
+    "replies",
+    None,
+    decode.map(replies_decoder(), Some),
+  )
+  // A record without the key was last written by a release that kept no
+  // replies. Only a run that started no model attempt had none to lose.
+  let replies = case stored_replies, turns_used {
+    Some(replies), _ -> replies
+    None, 0 -> run.EveryReply([])
+    None, _ -> run.RepliesMissing([])
+  }
   decode.success(State(
     run:,
     agent:,
@@ -1153,6 +1268,7 @@ fn state_decoder(found: Int) -> Decoder(State) {
     limits:,
     turns_used:,
     usage:,
+    replies:,
     transcript:,
     initial_message_count:,
     history:,
@@ -1162,6 +1278,42 @@ fn state_decoder(found: Int) -> Decoder(State) {
     correlation:,
     root:,
     root_exact:,
+  ))
+}
+
+fn replies_decoder() -> Decoder(run.Replies) {
+  use found <- tagged(run.RepliesMissing([]))
+  case found {
+    "every" ->
+      Ok({
+        use replies <- decode.field("replies", decode.list(reply_decoder()))
+        decode.success(run.EveryReply(replies))
+      })
+    "missing" ->
+      Ok({
+        use kept <- decode.field("kept", decode.list(reply_decoder()))
+        decode.success(run.RepliesMissing(kept))
+      })
+    _ -> Error(Nil)
+  }
+}
+
+fn reply_decoder() -> Decoder(run.ReplyRecord) {
+  use turn <- decode.field("turn", decode.int)
+  use usage <- decode.field(
+    "usage",
+    decode.optional({
+      use input <- decode.field("input_tokens", decode.int)
+      use output <- decode.field("output_tokens", decode.int)
+      use thought <- decode.field("thought_tokens", decode.optional(decode.int))
+      decode.success(model.Usage(input, output, thought))
+    }),
+  )
+  use milliseconds <- decode.field("duration_ms", decode.int)
+  decode.success(run.ReplyRecord(
+    turn:,
+    usage:,
+    duration: duration.milliseconds(milliseconds),
   ))
 }
 

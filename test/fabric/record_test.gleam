@@ -11,6 +11,7 @@ import fabric/support/apps
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
+import gleam/time/duration
 import gleeunit/should
 
 fn call(id: String, name: String) -> model.ToolCall {
@@ -100,6 +101,7 @@ fn base() -> State {
     ),
     turns_used: 2,
     usage: run.TokenUsage(120, 40, 1, None),
+    replies: run.RepliesMissing([]),
     initial_message_count: 1,
     transcript: [
       model.UserMessage("pay bob\nplease"),
@@ -303,6 +305,7 @@ pub fn a_version_1_record_is_read_as_a_root_run_without_sub_agents_test() {
       ),
       turns_used: 1,
       usage: run.TokenUsage(0, 0, 0, None),
+      replies: run.RepliesMissing([]),
       initial_message_count: 1,
       transcript: [model.UserMessage("pay")],
       history: [],
@@ -639,4 +642,254 @@ pub fn the_thought_total_is_an_optional_key_of_usage_test() {
   let assert Ok(for_old_reader) = record.encode_as(thinking, record.V2)
   let assert Ok(old) = old_record.decode(for_old_reader)
   old.usage |> should.equal(old_run.TokenUsage(120, 40, 1))
+}
+
+fn reply(turn: Int, usage: option.Option(model.Usage)) -> run.ReplyRecord {
+  run.ReplyRecord(turn:, usage:, duration: duration.milliseconds(turn * 10))
+}
+
+/// A run whose record holds its three replies. Their usage adds up to the
+/// run's totals: 120 input and 40 output tokens, 12 thought tokens and
+/// one reply that reported nothing.
+fn replied() -> State {
+  controller.State(
+    ..base(),
+    turns_used: 4,
+    usage: run.TokenUsage(120, 40, 1, Some(12)),
+    replies: run.EveryReply([
+      run.ReplyRecord(
+        turn: 1,
+        usage: Some(model.Usage(100, 30, Some(12))),
+        duration: duration.milliseconds(1250),
+      ),
+      run.ReplyRecord(
+        turn: 2,
+        usage: Some(model.Usage(20, 10, None)),
+        duration: duration.milliseconds(0),
+      ),
+      run.ReplyRecord(turn: 4, usage: None, duration: duration.milliseconds(7)),
+    ]),
+  )
+}
+
+/// What a release that kept no replies writes after reading `encoded`: the
+/// same record without the key it ignores, which every writer puts last.
+fn rewritten_by_an_older_release(encoded: String) -> String {
+  let assert Ok(#(before, _)) = string.split_once(encoded, ",\"replies\":")
+  before <> "}"
+}
+
+/// Every write stores the replies under `replies`, tagged with whether the
+/// record holds them all. Every writer version keeps them, and a reader from
+/// before the key existed ignores them and keeps the rest.
+pub fn replies_are_stored_in_every_record_test() {
+  let replied = replied()
+  let encoded = record.encode(replied)
+  string.contains(
+    encoded,
+    "\"replies\":{\"tag\":\"every\",\"replies\":[{\"turn\":1,"
+      <> "\"usage\":{\"input_tokens\":100,\"output_tokens\":30,"
+      <> "\"thought_tokens\":12},\"duration_ms\":1250},",
+  )
+  |> should.be_true
+  record.decode(encoded) |> should.equal(Ok(replied))
+  controller.snapshot(record_state(encoded)).replies
+  |> should.equal(replied.replies)
+
+  let none = controller.State(..replied, replies: run.RepliesMissing([]))
+  let encoded = record.encode(none)
+  string.contains(encoded, "\"replies\":{\"tag\":\"missing\",\"kept\":[]}")
+  |> should.be_true
+  record.decode(encoded) |> should.equal(Ok(none))
+
+  list.each([record.V2, record.V9], fn(writer) {
+    let assert Ok(older) = record.encode_as(replied, writer)
+    record.decode(older) |> should.equal(Ok(replied))
+  })
+
+  let assert Ok(for_old_reader) = record.encode_as(replied, record.V2)
+  let assert Ok(old) = old_record.decode(for_old_reader)
+  old.usage |> should.equal(old_run.TokenUsage(120, 40, 1))
+  old.turns_used |> should.equal(4)
+}
+
+/// A record without the key was last written by a release that kept no
+/// replies, so its replies are missing, not none: it still carries the
+/// totals of replies it does not list. Only a run that has started no model
+/// attempt had no reply to lose.
+pub fn a_record_without_replies_reads_as_missing_them_test() {
+  let stored_earlier = rewritten_by_an_older_release(record.encode(replied()))
+  string.contains(stored_earlier, "\"replies\"") |> should.be_false
+  let read = record_state(stored_earlier)
+  read.replies |> should.equal(run.RepliesMissing([]))
+  read.usage |> should.equal(run.TokenUsage(120, 40, 1, Some(12)))
+  read.turns_used |> should.equal(4)
+
+  let not_called =
+    controller.State(
+      ..base(),
+      turns_used: 0,
+      usage: run.TokenUsage(0, 0, 0, None),
+      replies: run.EveryReply([]),
+    )
+  record.decode(rewritten_by_an_older_release(record.encode(not_called)))
+  |> should.equal(Ok(not_called))
+}
+
+/// During a rolling deployment a node on a release that kept no replies
+/// writes the record between two writes of this one. The replies recorded
+/// before its write are gone and those after it are kept, and no later
+/// write, by either release, makes the record read as holding every reply.
+pub fn a_record_that_lost_replies_never_reads_as_holding_them_all_test() {
+  let lost =
+    record_state(rewritten_by_an_older_release(record.encode(replied())))
+  let late = reply(5, Some(model.Usage(1, 1, None)))
+  let appended =
+    controller.State(
+      ..lost,
+      turns_used: 5,
+      usage: run.TokenUsage(121, 41, 1, Some(12)),
+      replies: run.RepliesMissing([late]),
+    )
+  let encoded = record.encode(appended)
+  record.decode(encoded) |> should.equal(Ok(appended))
+  controller.snapshot(appended).replies
+  |> should.equal(run.RepliesMissing(kept: [late]))
+
+  record_state(rewritten_by_an_older_release(encoded)).replies
+  |> should.equal(run.RepliesMissing([]))
+}
+
+/// An unknown tag is not read as either case.
+pub fn replies_with_an_unknown_tag_are_corrupt_test() {
+  let encoded =
+    record.encode(replied())
+    |> string.replace("\"tag\":\"every\"", "\"tag\":\"some\"")
+  let assert Error(record.Corrupt(_)) = record.decode(encoded)
+}
+
+/// What reading a record of `replied()` with `replies` in place of its own
+/// reports.
+fn read_with(replies: run.Replies) -> Result(State, record.DecodeError) {
+  record.decode(record.encode(controller.State(..replied(), replies:)))
+}
+
+fn timed(
+  turn: Int,
+  usage: option.Option(model.Usage),
+  milliseconds: Int,
+) -> run.ReplyRecord {
+  run.ReplyRecord(turn:, usage:, duration: duration.milliseconds(milliseconds))
+}
+
+/// A stored reply cannot have taken negative time or report negative
+/// tokens.
+pub fn a_reply_with_a_negative_duration_or_token_count_is_corrupt_test() {
+  read_with(run.RepliesMissing([timed(1, None, -1)]))
+  |> should.equal(Error(record.Corrupt("a reply has a negative duration")))
+  list.each(
+    [
+      model.Usage(-1, 0, None),
+      model.Usage(0, -1, None),
+      model.Usage(0, 0, Some(-1)),
+    ],
+    fn(usage) {
+      read_with(run.RepliesMissing([timed(1, Some(usage), 0)]))
+      |> should.equal(
+        Error(record.Corrupt("a reply reports a negative token count")),
+      )
+    },
+  )
+}
+
+/// Each reply answers its own attempt of the run: the turns rise from 1
+/// and none is beyond the turns the run has used. The check applies to
+/// kept replies as to every reply.
+pub fn replies_out_of_order_repeated_or_beyond_the_turns_used_are_corrupt_test() {
+  let order =
+    Error(record.Corrupt(
+      "replies must answer different turns, in order, from turn 1",
+    ))
+  read_with(run.RepliesMissing([timed(2, None, 0), timed(1, None, 0)]))
+  |> should.equal(order)
+  read_with(run.RepliesMissing([timed(2, None, 0), timed(2, None, 0)]))
+  |> should.equal(order)
+  read_with(run.RepliesMissing([timed(0, None, 0)])) |> should.equal(order)
+  // `replied()` has used four turns.
+  let assert Ok(_) = read_with(run.RepliesMissing([timed(4, None, 0)]))
+  read_with(run.RepliesMissing([timed(5, None, 0)]))
+  |> should.equal(
+    Error(record.Corrupt("a reply answers a turn the run has not used")),
+  )
+}
+
+/// A record that says it holds every reply holds the replies its totals
+/// were summed from. One that lists fewer, or other figures, contradicts
+/// itself; kept replies are only a part and are not held to the totals.
+pub fn every_reply_adds_up_to_the_runs_usage_test() {
+  let assert run.EveryReply([first, second, third]) = replied().replies
+  let adds_up =
+    Error(record.Corrupt(
+      "the usage of every reply must add up to the run's usage",
+    ))
+  read_with(run.EveryReply([first, third])) |> should.equal(adds_up)
+  read_with(run.EveryReply([first, second])) |> should.equal(adds_up)
+  read_with(
+    run.EveryReply([
+      first,
+      second,
+      timed(4, Some(model.Usage(0, 0, None)), 7),
+    ]),
+  )
+  |> should.equal(adds_up)
+  let assert Ok(_) = read_with(run.EveryReply([first, second, third]))
+  let assert Ok(_) = read_with(run.RepliesMissing([first, third]))
+}
+
+/// A finished root run with two replies, as this release stores it, with
+/// the write token `w`. `integrations/fabric_postgres` stores the same text
+/// in its round-trip test (`record_test.gleam` there), because it builds
+/// against the published core and cannot encode a record of this one.
+const stored_with_replies =
+  "{\"format\":\"fabric.run\",\"version\":10,\"write\":\"w\",\"run\":\"run-01\",\"agent\":{\"name\":\"desk\",\"version\":3},\"incarnation\":1,\"parent\":null,\"depth\":0,\"limits\":{\"max_turns\":8,\"token_budget\":20000,\"max_children\":3,\"max_depth\":2},\"turns_used\":2,\"usage\":{\"input_tokens\":12,\"output_tokens\":4,\"unreported_replies\":1,\"thought_tokens\":1},\"transcript\":[{\"tag\":\"user\",\"text\":\"go\"}],\"history\":[],\"approvals_issued\":0,\"phase\":{\"tag\":\"ended\",\"outcome\":{\"tag\":\"completed\",\"text\":\"done\"}},\"initial_message_count\":1,\"family_budget\":null,\"replies\":{\"tag\":\"every\",\"replies\":[{\"turn\":1,\"usage\":{\"input_tokens\":12,\"output_tokens\":4,\"thought_tokens\":1},\"duration_ms\":1250},{\"turn\":2,\"usage\":null,\"duration_ms\":7}]}}"
+
+/// `encoded` with its random write token replaced by `w`.
+fn with_fixed_write_token(encoded: String) -> String {
+  let assert Ok(#(before, rest)) = string.split_once(encoded, "\"write\":\"")
+  let assert Ok(#(_token, after)) = string.split_once(rest, "\"")
+  before <> "\"write\":\"w\"" <> after
+}
+
+/// The stored text of a run with replies is exactly what this release
+/// writes and reads back, so a backend that returns it byte for byte
+/// returns the run's replies.
+pub fn the_stored_record_with_replies_is_what_this_release_writes_test() {
+  let state =
+    controller.State(
+      ..base(),
+      run: "run-01",
+      incarnation: 1,
+      approvals_issued: 0,
+      parent: None,
+      depth: 0,
+      root: "run-01",
+      correlation: correlation.from_key("run-01"),
+      turns_used: 2,
+      usage: run.TokenUsage(12, 4, 1, Some(1)),
+      replies: run.EveryReply([
+        timed(1, Some(model.Usage(12, 4, Some(1))), 1250),
+        timed(2, None, 7),
+      ]),
+      transcript: [model.UserMessage("go")],
+      history: [],
+      phase: controller.Ended(run.Completed("done")),
+    )
+  with_fixed_write_token(record.encode(state))
+  |> should.equal(stored_with_replies)
+  record.decode(stored_with_replies) |> should.equal(Ok(state))
+}
+
+fn record_state(encoded: String) -> State {
+  let assert Ok(state) = record.decode(encoded)
+  state
 }

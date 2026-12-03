@@ -74,6 +74,7 @@ import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/set
+import gleam/time/duration.{type Duration}
 import gleam/time/timestamp.{type Timestamp}
 import json/blueprint/codec
 import json/blueprint/value
@@ -196,6 +197,9 @@ pub type State {
     limits: Limits,
     turns_used: Int,
     usage: TokenUsage,
+    /// The model's replies, oldest first: every one, or those kept by a
+    /// record that lost some (`run.Replies`).
+    replies: run.Replies,
     transcript: List(Message),
     /// Number of original messages, including the current prompt.
     initial_message_count: Int,
@@ -223,7 +227,8 @@ pub type State {
 }
 
 pub type Event {
-  ModelReplied(turn: Int, reply: Reply)
+  /// The model's reply to attempt `turn`, whose call took `took`.
+  ModelReplied(turn: Int, reply: Reply, took: Duration)
   ModelFailed(turn: Int, error: ModelError)
   /// The fence: an executor asks to start an action's body.
   ToolStarting(ActionId)
@@ -388,6 +393,7 @@ pub fn start_with_input(
       limits:,
       turns_used: 0,
       usage: run.TokenUsage(0, 0, 0, None),
+      replies: run.EveryReply([]),
       transcript: messages,
       initial_message_count: list.length(messages),
       history: [],
@@ -467,8 +473,13 @@ fn step_phase(
   case state.phase, event {
     Ended(_), _ | NeverStarted, _ -> Error(RunEnded)
 
-    AwaitingModel(turn), ModelReplied(t, reply) if t == turn ->
-      Ok(model_replied(env, state, turn, reply))
+    AwaitingModel(turn), ModelReplied(t, reply, took) if t == turn ->
+      case usage_reported(reply) {
+        Ok(Nil) -> Ok(model_replied(env, state, turn, reply, took))
+        // Nothing of an unreadable reply is applied: no reply is recorded
+        // and no token is counted.
+        Error(error) -> Ok(model_failed(env, state, error))
+      }
     AwaitingModel(turn), ModelFailed(t, error) if t == turn ->
       Ok(model_failed(env, state, error))
     _, Cancel -> cancel(state)
@@ -1305,8 +1316,18 @@ fn model_replied(
   state: State,
   turn: Int,
   reply: Reply,
+  took: Duration,
 ) -> #(State, List(Effect)) {
-  let state = State(..state, usage: add_usage(state.usage, reply_usage(reply)))
+  let usage = reply_usage(reply)
+  let state =
+    State(
+      ..state,
+      usage: add_usage(state.usage, usage),
+      replies: add_reply(
+        state.replies,
+        run.ReplyRecord(turn:, usage:, duration: took),
+      ),
+    )
   case reply {
     model.FinalAnswer(text, usage) -> {
       let rejected =
@@ -1921,7 +1942,9 @@ fn update(
   }
 }
 
-fn add_usage(total: TokenUsage, usage: Option(model.Usage)) -> TokenUsage {
+/// The run's totals after a reply that reported `usage`: the totals are
+/// this sum over every reply, which a stored record is checked against.
+pub fn add_usage(total: TokenUsage, usage: Option(model.Usage)) -> TokenUsage {
   case usage {
     Some(model.Usage(input, output, thought)) ->
       run.TokenUsage(
@@ -1936,6 +1959,37 @@ fn add_usage(total: TokenUsage, usage: Option(model.Usage)) -> TokenUsage {
       )
     None ->
       run.TokenUsage(..total, unreported_replies: total.unreported_replies + 1)
+  }
+}
+
+/// A reply's usage as a provider can have reported it. A negative token
+/// count is no count: the reply is unreadable (`model.InvalidReply`, not
+/// retried), so that the totals and the recorded replies never hold one.
+/// This is the one place a reply enters the controller.
+fn usage_reported(reply: Reply) -> Result(Nil, ModelError) {
+  let counts = case reply_usage(reply) {
+    Some(model.Usage(input, output, thought)) -> [
+      input,
+      output,
+      option.unwrap(thought, 0),
+    ]
+    None -> []
+  }
+  case list.any(counts, fn(count) { count < 0 }) {
+    False -> Ok(Nil)
+    True ->
+      Error(model.error(
+        model.InvalidReply,
+        "the model reported a negative token count",
+      ))
+  }
+}
+
+/// Appends a reply. A record that lost replies stays one that lost them.
+fn add_reply(replies: run.Replies, reply: run.ReplyRecord) -> run.Replies {
+  case replies {
+    run.EveryReply(replies) -> run.EveryReply(list.append(replies, [reply]))
+    run.RepliesMissing(kept) -> run.RepliesMissing(list.append(kept, [reply]))
   }
 }
 
@@ -2243,6 +2297,7 @@ pub fn never_started(
     limits: parent.limits,
     turns_used: 0,
     usage: run.TokenUsage(0, 0, 0, None),
+    replies: run.EveryReply([]),
     transcript: [],
     initial_message_count: 0,
     history: [],
@@ -2346,5 +2401,6 @@ pub fn snapshot(state: State) -> run.Snapshot(String) {
     usage: state.usage,
     transcript: state.transcript,
     actions: list.append(state.history, current(state)),
+    replies: state.replies,
   )
 }

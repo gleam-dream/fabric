@@ -19,6 +19,7 @@ changed signatures fail the gate (`bash scripts/test.sh`).
 | Uncertain effects and `reconcile_stored`       | [`usage/reconcile`](src/usage/reconcile.gleam)         |
 | A sweeper over a leased store                  | [`usage/recovery`](src/usage/recovery.gleam)           |
 | A call handed over to another system           | [`usage/handover`](src/usage/handover.gleam)           |
+| A rested run's calls, replies and totals       | [`usage/run_record`](src/usage/run_record.gleam)       |
 
 ```sh
 nix develop -c sh -c 'cd examples/usage && gleam test && gleam run'

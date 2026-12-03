@@ -105,6 +105,8 @@ pub type Request {
 /// Tokens a provider reported for one reply. `output_tokens` counts every
 /// generated token, thoughts included. `thought_tokens` is the provider's
 /// thought count where it reports one, and `None` where it does not.
+/// No count is negative: Fabric reads a reply that reports a negative count
+/// as an `InvalidReply` failure and applies nothing of it.
 pub type Usage {
   Usage(input_tokens: Int, output_tokens: Int, thought_tokens: Option(Int))
 }
