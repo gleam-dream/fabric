@@ -11,15 +11,18 @@ call took.
 
 ## Outcome
 
-- `run.ReplyRecord(turn, usage, duration)` and `Snapshot.replies`: each
-  recorded model reply, oldest first, with the attempt it answered, the usage
-  its provider reported (`None` when not reported) and the duration of its
-  model call.
+- `run.ReplyRecord(turn, usage, duration)`: one model reply, with the
+  attempt it answered, the usage its provider reported (`None` when not
+  reported) and the duration of its model call.
+- `Snapshot.replies` is a `run.Replies`: every reply of the run, oldest
+  first, or those the record kept when a release without replies wrote it
+  and lost some.
 - A run that completes, fails, is cancelled or hands a call over keeps its
   replies alike. An attempt whose call failed, was cancelled or was lost with
   its runner has none.
-- The run record stores them as an optional `"replies"` key in any writer
-  version; records stored earlier read as having none.
+- The run record stores them under a `"replies"` key in every write and
+  any writer version; a record without the key reads as missing replies,
+  unless its run started no model attempt.
 
 The design and its rationale are in `docs/design/design.typ` (subsection
 "Attempt and token bounds" and the agent execution entity) and

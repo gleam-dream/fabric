@@ -92,11 +92,17 @@
 //// without the key is a run whose thoughts were never reported. A reader
 //// that ignores the key loses only that total.
 ////
-//// The model's recorded replies (`run.ReplyRecord`) are stored as
-//// `"replies"`, in any version, once the run has one: each with its
-//// `turn`, its `usage` (`null` when not reported) and its `duration_ms`. A
-//// record without the key is a run with no recorded reply. A reader that
-//// ignores the key loses only the replies.
+//// The model's replies (`run.Replies`) are stored as `"replies"`, in any
+//// version and in every write: `{"tag": "every", "replies": [...]}` when
+//// the record holds every reply, `{"tag": "missing", "kept": [...]}` when
+//// it lost some. Each reply has its `turn`, its `usage` (`null` when not
+//// reported) and its `duration_ms`. A reader that ignores the key loses
+//// only the replies, and drops the key when it writes. So a record without
+//// the key was last written by a release that kept no replies: it reads as
+//// `missing` with nothing kept, unless the run has started no model
+//// attempt (`turns_used` 0), when there was no reply to lose and it reads
+//// as `every` with none. Replies appended later stay under `missing`, so
+//// no write turns a record that lost replies into one that holds them all.
 ////
 //// An approval request with a deadline (`agent.with_approval_expiry`)
 //// stores it as `"expires_at"`, in Unix milliseconds, in any version; one
@@ -448,11 +454,17 @@ fn encode_version(state: State, version: Int, phase: Phase) -> String {
     True -> fields
     False -> list.append(fields, [#("root", json.string(state.root))])
   }
-  // A run with no recorded reply stores none, keeping its bytes.
-  let fields = case state.replies {
-    [] -> fields
-    replies -> list.append(fields, [#("replies", json.array(replies, reply))])
-  }
+  // Written in every record: its absence is how a reader learns that a
+  // release that kept no replies wrote the record last.
+  let fields =
+    list.append(fields, [
+      #("replies", case state.replies {
+        run.EveryReply(replies) ->
+          tag("every", [#("replies", json.array(replies, reply))])
+        run.RepliesMissing(kept) ->
+          tag("missing", [#("kept", json.array(kept, reply))])
+      }),
+    ])
   json.object(fields)
   |> json.to_string
 }
@@ -1172,11 +1184,18 @@ fn state_decoder(found: Int) -> Decoder(State) {
     decode.map(decode.string, Some),
   )
   let #(root, root_exact) = lineage_root(run, parent, stored_root)
-  use replies <- decode.optional_field(
+  use stored_replies <- decode.optional_field(
     "replies",
-    [],
-    decode.list(reply_decoder()),
+    None,
+    decode.map(replies_decoder(), Some),
   )
+  // A record without the key was last written by a release that kept no
+  // replies. Only a run that started no model attempt had none to lose.
+  let replies = case stored_replies, turns_used {
+    Some(replies), _ -> replies
+    None, 0 -> run.EveryReply([])
+    None, _ -> run.RepliesMissing([])
+  }
   decode.success(State(
     run:,
     agent:,
@@ -1197,6 +1216,23 @@ fn state_decoder(found: Int) -> Decoder(State) {
     root:,
     root_exact:,
   ))
+}
+
+fn replies_decoder() -> Decoder(run.Replies) {
+  use found <- tagged(run.RepliesMissing([]))
+  case found {
+    "every" ->
+      Ok({
+        use replies <- decode.field("replies", decode.list(reply_decoder()))
+        decode.success(run.EveryReply(replies))
+      })
+    "missing" ->
+      Ok({
+        use kept <- decode.field("kept", decode.list(reply_decoder()))
+        decode.success(run.RepliesMissing(kept))
+      })
+    _ -> Error(Nil)
+  }
 }
 
 fn reply_decoder() -> Decoder(run.ReplyRecord) {

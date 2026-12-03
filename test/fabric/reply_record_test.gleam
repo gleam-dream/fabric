@@ -78,7 +78,9 @@ fn run_with(
   started
 }
 
-fn turns(replies: List(run.ReplyRecord)) -> List(Int) {
+/// The turns of the replies of a run whose record holds every reply.
+fn turns(replies: run.Replies) -> List(Int) {
+  let assert run.EveryReply(replies) = replies
   list.map(replies, fn(reply) { reply.turn })
 }
 
@@ -95,7 +97,7 @@ pub fn a_completed_run_keeps_each_reply_with_its_usage_and_duration_test() {
     )
   let assert Ok(snapshot) = fabric.snapshot(started)
   snapshot.status |> should.equal(run.Finished(run.Completed("done")))
-  let assert [first, second] = snapshot.replies
+  let assert run.EveryReply([first, second] as replies) = snapshot.replies
   first.turn |> should.equal(1)
   first.usage
   |> should.equal(
@@ -104,7 +106,7 @@ pub fn a_completed_run_keeps_each_reply_with_its_usage_and_duration_test() {
   second.turn |> should.equal(2)
   // An unreported usage stays unreported; it is never zero.
   second.usage |> should.equal(None)
-  list.each(snapshot.replies, fn(reply) {
+  list.each(replies, fn(reply) {
     { duration.to_milliseconds(reply.duration) >= 30 } |> should.be_true
   })
   // A reply's turn is the turn of the actions it requested.

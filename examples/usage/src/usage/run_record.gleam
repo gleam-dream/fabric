@@ -4,6 +4,11 @@
 //// usage and duration, and the run's turns, ending and total usage. A run
 //// that failed, was cancelled or handed a call over keeps the same record,
 //// so an application reads it the same way whatever the ending.
+////
+//// The replies are every reply of the run, or the record says it lost some
+//// (`run.RepliesMissing`): a Fabric release that kept no replies wrote the
+//// record at some point. An application that needs each attempt's cost
+//// matches on that instead of trusting a list that may start late.
 
 import fabric
 import fabric/agent
@@ -31,7 +36,9 @@ pub type Reply {
 pub type Read {
   Read(
     calls: List(Call),
-    replies: List(Reply),
+    /// Every reply of the run, or, when the record lost some, those it
+    /// kept.
+    replies: Result(List(Reply), List(Reply)),
     turns: Int,
     ending: String,
     usage: run.TokenUsage,
@@ -79,14 +86,17 @@ pub fn read_snapshot(snapshot: run.Snapshot(String)) -> Read {
         state: action.state,
       )
     })
-  let replies =
-    list.map(snapshot.replies, fn(reply) {
-      Reply(
-        turn: reply.turn,
-        usage: reply.usage,
-        milliseconds: duration.to_milliseconds(reply.duration),
-      )
-    })
+  let reply = fn(reply: run.ReplyRecord) {
+    Reply(
+      turn: reply.turn,
+      usage: reply.usage,
+      milliseconds: duration.to_milliseconds(reply.duration),
+    )
+  }
+  let replies = case snapshot.replies {
+    run.EveryReply(replies) -> Ok(list.map(replies, reply))
+    run.RepliesMissing(kept:) -> Error(list.map(kept, reply))
+  }
   let ending = case snapshot.status {
     run.Finished(outcome) -> run.describe_outcome(outcome)
     _ -> "the run has not ended"

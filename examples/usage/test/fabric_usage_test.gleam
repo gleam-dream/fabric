@@ -192,7 +192,8 @@ pub fn a_rested_run_reads_its_calls_replies_and_totals_test() {
   ])
   let usage =
     Some(model.Usage(input_tokens: 10, output_tokens: 5, thought_tokens: None))
-  list.map(read.replies, fn(reply) { #(reply.turn, reply.usage) })
+  let assert Ok(replies) = read.replies
+  list.map(replies, fn(reply) { #(reply.turn, reply.usage) })
   |> should.equal([#(1, usage), #(2, usage)])
   read.turns |> should.equal(2)
   read.ending |> should.equal("the run completed")

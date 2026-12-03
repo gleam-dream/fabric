@@ -101,7 +101,7 @@ fn base() -> State {
     ),
     turns_used: 2,
     usage: run.TokenUsage(120, 40, 1, None),
-    replies: [],
+    replies: run.RepliesMissing([]),
     initial_message_count: 1,
     transcript: [
       model.UserMessage("pay bob\nplease"),
@@ -305,7 +305,7 @@ pub fn a_version_1_record_is_read_as_a_root_run_without_sub_agents_test() {
       ),
       turns_used: 1,
       usage: run.TokenUsage(0, 0, 0, None),
-      replies: [],
+      replies: run.RepliesMissing([]),
       initial_message_count: 1,
       transcript: [model.UserMessage("pay")],
       history: [],
@@ -644,18 +644,19 @@ pub fn the_thought_total_is_an_optional_key_of_usage_test() {
   old.usage |> should.equal(old_run.TokenUsage(120, 40, 1))
 }
 
-/// The model's replies are stored as an optional `replies` key: absent while
-/// the run has none, so a record written before the key existed reads as a
-/// run with no recorded reply. Every writer version keeps them, and a reader
-/// from before the key existed ignores them and keeps the rest.
-pub fn replies_are_an_optional_key_test() {
-  let without = base()
-  let encoded = record.encode(without)
-  string.contains(encoded, "\"replies\"") |> should.be_false
-  record.decode(encoded) |> should.equal(Ok(without))
+fn reply(turn: Int, usage: option.Option(model.Usage)) -> run.ReplyRecord {
+  run.ReplyRecord(turn:, usage:, duration: duration.milliseconds(turn * 10))
+}
 
-  let replied =
-    controller.State(..without, replies: [
+/// A run whose record holds its three replies. Their usage adds up to the
+/// run's totals: 120 input and 40 output tokens, 12 thought tokens and
+/// one reply that reported nothing.
+fn replied() -> State {
+  controller.State(
+    ..base(),
+    turns_used: 4,
+    usage: run.TokenUsage(120, 40, 1, Some(12)),
+    replies: run.EveryReply([
       run.ReplyRecord(
         turn: 1,
         usage: Some(model.Usage(100, 30, Some(12))),
@@ -667,12 +668,39 @@ pub fn replies_are_an_optional_key_test() {
         duration: duration.milliseconds(0),
       ),
       run.ReplyRecord(turn: 4, usage: None, duration: duration.milliseconds(7)),
-    ])
+    ]),
+  )
+}
+
+/// What a release that kept no replies writes after reading `encoded`: the
+/// same record without the key it ignores, which every writer puts last.
+fn rewritten_by_an_older_release(encoded: String) -> String {
+  let assert Ok(#(before, _)) = string.split_once(encoded, ",\"replies\":")
+  before <> "}"
+}
+
+/// Every write stores the replies under `replies`, tagged with whether the
+/// record holds them all. Every writer version keeps them, and a reader from
+/// before the key existed ignores them and keeps the rest.
+pub fn replies_are_stored_in_every_record_test() {
+  let replied = replied()
   let encoded = record.encode(replied)
-  string.contains(encoded, "\"duration_ms\":1250") |> should.be_true
+  string.contains(
+    encoded,
+    "\"replies\":{\"tag\":\"every\",\"replies\":[{\"turn\":1,"
+      <> "\"usage\":{\"input_tokens\":100,\"output_tokens\":30,"
+      <> "\"thought_tokens\":12},\"duration_ms\":1250},",
+  )
+  |> should.be_true
   record.decode(encoded) |> should.equal(Ok(replied))
   controller.snapshot(record_state(encoded)).replies
   |> should.equal(replied.replies)
+
+  let none = controller.State(..replied, replies: run.RepliesMissing([]))
+  let encoded = record.encode(none)
+  string.contains(encoded, "\"replies\":{\"tag\":\"missing\",\"kept\":[]}")
+  |> should.be_true
+  record.decode(encoded) |> should.equal(Ok(none))
 
   list.each([record.V2, record.V9], fn(writer) {
     let assert Ok(older) = record.encode_as(replied, writer)
@@ -682,7 +710,62 @@ pub fn replies_are_an_optional_key_test() {
   let assert Ok(for_old_reader) = record.encode_as(replied, record.V2)
   let assert Ok(old) = old_record.decode(for_old_reader)
   old.usage |> should.equal(old_run.TokenUsage(120, 40, 1))
-  old.turns_used |> should.equal(2)
+  old.turns_used |> should.equal(4)
+}
+
+/// A record without the key was last written by a release that kept no
+/// replies, so its replies are missing, not none: it still carries the
+/// totals of replies it does not list. Only a run that has started no model
+/// attempt had no reply to lose.
+pub fn a_record_without_replies_reads_as_missing_them_test() {
+  let stored_earlier = rewritten_by_an_older_release(record.encode(replied()))
+  string.contains(stored_earlier, "\"replies\"") |> should.be_false
+  let read = record_state(stored_earlier)
+  read.replies |> should.equal(run.RepliesMissing([]))
+  read.usage |> should.equal(run.TokenUsage(120, 40, 1, Some(12)))
+  read.turns_used |> should.equal(4)
+
+  let not_called =
+    controller.State(
+      ..base(),
+      turns_used: 0,
+      usage: run.TokenUsage(0, 0, 0, None),
+      replies: run.EveryReply([]),
+    )
+  record.decode(rewritten_by_an_older_release(record.encode(not_called)))
+  |> should.equal(Ok(not_called))
+}
+
+/// During a rolling deployment a node on a release that kept no replies
+/// writes the record between two writes of this one. The replies recorded
+/// before its write are gone and those after it are kept, and no later
+/// write, by either release, makes the record read as holding every reply.
+pub fn a_record_that_lost_replies_never_reads_as_holding_them_all_test() {
+  let lost =
+    record_state(rewritten_by_an_older_release(record.encode(replied())))
+  let late = reply(5, Some(model.Usage(1, 1, None)))
+  let appended =
+    controller.State(
+      ..lost,
+      turns_used: 5,
+      usage: run.TokenUsage(121, 41, 1, Some(12)),
+      replies: run.RepliesMissing([late]),
+    )
+  let encoded = record.encode(appended)
+  record.decode(encoded) |> should.equal(Ok(appended))
+  controller.snapshot(appended).replies
+  |> should.equal(run.RepliesMissing(kept: [late]))
+
+  record_state(rewritten_by_an_older_release(encoded)).replies
+  |> should.equal(run.RepliesMissing([]))
+}
+
+/// An unknown tag is not read as either case.
+pub fn replies_with_an_unknown_tag_are_corrupt_test() {
+  let encoded =
+    record.encode(replied())
+    |> string.replace("\"tag\":\"every\"", "\"tag\":\"some\"")
+  let assert Error(record.Corrupt(_)) = record.decode(encoded)
 }
 
 fn record_state(encoded: String) -> State {

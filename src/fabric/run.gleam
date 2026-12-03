@@ -585,6 +585,24 @@ pub type ReplyRecord {
   ReplyRecord(turn: Int, usage: Option(model.Usage), duration: Duration)
 }
 
+/// The model replies a run record keeps. A consumer that needs every reply
+/// of a run matches `EveryReply`; anything else says the record does not
+/// hold them all.
+pub type Replies {
+  /// Every reply the run's model made, oldest first, one for each attempt
+  /// whose reply was applied. An attempt has none when its call failed, was
+  /// cancelled or was lost with its runner. The replies' usage adds up to
+  /// the run's `TokenUsage`.
+  EveryReply(replies: List(ReplyRecord))
+  /// The record lost replies: it was written, at least once since the run
+  /// started its first model attempt, by a Fabric release that kept none
+  /// (0.6.1 or earlier, as during a rolling deployment). `kept` holds the
+  /// replies recorded since the last such write, oldest first, and may be
+  /// empty. How many are missing is not known; the run's `turns_used` and
+  /// `usage` still cover every reply.
+  RepliesMissing(kept: List(ReplyRecord))
+}
+
 /// A run as stored. Read it by label: Fabric may add fields.
 pub type Snapshot(answer) {
   Snapshot(
@@ -602,10 +620,8 @@ pub type Snapshot(answer) {
     usage: TokenUsage,
     transcript: List(Message),
     actions: List(ActionRecord),
-    /// The model's replies, oldest first, one for each attempt whose reply
-    /// was recorded. An attempt has none when its call failed, was
-    /// cancelled or was lost with its runner, and when its reply was
-    /// recorded by a Fabric release that kept no replies.
-    replies: List(ReplyRecord),
+    /// The model's replies with their usage and duration: every one, or
+    /// those the record kept when it lost some.
+    replies: Replies,
   )
 }

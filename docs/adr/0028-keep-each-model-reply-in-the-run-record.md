@@ -18,7 +18,15 @@ The run record keeps one entry per recorded model reply.
   the reply answered (the same number as `ActionId.turn` of the calls it
   requested), the usage the provider reported for it (`None` when it
   reported none, never zero), and how long its model call took.
-  `Snapshot.replies` lists them oldest first.
+- **Every reply, or known to be missing some.** `Snapshot.replies` is a
+  `run.Replies`: `EveryReply(replies)` when the record holds every reply
+  of the run, oldest first, or `RepliesMissing(kept)` when it lost some,
+  with those it kept. A consumer that wants each attempt's cost matches
+  `EveryReply` and has them all, or learns from the type that it does not.
+  A plain list could not say this: an empty list, or one that starts at a
+  late turn, looked the same whether the run had no earlier reply or an
+  earlier release had dropped them, while `usage` and `turns_used` still
+  counted the dropped ones.
 - **Which attempts.** An entry is written when the controller applies a
   reply. An attempt whose call failed (retried or not), was cancelled, or
   was lost with its runner has none; recovery calls the model again as a new
@@ -32,10 +40,20 @@ The run record keeps one entry per recorded model reply.
   no clock at that point before; this is one process-local read on each
   side of the call, and no store clock is read. The controller stays pure:
   the duration arrives as part of the reply event.
-- **The run record.** The entries are stored as an optional `"replies"` key,
-  written in any writer version once the run has one. A record without the
-  key reads as a run with no recorded reply, which is true of every record
-  stored before this change. No record version was added.
+- **The run record.** The replies are stored as a `"replies"` key holding
+  a tagged object (`every` or `missing`) with the list. Every write stores
+  the key, in any writer version, and no record version was added.
+- **How loss is detected.** A release that kept no replies (0.6.1 and
+  earlier) ignores the key and drops it when it writes the record. The
+  key's absence is therefore the evidence: a record without it reads as
+  `RepliesMissing([])`, unless the run has started no model attempt
+  (`turns_used` is 0), when it had no reply to lose and reads as
+  `EveryReply([])`. This covers records stored before this change and
+  records an earlier node wrote during a rolling deployment alike. A reply
+  applied to a record that is missing replies is appended to what it kept,
+  under the same tag, so a record never returns to `every`: an earlier
+  node's next write removes the key again, and this release's writes keep
+  the tag.
 
 ## Rejected alternatives
 
@@ -51,6 +69,21 @@ The run record keeps one entry per recorded model reply.
 - **Leaving per-reply usage to telemetry.** Telemetry is not retained: an
   application that reads a run later, or whose handler was detached, cannot
   recover it, and the event carries no duration.
+- **A plain list with the key written only when non-empty.** This was the
+  first shape. It kept an untouched record's bytes, and it could not tell
+  a run without replies from a record that lost them.
+- **Deciding completeness by comparing the list with the totals.** The
+  record already totals its replies' tokens and counts those that reported
+  none (`unreported_replies`), so a reader could call a list complete when
+  it adds up to them. No stored count is of replies as such: a dropped
+  reply that reported zero tokens leaves the totals unchanged, so the rule
+  would not hold for every record. Storing a count of replies beside the
+  list does not help either, because an earlier release drops the count
+  with the list. The key's presence needs no arithmetic and has no such
+  gap.
+- **Reporting how many replies are missing.** Nothing in the record counts
+  replies, and `turns_used` also counts failed attempts, so a number would
+  be a guess.
 - **Record version 11.** As in ADR 0022, a new version would make a node
   still on the previous release refuse every record a new default writer
   stores. The key is additive and a reader that ignores it is correct about
@@ -62,8 +95,10 @@ The run record keeps one entry per recorded model reply.
 `..`, is unaffected; a construction that names every field adds `replies`.
 The snapshot's documentation already says Fabric may add fields.
 
-Stored data needs no migration. A node on an earlier release reads a record
-that carries the key and ignores it; if that node then writes the record, the
-replies are dropped from that write, and later replies start a new list.
+Stored data needs no migration. A record stored by 0.6.1 or earlier decodes;
+its replies read as missing (or as none, for a run that started no model
+attempt). A node on an earlier release reads a record that carries the key
+and ignores it; if that node then writes the record, the replies recorded so
+far are dropped, and the record reads as missing replies from then on.
 `fabric_postgres` stores records as opaque bytes and is unaffected. A record
 grows by one small object per reply, bounded by the run's turn limit.

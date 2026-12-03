@@ -197,8 +197,9 @@ pub type State {
     limits: Limits,
     turns_used: Int,
     usage: TokenUsage,
-    /// The model's replies, oldest first (`run.ReplyRecord`).
-    replies: List(run.ReplyRecord),
+    /// The model's replies, oldest first: every one, or those kept by a
+    /// record that lost some (`run.Replies`).
+    replies: run.Replies,
     transcript: List(Message),
     /// Number of original messages, including the current prompt.
     initial_message_count: Int,
@@ -392,7 +393,7 @@ pub fn start_with_input(
       limits:,
       turns_used: 0,
       usage: run.TokenUsage(0, 0, 0, None),
-      replies: [],
+      replies: run.EveryReply([]),
       transcript: messages,
       initial_message_count: list.length(messages),
       history: [],
@@ -1317,9 +1318,10 @@ fn model_replied(
     State(
       ..state,
       usage: add_usage(state.usage, usage),
-      replies: list.append(state.replies, [
+      replies: add_reply(
+        state.replies,
         run.ReplyRecord(turn:, usage:, duration: took),
-      ]),
+      ),
     )
   case reply {
     model.FinalAnswer(text, usage) -> {
@@ -1953,6 +1955,14 @@ fn add_usage(total: TokenUsage, usage: Option(model.Usage)) -> TokenUsage {
   }
 }
 
+/// Appends a reply. A record that lost replies stays one that lost them.
+fn add_reply(replies: run.Replies, reply: run.ReplyRecord) -> run.Replies {
+  case replies {
+    run.EveryReply(replies) -> run.EveryReply(list.append(replies, [reply]))
+    run.RepliesMissing(kept) -> run.RepliesMissing(list.append(kept, [reply]))
+  }
+}
+
 fn reply_usage(reply: Reply) -> Option(model.Usage) {
   case reply {
     model.FinalAnswer(usage:, ..)
@@ -2257,7 +2267,7 @@ pub fn never_started(
     limits: parent.limits,
     turns_used: 0,
     usage: run.TokenUsage(0, 0, 0, None),
-    replies: [],
+    replies: run.EveryReply([]),
     transcript: [],
     initial_message_count: 0,
     history: [],

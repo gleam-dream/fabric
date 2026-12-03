@@ -272,7 +272,7 @@ fn cancel(
           ),
           turns_used: 0,
           usage: run.TokenUsage(0, 0, 0, None),
-          replies: [],
+          replies: run.EveryReply([]),
           transcript: [],
           initial_message_count: 0,
           history: [],
