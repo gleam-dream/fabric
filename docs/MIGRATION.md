@@ -2,8 +2,84 @@
 
 This guide has one part for each breaking release, newest first. An application that skips a release works through the older part first, then the newer one.
 
+- [From 0.7 to 0.8](#migrating-from-07-to-08)
 - [From 0.6 to 0.7](#migrating-from-06-to-07)
 - [From 0.5 to 0.6](#migrating-from-05-to-06)
+
+## Migrating from 0.7 to 0.8
+
+Fabric 0.8.0 is a breaking release. Change the dependency to `fabric >= 0.8.0 and < 0.9.0` in `gleam.toml`, then work through the sections below.
+
+| Change                                                                                         | Who must act                                                                         |
+| ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| [`run.ActionRecord` has a `recalled_from` field](#runactionrecord-has-a-recalled_from-field)   | Code that constructs a `run.ActionRecord` with every field or matches it by position |
+| [Declare reads with `tool.read`](#declare-reads-with-toolread)                                 | Applications whose read tools must give one answer per run (optional)                |
+| [A record written by Fabric 0.7 has no recalls](#a-record-written-by-fabric-07-has-no-recalls) | Applications that read `recalled_from` and deploy node by node                       |
+| [The PostgreSQL adapter](#the-postgresql-adapter)                                              | Applications that use `fabric_postgres`                                              |
+
+New in 0.8.0 and not breaking: `tool.read` and `tool.read_attempts`. Stored records need no migration.
+
+### `run.ActionRecord` has a `recalled_from` field
+
+**What changed.** `run.ActionRecord` has a new last field, `recalled_from: Option(run.ActionId)`. It names the action of the same run whose body produced this action's result, for a call of a read (`tool.read`) whose body did not run. It is `None` for every other action.
+
+**Why.** An application that keeps what an agent read must be able to tell a result the run read from one it recalled. The decision is [ADR 0029](https://github.com/gleam-dream/fabric/blob/main/docs/adr/0029-a-run-reads-one-world.md).
+
+**Who is affected.** Code that constructs a `run.ActionRecord` with every field, by label or by position, and code that matches it by position with every field: it no longer compiles. This is usually a test fixture. Code that reads fields by label (`action.state`), matches with `..` or updates with `..` compiles unchanged.
+
+**What to do.** Add the field to each construction, and `..` or the new position to each positional match:
+
+```gleam
+// 0.7
+run.ActionRecord(ActionId(1, "a"), call, run.Running, [], None, 0)
+
+// 0.8
+run.ActionRecord(ActionId(1, "a"), call, run.Running, [], None, 0, None)
+```
+
+### Declare reads with `tool.read`
+
+**What changed.** A tool bound with `tool.read` only reads. Within one run, a call whose arguments decode to the same value as those of an earlier call of that tool that succeeded gets the earlier call's recorded result, and the body does not run; identical calls in one model turn run the body once and share its result. The policy, and any approval it requires, still decides every call. A failed read is not remembered, and a sub-agent's run keeps its own reads. The handler's failure is a message the model sees, and a read is replayable after a crash, a timeout or a lost runner without `with_replay`.
+
+Nothing changes for a tool bound with `tool.bind` or `tool.bind_settling`, with or without `with_replay`: it runs on every call, as in 0.7. `with_replay` keeps its signature and meaning; it is now documented for idempotent writes, and on a read it changes the read's bound.
+
+**Who is affected.** An application whose read tools must give one answer per run, for example because it records what an agent read as evidence for a decision that must replay exactly. A read declared with `tool.bind` and `with_replay` keeps working as before and is not recalled.
+
+**What to do.** Bind each tool that changes nothing with `tool.read`, and map its error to the message the model sees:
+
+```gleam
+// 0.7
+tool.define("balance", "The balance of an account, in cents.", account_codec(), codec.int())
+|> tool.bind(
+  fn(_context, _call, account) { ledger.balance(client, account) },
+  fn(error) { tool.Explain(ledger.describe(error)) },
+)
+|> tool.with_replay(3)
+
+// 0.8
+tool.define("balance", "The balance of an account, in cents.", account_codec(), codec.int())
+|> tool.read(fn(_context, _call, account) {
+  ledger.balance(client, account) |> result.map_error(ledger.describe)
+})
+```
+
+Keep `tool.bind` for a tool that must see its source again on every call, such as one that polls a job until it is done: as a read, its second call would return the first status. The usage example [`usage/reads`](https://github.com/gleam-dream/fabric/blob/main/examples/usage/src/usage/reads.gleam) reads a ledger that changes between two reads of one run.
+
+### A record written by Fabric 0.7 has no recalls
+
+**What changed.** Fabric 0.8 stores `recalled_from` under a new `"recalled_from"` key of an action, only when it is present, and adds no record version, so both releases read each other's records:
+
+- Fabric 0.8 reads a record that Fabric 0.7 wrote: every action reads with `recalled_from: None`, and every result is as stored.
+- Fabric 0.7 reads a record that Fabric 0.8 wrote and ignores the key. When it writes the record back, the key is dropped: a recalled result stays, and only the name of the action it came from is lost.
+- A call that waits for an identical read of its turn reads, on a 0.7 node, as an ordinary queued call. If that node recovers the run, it may run that read's body once more.
+
+**Who is affected.** An application that reads `recalled_from`, or relies on identical reads of one turn running once, and deploys 0.8 node by node while 0.7 nodes still run.
+
+**What to do.** Nothing in stored data: no migration, backfill or record rewrite is needed. To have every recall named and every turn's identical reads run once, start runs after every node that can write them runs 0.8.
+
+### The PostgreSQL adapter
+
+`fabric_postgres` stores each record as Fabric encoded it, so the new key needs no schema migration. Use the adapter release whose `gleam.toml` accepts `fabric >= 0.8.0`; until it is published, an application on Fabric 0.8 cannot resolve the adapter.
 
 ## Migrating from 0.6 to 0.7
 

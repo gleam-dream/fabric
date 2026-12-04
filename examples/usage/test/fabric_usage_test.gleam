@@ -17,6 +17,7 @@ import usage/failures
 import usage/family_budget
 import usage/handover
 import usage/limits
+import usage/reads
 import usage/reconcile
 import usage/recovery
 import usage/run_record
@@ -198,4 +199,13 @@ pub fn a_rested_run_reads_its_calls_replies_and_totals_test() {
   read.turns |> should.equal(2)
   read.ending |> should.equal("the run completed")
   read.usage |> should.equal(run.TokenUsage(20, 10, 0, None))
+}
+
+pub fn a_repeated_read_is_answered_from_the_run_test() {
+  reads.read_twice()
+  |> should.equal(reads.Reads(
+    results: ["10000", "10000"],
+    recalled_from: [None, Some(run.ActionId(1, "first"))],
+    ledger_reads: 1,
+  ))
 }
