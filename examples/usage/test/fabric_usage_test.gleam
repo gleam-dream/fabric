@@ -209,3 +209,7 @@ pub fn a_repeated_read_is_answered_from_the_run_test() {
     ledger_reads: 1,
   ))
 }
+
+pub fn the_reads_example_stops_its_ledger_test() {
+  reads.ledger_stops() |> should.be_true
+}

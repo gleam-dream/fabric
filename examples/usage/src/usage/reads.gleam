@@ -61,6 +61,7 @@ pub fn read_twice() -> Reads {
   let assert Ok(_) = fabric.await(handle, within: duration.seconds(5))
   let assert Ok(snapshot) = fabric.snapshot(handle)
   let assert Ok(Nil) = store.stop(runs)
+  let ledger_reads = close(ledger)
   Reads(
     results: list.filter_map(snapshot.actions, fn(action) {
       case action.state {
@@ -71,7 +72,7 @@ pub fn read_twice() -> Reads {
     recalled_from: list.map(snapshot.actions, fn(action) {
       action.recalled_from
     }),
-    ledger_reads: reads(ledger),
+    ledger_reads:,
   )
 }
 
@@ -104,7 +105,8 @@ type Ledger =
 
 type Request {
   Balance(account: String, reply: Subject(Result(Int, Nil)))
-  Count(reply: Subject(Int))
+  /// Answers how many reads it served, and stops.
+  Close(reply: Subject(Int))
 }
 
 /// Each read finds 100 cents more than the one before: a deposit landed.
@@ -129,10 +131,7 @@ fn serve(ledger: Ledger, reads: Int) -> Nil {
       process.send(reply, Error(Nil))
       serve(ledger, reads + 1)
     }
-    Count(reply) -> {
-      process.send(reply, reads)
-      serve(ledger, reads)
-    }
+    Close(reply) -> process.send(reply, reads)
   }
 }
 
@@ -140,8 +139,23 @@ fn current(ledger: Ledger, account: String) -> Result(Int, Nil) {
   process.call(ledger, 5000, Balance(account, _))
 }
 
-fn reads(ledger: Ledger) -> Int {
-  process.call(ledger, 5000, Count)
+/// How many reads the ledger served; it stops.
+fn close(ledger: Ledger) -> Int {
+  process.call(ledger, 5000, Close)
+}
+
+/// Whether a closed ledger's process has exited, so that running the
+/// example again leaves no ledger behind.
+pub fn ledger_stops() -> Bool {
+  let ledger = start_ledger()
+  let assert Ok(pid) = process.subject_owner(ledger)
+  let monitor = process.monitor(pid)
+  let _ = close(ledger)
+  let down =
+    process.new_selector()
+    |> process.select_specific_monitor(monitor, fn(_) { Nil })
+    |> process.selector_receive(5000)
+  down == Ok(Nil) && !process.is_alive(pid)
 }
 
 // snips-start: reads
