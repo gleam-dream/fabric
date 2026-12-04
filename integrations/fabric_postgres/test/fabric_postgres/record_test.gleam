@@ -76,15 +76,14 @@ pub fn records_come_back_byte_for_byte_test() {
 /// A finished run whose record carries its model replies under `replies`,
 /// as a Fabric release that keeps replies stores it. The parent package
 /// asserts that this is exactly what it writes and reads
-/// (`test/fabric/record_test.gleam`, `stored_with_replies`). This package
-/// builds against the published core, which cannot encode such a record, so
-/// the text is repeated here.
+/// (`test/fabric/record_test.gleam`, `stored_with_replies`). The text is
+/// repeated here so this test pins the stored bytes, whatever the core this
+/// package builds against writes.
 const stored_with_replies =
   "{\"format\":\"fabric.run\",\"version\":10,\"write\":\"w\",\"run\":\"run-01\",\"agent\":{\"name\":\"desk\",\"version\":3},\"incarnation\":1,\"parent\":null,\"depth\":0,\"limits\":{\"max_turns\":8,\"token_budget\":20000,\"max_children\":3,\"max_depth\":2},\"turns_used\":2,\"usage\":{\"input_tokens\":12,\"output_tokens\":4,\"unreported_replies\":1,\"thought_tokens\":1},\"transcript\":[{\"tag\":\"user\",\"text\":\"go\"}],\"history\":[],\"approvals_issued\":0,\"phase\":{\"tag\":\"ended\",\"outcome\":{\"tag\":\"completed\",\"text\":\"done\"}},\"initial_message_count\":1,\"family_budget\":null,\"replies\":{\"tag\":\"every\",\"replies\":[{\"turn\":1,\"usage\":{\"input_tokens\":12,\"output_tokens\":4,\"thought_tokens\":1},\"duration_ms\":1250},{\"turn\":2,\"usage\":null,\"duration_ms\":7}]}}"
 
 /// A record with replies goes through the table untouched, so the release
-/// that wrote it reads its replies back. The published core this package
-/// builds against ignores the key and reads the rest of the same record.
+/// that wrote it reads its replies back, and the core decodes what comes out.
 pub fn a_record_with_replies_round_trips_test() {
   let connection = support.pool(1)
   let schema = support.schema()
