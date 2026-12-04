@@ -18,9 +18,11 @@ question.
 
 - **Declaring a read.** `tool.read(definition, handler)` binds a handler that
   changes nothing outside the run. Its failure is `Error(message)`, a definite
-  failure the model sees: a read has no effect, so it cannot leave an
-  uncertain one. A read is replayable without `with_replay`, up to
-  `tool.read_attempts` starts; `with_replay` on a read changes that bound.
+  failure the model sees: the body changes nothing, so it reports no
+  uncertain effect. A read is replayable without `with_replay`, up to
+  `tool.read_attempts` starts; `with_replay` on a read changes that bound. A
+  read still without a result after those starts, or one queued with an
+  executor that died, is uncertain like any tool.
   Every other binding behaves as before, polling included.
 - **Recall.** An allowed call of a read whose arguments equal those of an
   earlier call of the same tool in the run that `Succeeded` is committed
@@ -30,8 +32,9 @@ question.
 - **The same turn.** A queued read waits, instead of running, while an
   identical read of its batch runs or is queued before it in the batch. The
   wait is derived from the record and the batch order at every step and is
-  never stored: dispatch, the start fence, the run's status and the runner's
-  account of what a lost executor held all compute it. A call can only wait
+  never stored: dispatch, the start fence and the runner's account of what a
+  lost executor held all compute it. The run's status does not need it: a
+  waiting read always has a queued or running identical read beside it. A call can only wait
   for a running call or an earlier queued one, so the first queued call of a
   set of identical reads always runs and no wait is circular, whatever a
   record holds. A waiting read is never dispatched; if its task was

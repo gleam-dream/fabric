@@ -266,10 +266,13 @@ pub const read_attempts = 3
 /// transcript all the same, so an application that derives what the model
 /// received from the record treats a `Reconciled` read as received.
 ///
-/// `Error(message)` is a definite failure the model sees (`Explain`): a
-/// read cannot have an uncertain effect. A body that crashed, ran past its
-/// timeout or lost its runner has no result and starts again, up to
-/// `read_attempts` starts in all (`with_replay` sets another bound). A tool
+/// `Error(message)` is a definite failure the model sees (`Explain`): the
+/// body changes nothing, so it reports no uncertain effect. A body that
+/// crashed, ran past its timeout or lost its runner has no result and starts
+/// again, up to `read_attempts` starts in all (`with_replay` sets another
+/// bound). A read still without a result after those starts, or one queued
+/// with an executor that died, is uncertain like any tool, and an identical
+/// read then runs itself with its own starts. A tool
 /// whose calls change something, or that must see the source again on each
 /// call (polling a job's status, say), is bound with `bind`.
 pub fn read(
