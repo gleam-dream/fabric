@@ -6,7 +6,7 @@
 > - A model reply that reports a negative token count ends its run as `Failed(ModelFailed)` with the error kind `InvalidReply`.
 > - Stored records need no migration. A record written by Fabric 0.6 reads as missing its replies, or as having none when the run had started no model attempt.
 > - Fabric 0.7.0 depends on the same ranges as 0.6.1: `llm_wire >= 0.3.0 and < 0.4.0`, `http_gun >= 0.4.0 and < 0.5.0`, `json_blueprint >= 3.0.0 and < 4.0.0` and `sinal >= 0.2.0 and < 0.4.0`.
-> - The PostgreSQL adapter release `fabric_postgres-v0.5.0` accepts only Fabric 0.6. `fabric_postgres` 0.6.0, for Fabric 0.7, follows once Fabric 0.7.0 is published; an application that uses the adapter stays on Fabric 0.6 until then.
+> - The PostgreSQL adapter for Fabric 0.7 is `fabric_postgres-v0.6.0`: it requires `fabric >= 0.7.0 and < 0.8.0` and changes no adapter API and no table. `fabric_postgres-v0.5.0` remains the adapter for Fabric 0.6.
 > - Depend on `fabric >= 0.7.0 and < 0.8.0`.
 
 [![CI](https://github.com/gleam-dream/fabric/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/gleam-dream/fabric/actions/workflows/ci.yml)
@@ -52,9 +52,9 @@ The examples below are for Fabric 0.7. The
 lists every change from 0.6 and from 0.5. In Fabric 0.5 the function
 `agent.build` is named `agent.build_with`.
 The optional [PostgreSQL adapter](https://github.com/gleam-dream/fabric/blob/main/integrations/fabric_postgres/README.md)
-installs from a Git subdirectory; its release `fabric_postgres-v0.5.0`
-requires fabric `>= 0.6.0 and < 0.7.0`. The adapter release for Fabric 0.7,
-`fabric_postgres` 0.6.0, follows once Fabric 0.7.0 is published.
+installs from a Git subdirectory; its release `fabric_postgres-v0.6.0`
+requires fabric `>= 0.7.0 and < 0.8.0`, and `fabric_postgres-v0.5.0` remains
+the adapter for Fabric 0.6.
 
 ## Start with an agent
 

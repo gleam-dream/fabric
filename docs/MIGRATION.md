@@ -7,14 +7,14 @@ This guide has one part for each breaking release, newest first. An application 
 
 ## Migrating from 0.6 to 0.7
 
-Fabric 0.7.0 is a breaking release. Change the dependency to `fabric >= 0.7.0 and < 0.8.0` in `gleam.toml`, then work through the sections below. An application that uses `fabric_postgres` reads [the last section](#the-postgresql-adapter-follows-fabric-070) first: it stays on Fabric 0.6 until the adapter's next release exists.
+Fabric 0.7.0 is a breaking release. Change the dependency to `fabric >= 0.7.0 and < 0.8.0` in `gleam.toml`, then work through the sections below. An application that uses `fabric_postgres` moves the adapter in the same change, as [the last section](#the-postgresql-adapter-moves-with-fabric-07) describes.
 
 | Change                                                                                                 | Who must act                                                                                      |
 | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------- |
 | [`run.Snapshot` has a `replies` field](#runsnapshot-has-a-replies-field)                               | Code that constructs a `run.Snapshot` with every field or matches it by position                  |
 | [A negative token count fails the model call](#a-negative-token-count-fails-the-model-call)            | Applications with a custom `model.Model`, and tests whose scripted model reports usage            |
 | [A record written by Fabric 0.6 is missing replies](#a-record-written-by-fabric-06-is-missing-replies) | Applications that read `Snapshot.replies` and have runs stored by 0.6 or nodes that still run 0.6 |
-| [The PostgreSQL adapter follows Fabric 0.7.0](#the-postgresql-adapter-follows-fabric-070)              | Applications that use `fabric_postgres`                                                           |
+| [The PostgreSQL adapter moves with Fabric 0.7](#the-postgresql-adapter-moves-with-fabric-07)           | Applications that use `fabric_postgres`                                                           |
 
 New in 0.7.0: the types `run.ReplyRecord` and `run.Replies`. Fabric 0.7.0 depends on the same ranges of llm_wire, http_gun, json_blueprint and sinal as Fabric 0.6.1, so no sibling package moves. Stored records need no migration.
 
@@ -141,11 +141,11 @@ A reply without usage is counted in `TokenUsage.unreported_replies` and is not c
 
 **What to do.** Nothing in stored data: no migration, backfill or record rewrite is needed. In code that needs each attempt's cost, match `EveryReply` and handle `RepliesMissing` as a run whose per-reply figures are incomplete; its totals are still in `usage`. To have every reply of a run, start the run after every node that can write it runs 0.7.
 
-### The PostgreSQL adapter follows Fabric 0.7.0
+### The PostgreSQL adapter moves with Fabric 0.7
 
-**What changed.** `fabric_postgres-v0.5.0` requires `fabric >= 0.6.0 and < 0.7.0`, so it works only with Fabric 0.6: a project that names it cannot resolve Fabric 0.7. The adapter requires the published core from Hex, so its next release cannot be made before Fabric 0.7.0 is on Hex. `fabric_postgres` 0.6.0 follows once Fabric 0.7.0 is published, under the tag `fabric_postgres-v0.6.0`. It will require `fabric >= 0.7.0 and < 0.8.0` and change no adapter API and no table. The adapter stores each record as Fabric encoded it, so the new key needs no schema migration.
+**What changed.** `fabric_postgres-v0.5.0` requires `fabric >= 0.6.0 and < 0.7.0`, so it works only with Fabric 0.6: a project that names it cannot resolve Fabric 0.7. It remains the adapter for Fabric 0.6. `fabric_postgres-v0.6.0` requires `fabric >= 0.7.0 and < 0.8.0`. It changes no adapter API and no table. The adapter stores each record as Fabric encoded it, so the new key needs no schema migration.
 
-**What to do.** Stay on Fabric 0.6 and `fabric_postgres-v0.5.0` until the tag `fabric_postgres-v0.6.0` exists. Then move both together:
+**What to do.** Move both together:
 
 ```toml
 [dependencies]
