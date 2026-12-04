@@ -57,6 +57,15 @@ question.
   policy allowed, or one whose approval was answered and rechecked. A denial, a
   rejection or a handover is that call's result as before; only the body is
   skipped.
+- **A handover at admission withdraws a recall.** A policy that hands a call
+  over when the reply is admitted withdraws every other call of that reply it
+  allowed or that waits for an approval. A read recalled in that reply is one
+  of them: it ran no body, so it becomes `NotStarted` and names no call
+  (`a_handover_withdraws_a_recalled_read_of_its_reply_test`). A stop decided
+  after admission (a cancellation, a host fault, a handover on a recheck)
+  keeps every result the batch already has, as for a tool that finished
+  before it, so a recalled read keeps its result and the call it names
+  (`a_stop_after_admission_keeps_a_recalled_read_test`).
 - **What "equal" is computed from.** The read's own input codec: the arguments
   decoded and encoded again, so key order and spacing do not matter and
   arguments that decode to different values are different reads. The tool

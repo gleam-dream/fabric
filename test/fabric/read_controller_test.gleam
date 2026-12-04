@@ -382,3 +382,88 @@ pub fn after_identical_reads_ran_twice_a_later_call_recalls_the_first_test() {
     #("r3", run.Succeeded("\"a\""), Some(ActionId(1, "r1"))),
   ])
 }
+
+/// A handover at admission withdraws every other call of the reply that
+/// the policy allowed, a recalled read included: it ran no body, so
+/// withdrawing it loses nothing, and it no longer names a call. Results of
+/// earlier turns stay.
+pub fn a_handover_withdraws_a_recalled_read_of_its_reply_test() {
+  let env =
+    env(fn(_, action: policy.Action) {
+      case support.action_id(action).call_id {
+        "h" -> Ok(policy.HandOver("a person decides"))
+        _ -> Ok(policy.Allow)
+      }
+    })
+  let #(state, _) = requested(env, [call("r1")])
+  let #(state, _) = step(env, state, controller.ToolStarting(ActionId(1, "r1")))
+  let #(state, _) =
+    step(
+      env,
+      state,
+      controller.ToolReported(ActionId(1, "r1"), invocation.Returned("\"a\"")),
+    )
+  let other =
+    model.tool_call(id: "h", name: "lookup", arguments_json: "{\"x\":\"z\"}")
+  let #(state, effects) =
+    step(
+      env,
+      state,
+      controller.ModelReplied(
+        2,
+        model.ToolRequest(
+          model.AssistantTurn("", [call("r2"), other], None),
+          None,
+        ),
+        duration.milliseconds(0),
+      ),
+    )
+  effects |> should.equal([])
+  let assert run.Finished(run.HandedOver(..)) = controller.status(state)
+  actions(state)
+  |> should.equal([
+    #("r1", run.Succeeded("\"a\""), None),
+    #("r2", run.NotStarted, None),
+    #("h", run.Handover("a person decides"), None),
+  ])
+}
+
+/// A stop after admission (a cancellation, a host fault or a handover the
+/// recheck decides) withdraws what has not started and keeps every result
+/// the batch already has, as for a tool that finished before the stop: a
+/// recalled read keeps its recorded result and the call it names.
+pub fn a_stop_after_admission_keeps_a_recalled_read_test() {
+  let env = env(policy.always_allow())
+  let #(state, _) = requested(env, [call("r1")])
+  let #(state, _) = step(env, state, controller.ToolStarting(ActionId(1, "r1")))
+  let #(state, _) =
+    step(
+      env,
+      state,
+      controller.ToolReported(ActionId(1, "r1"), invocation.Returned("\"a\"")),
+    )
+  let other =
+    model.tool_call(id: "s", name: "lookup", arguments_json: "{\"x\":\"z\"}")
+  let #(state, _) =
+    step(
+      env,
+      state,
+      controller.ModelReplied(
+        2,
+        model.ToolRequest(
+          model.AssistantTurn("", [call("r2"), other], None),
+          None,
+        ),
+        duration.milliseconds(0),
+      ),
+    )
+  let #(state, effects) = step(env, state, controller.Cancel)
+  effects |> should.equal([])
+  controller.status(state) |> should.equal(run.Finished(run.Cancelled))
+  actions(state)
+  |> should.equal([
+    #("r1", run.Succeeded("\"a\""), None),
+    #("r2", run.Succeeded("\"a\""), Some(ActionId(1, "r1"))),
+    #("s", run.NotStarted, None),
+  ])
+}

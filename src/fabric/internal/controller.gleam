@@ -1640,14 +1640,24 @@ fn handed_over(
 
 /// The calls of a reply that ends in a handover before anything of it
 /// started: every call admitted to run or to wait for an approval is
-/// withdrawn, an allowed delegation without its child run; refusals keep
-/// their states.
+/// withdrawn, an allowed delegation without its child run and a recalled
+/// read without the call it named (it ran no body, so nothing is lost);
+/// refusals keep their states.
 fn unstarted(actions: List(ActionRecord)) -> List(ActionRecord) {
   list.map(actions, fn(action) {
-    case action.state {
-      run.Queued | run.AwaitingApproval(..) | run.Running ->
-        ActionRecord(..action, state: run.NotStarted, child: None)
-      _ -> action
+    case action.state, action.recalled_from {
+      run.Queued, _
+      | run.AwaitingApproval(..), _
+      | run.Running, _
+      | run.Succeeded(_), Some(_)
+      ->
+        ActionRecord(
+          ..action,
+          state: run.NotStarted,
+          child: None,
+          recalled_from: None,
+        )
+      _, _ -> action
     }
   })
 }
