@@ -401,9 +401,10 @@ pub fn unconfirmed_reconciliation(note: String) -> String {
 /// stay the same across attempts). Declare a read with `read`, which
 /// replays already; `with_replay` on a read changes its bound. A typed failure the
 /// handler returns (`Explain`, `Uncertain`) is never replayed, nor is a
-/// tool stopped by a cancellation. An approved action that is replayed
-/// after a lost runner asks for its approval again, as any approved action
-/// does at recovery. `agent.build` refuses fewer than 1 or more than 100
+/// tool stopped by a cancellation. An approved action that is replayed,
+/// after a crash, a timeout or a lost runner, asks for its approval again,
+/// as any approved action does at recovery: its body may start only in the
+/// step that approved it, which carries the answer's context. `agent.build` refuses fewer than 1 or more than 100
 /// attempts (`InvalidToolLimit`); `run.ActionRecord.replays` counts the
 /// replays.
 pub fn with_replay(tool: Tool(context), max_attempts: Int) -> Tool(context) {

@@ -10,12 +10,13 @@ This guide has one part for each breaking release, newest first. An application 
 
 Fabric 0.8.0 is a breaking release. Change the dependency to `fabric >= 0.8.0 and < 0.9.0` in `gleam.toml`, then work through the sections below.
 
-| Change                                                                                         | Who must act                                                                         |
-| ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| [`run.ActionRecord` has a `recalled_from` field](#runactionrecord-has-a-recalled_from-field)   | Code that constructs a `run.ActionRecord` with every field or matches it by position |
-| [Declare reads with `tool.read`](#declare-reads-with-toolread)                                 | Applications whose read tools must give one answer per run (optional)                |
-| [A record written by Fabric 0.7 has no recalls](#a-record-written-by-fabric-07-has-no-recalls) | Applications that read `recalled_from` and deploy node by node                       |
-| [The PostgreSQL adapter](#the-postgresql-adapter)                                              | Applications that use `fabric_postgres`                                              |
+| Change                                                                                                    | Who must act                                                                         |
+| --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| [`run.ActionRecord` has a `recalled_from` field](#runactionrecord-has-a-recalled_from-field)              | Code that constructs a `run.ActionRecord` with every field or matches it by position |
+| [Declare reads with `tool.read`](#declare-reads-with-toolread)                                            | Applications whose read tools must give one answer per run (optional)                |
+| [A record written by Fabric 0.7 has no recalls](#a-record-written-by-fabric-07-has-no-recalls)            | Applications that read `recalled_from` and deploy node by node                       |
+| [An approved tool replayed after a crash asks again](#an-approved-tool-replayed-after-a-crash-asks-again) | Applications with a replayable tool that needs an approval                           |
+| [The PostgreSQL adapter](#the-postgresql-adapter)                                                         | Applications that use `fabric_postgres`                                              |
 
 New in 0.8.0 and not breaking: `tool.read` and `tool.read_attempts`. Stored records need no migration.
 
@@ -78,6 +79,16 @@ Keep `tool.bind` for a tool that must see its source again on every call, such a
 **Who is affected.** An application that relies on one answer per read within a run, or reads `recalled_from`, and deploys 0.8 node by node while 0.7 nodes still run, or may roll back.
 
 **What to do.** Nothing in stored data: no migration, backfill or record rewrite is needed. Start runs whose reads must agree after every node that can write them runs 0.8, and treat a run that a 0.7 node wrote as one whose reads may differ.
+
+### An approved tool replayed after a crash asks again
+
+**What changed.** A replayable tool (`with_replay`, or a read) whose approved call crashed or ran past its timeout used to start again with the run's context, not the context the approval's recheck passed with. It now asks for its approval again, as it already did after a lost runner, and the replay runs with the context of whoever answers. An approved read that waited for an identical read and becomes runnable later does the same.
+
+**Why.** The context an answer was checked with is live and is not stored, so only the step that approved an action carries it. A later start would run the action as someone the approval never checked.
+
+**Who is affected.** Applications whose replayable tools need an approval: after a crash or timeout of such a call, the run is suspended on a new approval request instead of retrying at once.
+
+**What to do.** Answer the new request as any other; its reference has a new revision, and the earlier reference is stale.
 
 ### The PostgreSQL adapter
 

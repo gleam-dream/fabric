@@ -57,6 +57,19 @@ question.
   policy allowed, or one whose approval was answered and rechecked. A denial, a
   rejection or a handover is that call's result as before; only the body is
   skipped.
+- **An approved read that waited asks again.** The runner performs a step's
+  effects with that step's context: an answer's recheck context for the
+  answer, the run's for its own events. An approved read that waits for an
+  identical running read is not started by the answer's step, so it may only
+  start in the step that approved it; if it becomes runnable later (the
+  running read timed out and was queued again behind it), it asks for its
+  approval again, as at recovery
+  (`an_approved_read_runnable_after_its_answer_asks_again_test`). If instead
+  it takes the identical read's result, it runs no body and no context is
+  involved. Deriving dispatch made the same rule visible for an approved
+  tool replayed after a crash or a timeout, which on `main` was started
+  again with the run's context, not the answer's; it now asks again too
+  (`an_approved_tool_replayed_after_a_crash_is_asked_for_again_test`).
 - **A handover at admission withdraws a recall.** A policy that hands a call
   over when the reply is admitted withdraws every other call of that reply it
   allowed or that waits for an approval. A read recalled in that reply is one

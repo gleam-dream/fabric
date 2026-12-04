@@ -467,3 +467,38 @@ pub fn a_stop_after_admission_keeps_a_recalled_read_test() {
     #("s", run.NotStarted, None),
   ])
 }
+
+/// An approved read that waits for an identical read starts only in the
+/// step that approved it, which carries the answer's context. When it
+/// becomes runnable later (here the running read timed out and was queued
+/// again behind it), that step carries the run's context instead, so the
+/// approved read asks for its approval again rather than run.
+pub fn an_approved_read_runnable_after_its_answer_asks_again_test() {
+  let env = env(first_needs_approval)
+  let #(state, _) = requested(env, [call("r1"), call("r2")])
+  let #(state, _) = step(env, state, controller.ToolStarting(ActionId(1, "r2")))
+  let assert [first, _] = controller.snapshot(state).actions
+  let assert run.AwaitingApproval(requirement, revision, _) = first.state
+  let reference =
+    run.ApprovalRef(
+      support.id("run-1"),
+      ActionId(1, "r1"),
+      requirement,
+      revision,
+    )
+  let #(state, effects) =
+    step(
+      env,
+      state,
+      controller.Answer(reference, run.Approve, None, Some("test")),
+    )
+  effects |> should.equal([])
+  let #(state, effects) =
+    step(env, state, controller.ToolInterrupted(ActionId(1, "r2"), "timed out"))
+  effects |> should.equal([Dispatch([#(ActionId(1, "r2"), call("r2"))])])
+  let assert [
+    #("r1", run.AwaitingApproval(_, again, _), None),
+    #("r2", run.Queued, None),
+  ] = actions(state)
+  { again > revision } |> should.be_true
+}

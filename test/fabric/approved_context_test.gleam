@@ -393,3 +393,59 @@ pub fn an_approved_sub_agent_never_stored_is_asked_for_again_test() {
     "policy note as rita", "parent note as rita",
   ])
 }
+
+/// An approved replayable tool whose body crashes after it started as the
+/// reviewer is started again by a later step of the run, which carries the
+/// run's context, not the answer's: it asks for its approval again, and the
+/// replay runs as whoever answers that request, never as the run.
+pub fn an_approved_tool_replayed_after_a_crash_is_asked_for_again_test() {
+  let probe = probe.new()
+  let crashing_once =
+    tool.bind(
+      apps.transfer_definition(),
+      fn(who: String, _call, transfer: apps.Transfer) -> Result(
+        apps.Receipt,
+        Nil,
+      ) {
+        probe.record(probe, "pay as " <> who)
+        probe.record(probe, "attempt")
+        case probe.count(probe, "attempt") {
+          1 -> panic as "the transfer crashed"
+          _ -> Ok(apps.Receipt("r-" <> transfer.to))
+        }
+      },
+      fn(_) { tool.Explain("failed") },
+    )
+    |> tool.with_replay(2)
+  let paying =
+    agent.new(
+      "agent",
+      scripted.plan([transfer_call()]),
+      [crashing_once],
+      gate(probe, "policy"),
+    )
+    |> support.agent
+  let assert Ok(run) =
+    fabric.start(
+      support.store(),
+      paying,
+      id: run.new_id(),
+      context: "carol",
+      prompt: "pay",
+      correlation: None,
+    )
+  let assert Ok(run.Suspended([pending], [])) =
+    fabric.await(run, within: duration.milliseconds(5000))
+  let assert Ok(_) = approve(run, pending, "alice")
+  let assert Ok(run.Suspended([again], [])) =
+    fabric.await(run, within: duration.milliseconds(5000))
+  { again.reference.revision > pending.reference.revision } |> should.be_true
+  let assert Ok(_) = approve(run, again, "bob")
+  let assert Ok(run.Finished(run.Completed(_))) =
+    fabric.await(run, within: duration.milliseconds(5000))
+  acts(probe)
+  |> should.equal([
+    "policy transfer_funds as carol", "policy transfer_funds as alice",
+    "pay as alice", "policy transfer_funds as bob", "pay as bob",
+  ])
+}

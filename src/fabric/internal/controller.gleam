@@ -448,20 +448,33 @@ pub fn step(
   event: Event,
 ) -> Transition(Rejection) {
   use #(next, effects) <- result.map(step_event(env, state, event))
-  #(next, dispatched(env, state, next, effects))
+  let approved = case event {
+    Answer(reference:, answer: run.Approve, ..) -> Some(reference.id)
+    _ -> None
+  }
+  dispatched(env, state, next, effects, approved)
 }
 
-/// The effects of a step with its dispatch derived: every queued action of
-/// the batch that may run its body and could not before the step, in batch
+/// The step's result with its dispatch derived: every queued action of the
+/// batch that may run its body and could not before the step, in batch
 /// order, ahead of the step's other effects. Every such action before the
 /// step was dispatched by an earlier step or by recovery, so none is lost
 /// and none is sent twice by the same rule.
+///
+/// The runner performs a step's effects with that step's context: an
+/// answer's recheck context for the answer, the run's for its own events.
+/// An approved action may therefore start only in the step that approved
+/// it (`approved`). One that becomes runnable in any later step (it waited
+/// for an identical read, or its body is replayed after a crash or a
+/// timeout) asks for its approval again instead, as it does at recovery:
+/// the context its answer was checked with is not stored.
 fn dispatched(
   env: Env(context),
   before: State,
   after: State,
   effects: List(Effect),
-) -> List(Effect) {
+  approved: Option(ActionId),
+) -> #(State, List(Effect)) {
   let others =
     list.filter(effects, fn(effect) {
       case effect {
@@ -475,13 +488,29 @@ fn dispatched(
     list.filter(runnable(env, current(after)), fn(action) {
       !list.contains(runnable_before, action.id)
     })
-  case new, after.phase {
-    [], _ -> others
-    _, Acting(..) -> [
+  let elsewhere =
+    list.filter_map(new, fn(action) {
+      case action.approvals, Some(action.id) == approved {
+        [_, ..], False -> Ok(action.id)
+        _, _ -> Error(Nil)
+      }
+    })
+  case after.phase, elsewhere, new {
+    Acting(turn, actions), [_, ..], _ ->
+      dispatched(
+        env,
+        before,
+        ask_again(env, after, turn, actions, fn(action) {
+          list.contains(elsewhere, action.id)
+        }),
+        effects,
+        approved,
+      )
+    Acting(..), [], [_, ..] -> #(after, [
       Dispatch(list.map(new, fn(action) { #(action.id, action.call) })),
       ..others
-    ]
-    _, _ -> others
+    ])
+    _, _, _ -> #(after, others)
   }
 }
 
@@ -2342,7 +2371,7 @@ fn resume(
   actions: List(ActionRecord),
   regated: List(ActionRecord),
 ) -> #(State, List(Effect)) {
-  let state = ask_again(env, state, turn, regated)
+  let state = ask_again(env, state, turn, regated, fn(_) { True })
   let state = case state.phase {
     Acting(turn, actions) ->
       State(..state, phase: Acting(turn, follow(env, actions)))
@@ -2440,7 +2469,8 @@ fn regate(
 pub fn hand_off(env: Env(context), state: State) -> State {
   case state.phase {
     AwaitingModel(turn) -> State(..state, turns_used: turn - 1)
-    Acting(turn, actions) -> ask_again(env, state, turn, actions)
+    Acting(turn, actions) ->
+      ask_again(env, state, turn, actions, fn(_) { True })
     Stopping(..) | Ended(_) | NeverStarted -> state
   }
 }
@@ -2461,11 +2491,12 @@ fn ask_again(
   state: State,
   turn: Int,
   actions: List(ActionRecord),
+  which: fn(ActionRecord) -> Bool,
 ) -> State {
   let #(issued, actions) =
     list.map_fold(actions, state.approvals_issued, fn(issued, action) {
-      case action.state, list.last(action.approvals) {
-        run.Queued, Ok(approval) -> #(
+      case action.state, list.last(action.approvals), which(action) {
+        run.Queued, Ok(approval), True -> #(
           issued + 1,
           ActionRecord(
             ..action,
@@ -2476,7 +2507,7 @@ fn ask_again(
             ),
           ),
         )
-        _, _ -> #(issued, action)
+        _, _, _ -> #(issued, action)
       }
     })
   State(..state, approvals_issued: issued, phase: Acting(turn, actions))
