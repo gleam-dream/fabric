@@ -27,16 +27,21 @@ question.
   `Succeeded` with that recorded content in the same transition, and is never
   dispatched. A failed read is not remembered: the next identical call runs the
   body, and a later call recalls that success.
-- **The same turn.** An identical read of the same batch whose result is still
-  to come (it is queued, runs, or its attempts ran out and it awaits a
-  reconciliation) makes the call wait: it stays `Queued`, names that read, is
-  never dispatched and is not work in flight, so the run suspends on that
-  read's reconciliation rather than reading again, also after a recovery. When
-  the read it waits for has a result the model sees (a success, a failure or a
-  reconciliation), every waiting call takes it. A failure shared this way is
-  still not recalled later. If that read
-  can no longer produce a result (after a recovery it asks for its approval
-  again), the waiting call runs itself.
+- **The same turn.** A queued read waits, instead of running, while an
+  identical read of its batch runs or is queued before it in the batch. The
+  wait is derived from the record and the batch order at every step and is
+  never stored: dispatch, the start fence, the run's status and the runner's
+  account of what a lost executor held all compute it. A call can only wait
+  for a running call or an earlier queued one, so the first queued call of a
+  set of identical reads always runs and no wait is circular, whatever a
+  record holds. A waiting read is never dispatched; if its task was
+  dispatched before it began to wait (an earlier identical call was approved
+  after it), its fence is refused. When an identical read of the batch has a
+  result from its body, a success or a typed failure, every queued identical
+  read takes it and names it. A failure shared this way is still not recalled
+  later. An identical read whose attempts ran out and that awaits a
+  reconciliation is not waited for: the queued read runs itself, and does not
+  take the reconciliation (see below).
 - **The policy decides first.** Recall and waiting happen only for a call the
   policy allowed, or one whose approval was answered and rechecked. A denial, a
   rejection or a handover is that call's result as before; only the body is
@@ -54,10 +59,16 @@ question.
   current batch); a sub-agent's run has its own, and nothing is looked up
   across a family.
 - **Provenance.** `run.ActionRecord.recalled_from: Option(ActionId)` names the
-  action whose body produced the result: for a recall, the action recalled
-  from (through a recalled action to the one that ran); for a waiting call, the
-  read it waits for, then the read whose result it took. A call withdrawn
-  before it had a result, or asked to approve again, names none.
+  action whose body produced the result, and only an action whose result was
+  taken from another call carries it: a `Succeeded` action recalled from an
+  earlier success (named through a recalled action to the one that ran), or a
+  `Succeeded` or `ToolFailed` action that took the result of an identical read
+  of its turn. Decoding refuses the key on any other state. Carrying the link
+  inside the result instead (`Succeeded(content, from)`) would make the wrong
+  states unrepresentable in the type, but it changes `run.ActionState`, whose
+  `Succeeded(content)` and `ToolFailed(content)` application code matches by
+  position everywhere, not only this unreleased field; the decoder rule gives
+  the stored record the same guarantee at that cost.
 - **Resume and durability.** The record is the memo. A recovered run recalls
   from it exactly as the uninterrupted run would have; a read whose attempt
   ended with no result is started again within its bound, as a replayable tool
@@ -77,12 +88,10 @@ when it is present, in every writer version, with no new record version, as
 with `None`. Decoding refuses a key that does not name another call of the same
 tool in the run, as ADR 0020 has decoding validate links.
 
-A 0.7 node reads a record that carries the key and ignores it. When it writes
-the record back the key is dropped: a recalled action keeps its `Succeeded`
-content and loses only its provenance. A call that was waiting for an
-identical read reads, on that node, as an ordinary queued call, so a 0.7 node
-that recovers the run may run that body once more; a read is safe to run, so
-this loses the sharing and never a result.
+A 0.7 node reads a record that carries the key and ignores it, and decodes
+every record this release writes exactly as before: no wait is stored, and the
+key sits only on settled results. When it writes the record back the key is
+dropped: a recalled action keeps its content and loses only its provenance.
 
 ## Rejected alternatives
 
@@ -93,10 +102,15 @@ this loses the sharing and never a result.
 - **Storing the normalised key on each action.** A second stored copy of the
   arguments that every reader must trust and every writer must keep in step;
   computing it from the stored call with the deployed codec needs neither.
+- **Storing the wait.** The first draft of this change stored a waiting read
+  as `Queued` with `recalled_from` naming the read it waited for. A recovery's
+  recheck could then make two queued calls name each other (for instance
+  after a tool moved from `bind` to `read`), and the run waited for nothing
+  forever. The wait is derived instead, from the batch order, which cannot
+  form a cycle, and a record that held one is repaired by recomputation.
 - **A new action state for a waiting call.** It would describe the wait
-  exactly, but a 0.7 node could not decode a record that holds one mid-batch.
-  `Queued` with `recalled_from` decodes on 0.7 as a call it may run, which is
-  safe for a read.
+  exactly, but it is stored state derived from the batch, and a 0.7 node could
+  not decode a record that holds one mid-batch.
 - **Recalling failures too.** A failed read says the source could not be read
   then; remembering it would make a transient failure permanent for the run.
 - **Marking reads with `with_replay`.** Replay says re-running an interrupted
@@ -125,12 +139,17 @@ all of them.
   record; a crashed read starts again; a recalled result within
   `max_result_bytes`; a recalled read emits no tool events.
 - Pure controller (`test/fabric/read_controller_test.gleam`): only the first
-  identical read is dispatched and the run waits on it; a waiting read waits
-  through a reconciliation and a recovery and takes it; an approved waiting read asks again
-  at recovery and names no read.
+  identical read is dispatched and the second takes its result; identical
+  calls queued under `bind` and recovered as reads run once rather than wait
+  for each other; a read beside an uncertain identical read runs itself and
+  does not take the reconciliation; a read approved after a later identical
+  read was dispatched runs first and the other's fence is refused, and after a
+  recovery the approved one asks again and the other runs; a read waits for a
+  running identical read whatever their order.
 - Record (`test/fabric/record_test.gleam`): the key round-trips in every
   writer version; a record without it, as 0.7 writes, decodes with `None` and
-  the same results; a key naming no other call of the same tool is corrupt.
+  the same results; a key naming no other call of the same tool, or on an
+  action without a result taken from another call, is corrupt.
 - Usage (`examples/usage/src/usage/reads.gleam`, asserted in
   `examples/usage/test/fabric_usage_test.gleam`).
 

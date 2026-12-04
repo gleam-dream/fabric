@@ -48,14 +48,16 @@
 //// record when an earlier call of that read with equal arguments
 //// succeeded (`read_admitted`): it is committed `Succeeded` with that
 //// result and `recalled_from`, and nothing is dispatched. Arguments are
-//// compared by the read's own key (`registry.recall_key`, the arguments
-//// decoded with its input codec and encoded again), applied to the stored
-//// calls, so nothing derived is stored and a recovered run compares as
-//// the run did. An identical call of the same batch that is queued or runs
-//// makes it wait instead: it stays `Queued` with `recalled_from`, is never
-//// dispatched nor counted as work in flight, and takes that call's result
-//// when it has one the model sees (`follow`). The policy decides each call
-//// before any of this.
+//// compared by the read's own key (`registry.recall_key`), applied to the
+//// stored calls, so nothing derived is stored and a recovered run compares
+//// as the run did. A queued read waits, rather than runs, while an
+//// identical read of its batch runs or is queued before it (`waits`): this
+//// is computed from the batch each time and never stored, so a wait can
+//// only point at an earlier or running call and no record can hold a
+//// cycle. A waiting read is never dispatched, its fence is refused, and it
+//// takes the result of the identical read that ran (`follow`). Which queued
+//// actions to dispatch is derived the same way after every step
+//// (`dispatched`). The policy decides each call before any of this.
 ////
 //// A delegation (a call that starts a sub-agent run) is admitted like a
 //// tool call, after checking the run's sub-agent budgets. When allowed it
@@ -445,6 +447,49 @@ pub fn step(
   state: State,
   event: Event,
 ) -> Transition(Rejection) {
+  use #(next, effects) <- result.map(step_event(env, state, event))
+  #(next, dispatched(env, state, next, effects))
+}
+
+/// The effects of a step with its dispatch derived: every queued action of
+/// the batch that may run its body and could not before the step, in batch
+/// order, ahead of the step's other effects. Every such action before the
+/// step was dispatched by an earlier step or by recovery, so none is lost
+/// and none is sent twice by the same rule.
+fn dispatched(
+  env: Env(context),
+  before: State,
+  after: State,
+  effects: List(Effect),
+) -> List(Effect) {
+  let others =
+    list.filter(effects, fn(effect) {
+      case effect {
+        Dispatch(_) -> False
+        _ -> True
+      }
+    })
+  let runnable_before =
+    list.map(runnable(env, current(before)), fn(action) { action.id })
+  let new =
+    list.filter(runnable(env, current(after)), fn(action) {
+      !list.contains(runnable_before, action.id)
+    })
+  case new, after.phase {
+    [], _ -> others
+    _, Acting(..) -> [
+      Dispatch(list.map(new, fn(action) { #(action.id, action.call) })),
+      ..others
+    ]
+    _, _ -> others
+  }
+}
+
+fn step_event(
+  env: Env(context),
+  state: State,
+  event: Event,
+) -> Transition(Rejection) {
   case event {
     Answer(reference, answer, reviewer, verifier) ->
       answer_approval(env, state, reference, answer, reviewer, verifier)
@@ -511,10 +556,12 @@ fn step_phase(
     AwaitingModel(_), _ -> Error(StaleEvent)
 
     Acting(turn, actions), ToolStarting(id) ->
-      update(actions, id, fn(action_state) {
-        case action_state {
-          run.Queued -> Ok(run.Running)
-          _ -> Error(StaleEvent)
+      update_record(actions, id, fn(action) {
+        case action.state, waits(env, actions, action) {
+          // A read that waits for an identical read never starts: its
+          // task, dispatched before that read was queued, stops here.
+          run.Queued, False -> Ok(ActionRecord(..action, state: run.Running))
+          _, _ -> Error(StaleEvent)
         }
       })
       |> result.map(fn(actions) {
@@ -780,7 +827,7 @@ fn finish_stop(
             False -> ActionRecord(..action, state: run.Uncertain(evidence))
           }
         run.Running, Some(_) -> ActionRecord(..action, state: run.Delegated)
-        run.Queued, _ -> withdrawn(action)
+        run.Queued, _ -> ActionRecord(..action, state: run.NotStarted)
         _, _ -> action
       }
     })
@@ -802,12 +849,6 @@ fn stopped_when_idle(
       State(..state, phase: Stopping(turn, actions, reason, tools_stopped))
     False -> end(state, actions, stop_outcome(reason))
   }
-}
-
-/// An action withdrawn before it started: a read that waited for an
-/// identical read no longer names it, as it has no result.
-fn withdrawn(action: ActionRecord) -> ActionRecord {
-  ActionRecord(..action, state: run.NotStarted, recalled_from: None)
 }
 
 fn tool_running(action: ActionRecord) -> Bool {
@@ -1323,7 +1364,6 @@ fn decide(
           #(
             state,
             list.flatten([
-              dispatch([approved]),
               start_children([approved]),
               effects,
             ]),
@@ -1569,7 +1609,7 @@ fn admit_admitted(
   let state =
     State(..state, approvals_issued: issued, phase: Acting(turn, actions))
   let #(state, effects) = settle(env, state)
-  #(state, list.flatten([dispatch(actions), start_children(actions), effects]))
+  #(state, list.append(start_children(actions), effects))
 }
 
 /// Why the run must stop for a handover among `actions`: the first action
@@ -1606,7 +1646,7 @@ fn unstarted(actions: List(ActionRecord)) -> List(ActionRecord) {
   list.map(actions, fn(action) {
     case action.state {
       run.Queued | run.AwaitingApproval(..) | run.Running ->
-        ActionRecord(..withdrawn(action), child: None)
+        ActionRecord(..action, state: run.NotStarted, child: None)
       _ -> action
     }
   })
@@ -1713,66 +1753,62 @@ fn admitted(
 
 /// An allowed call of a read (`tool.read`), queued as `queued`, among the
 /// run's `others`: answered with the result of an earlier identical read
-/// that succeeded, or waiting for an identical read of its batch whose
-/// result is still to come, or else queued to run. Not a read, or arguments the
-/// read does not decode: queued as any call. The read's own key
-/// (`registry.recall_key`) is the one comparison of arguments, applied to
-/// the stored calls each time, so a recovered run compares as the run did.
+/// that succeeded, or else queued. Arguments the read does not decode never
+/// get here: the gate refused them as `InvalidArguments`. Whether a queued
+/// read waits for an identical one of its batch is not decided here; it is
+/// derived from the batch each time (`waits`).
 fn read_admitted(
   env: Env(context),
   queued: ActionRecord,
   others: List(ActionRecord),
 ) -> ActionRecord {
-  let key = fn(action: ActionRecord) {
-    registry.recall_key(
-      env.registry,
-      action.call.name,
-      action.call.arguments_json,
-    )
-  }
-  case key(queued) {
+  case recall_key(env, queued) {
     Error(Nil) -> queued
-    Ok(read) -> {
-      let same = fn(other: ActionRecord) {
-        other.id != queued.id
-        && other.call.name == queued.call.name
-        && key(other) == Ok(read)
-      }
-      let recalled =
+    Ok(read) ->
+      case
         list.find_map(others, fn(other) {
-          case other.state {
-            run.Succeeded(content) ->
-              case same(other) {
-                True -> Ok(#(origin(other), content))
-                False -> Error(Nil)
-              }
-            _ -> Error(Nil)
+          case other.state, identical(env, other, queued, read) {
+            run.Succeeded(content), True -> Ok(#(origin(other), content))
+            _, _ -> Error(Nil)
           }
         })
-      // An identical read whose result is still to come: it is queued, it
-      // runs, or its effect awaits a reconciliation (which a recovery's
-      // recheck finds, as the run left it).
-      let leader =
-        list.find(others, fn(other) {
-          let pending = case other.state, other.recalled_from {
-            run.Uncertain(_), None -> True
-            _, _ -> leads(other)
-          }
-          pending && other.child == None && same(other)
-        })
-      case recalled, leader {
-        Ok(#(from, content)), _ ->
+      {
+        Ok(#(from, content)) ->
           ActionRecord(
             ..queued,
             state: run.Succeeded(content),
             recalled_from: Some(from),
           )
-        Error(Nil), Ok(leader) ->
-          ActionRecord(..queued, recalled_from: Some(leader.id))
-        Error(Nil), Error(Nil) -> queued
+        Error(Nil) -> queued
       }
-    }
   }
+}
+
+/// The arguments of `action` as the run compares reads; `Error` when it is
+/// not a call of a read or they do not decode.
+fn recall_key(env: Env(context), action: ActionRecord) -> Result(String, Nil) {
+  case action.child {
+    Some(_) -> Error(Nil)
+    None ->
+      registry.recall_key(
+        env.registry,
+        action.call.name,
+        action.call.arguments_json,
+      )
+  }
+}
+
+/// Whether `other` is another call of the read `action` calls, with the
+/// arguments `read` (`recall_key`).
+fn identical(
+  env: Env(context),
+  other: ActionRecord,
+  action: ActionRecord,
+  read: String,
+) -> Bool {
+  other.id != action.id
+  && other.call.name == action.call.name
+  && recall_key(env, other) == Ok(read)
 }
 
 /// The action whose body produced `action`'s result.
@@ -1780,64 +1816,76 @@ fn origin(action: ActionRecord) -> ActionId {
   option.unwrap(action.recalled_from, action.id)
 }
 
-/// Whether `action` is queued or runs its own body: not waiting for an
-/// identical read (`recalled_from`).
-fn leads(action: ActionRecord) -> Bool {
-  case action.state, action.recalled_from {
-    run.Queued, None | run.Running, None -> True
+/// Whether the queued read `action` waits for an identical read of `batch`
+/// instead of running: one runs, or one is queued before it. Only a
+/// running call or an earlier queued one is waited for, so the first queued
+/// call of a set of identical reads never waits and no wait is circular.
+fn waits(
+  env: Env(context),
+  batch: List(ActionRecord),
+  action: ActionRecord,
+) -> Bool {
+  case action.state, recall_key(env, action) {
+    run.Queued, Ok(read) -> {
+      let #(before, _) = list.split_while(batch, fn(a) { a.id != action.id })
+      list.any(batch, fn(other) {
+        other.state == run.Running && identical(env, other, action, read)
+      })
+      || list.any(before, fn(other) {
+        other.state == run.Queued && identical(env, other, action, read)
+      })
+    }
     _, _ -> False
   }
 }
 
-/// Reads of the batch that wait for an identical read take its result once
-/// it has one the model sees (a success, a failure or a reconciliation): a
-/// read that failed is shared with its identical calls of the batch, though
-/// no later call recalls it. One whose read can no longer produce a result
-/// (it asks for its approval again after a recovery, say) stops waiting and
-/// is queued to run itself; those are returned second, for dispatch.
-fn follow(
-  actions: List(ActionRecord),
-) -> #(List(ActionRecord), List(ActionRecord)) {
-  let settled = follow_reads(actions)
-  let released =
-    list.filter(settled, fn(after) {
-      after.state == run.Queued
-      && after.recalled_from == None
-      && list.any(actions, fn(before) {
-        before.id == after.id && before.recalled_from != None
-      })
-    })
-  #(settled, released)
+/// A queued read of the batch takes the result of an identical read of the
+/// batch that has one from its body, a success or a typed failure, and names
+/// it (`recalled_from`): the reads of one turn share one run of the body,
+/// failure included, though no later turn recalls a failure. A
+/// reconciliation is a person's account, not a read result, and is not
+/// taken.
+fn follow(env: Env(context), batch: List(ActionRecord)) -> List(ActionRecord) {
+  list.map(batch, fn(action) {
+    case action.state, recall_key(env, action) {
+      run.Queued, Ok(read) ->
+        case
+          list.find(batch, fn(other) {
+            case other.state {
+              run.Succeeded(_) | run.ToolFailed(_) ->
+                identical(env, other, action, read)
+              _ -> False
+            }
+          })
+        {
+          Ok(source) ->
+            ActionRecord(
+              ..action,
+              state: source.state,
+              recalled_from: Some(origin(source)),
+            )
+          Error(Nil) -> action
+        }
+      _, _ -> action
+    }
+  })
 }
 
-/// One pass of `follow` until nothing changes: a read that waits for one
-/// that itself waited (after a recovery's recheck) settles in a later pass.
-fn follow_reads(actions: List(ActionRecord)) -> List(ActionRecord) {
-  let next =
-    list.map(actions, fn(action) {
-      case action.state, action.recalled_from {
-        run.Queued, Some(from) ->
-          case list.find(actions, fn(other) { other.id == from }) {
-            Ok(ActionRecord(state: run.Succeeded(_) as result, ..) as leader)
-            | Ok(ActionRecord(state: run.ToolFailed(_) as result, ..) as leader)
-            | Ok(ActionRecord(state: run.Reconciled(_) as result, ..) as leader) ->
-              ActionRecord(
-                ..action,
-                state: result,
-                recalled_from: Some(origin(leader)),
-              )
-            Ok(ActionRecord(state: run.Queued, ..))
-            | Ok(ActionRecord(state: run.Running, ..))
-            | Ok(ActionRecord(state: run.Uncertain(_), ..)) -> action
-            _ -> ActionRecord(..action, recalled_from: None)
-          }
-        _, _ -> action
-      }
-    })
-  case next == actions {
-    True -> actions
-    False -> follow_reads(next)
-  }
+/// The actions of the current batch a dead executor held: those it was
+/// given and has not reported, so not a read that waits for another.
+pub fn executor_held(env: Env(context), state: State) -> List(ActionId) {
+  let batch = current(state)
+  list.filter_map(batch, fn(action) {
+    case action.child, action.state {
+      None, run.Running -> Ok(action.id)
+      None, run.Queued ->
+        case waits(env, batch, action) {
+          True -> Error(Nil)
+          False -> Ok(action.id)
+        }
+      _, _ -> Error(Nil)
+    }
+  })
 }
 
 fn accept_report(
@@ -1903,13 +1951,8 @@ fn interrupted(
       }
     }),
   )
-  let state = State(..state, phase: Acting(turn, actions))
-  let #(state, effects) = settle(env, state)
-  let replayed =
-    list.filter(actions, fn(action) {
-      action.id == id && action.state == run.Queued
-    })
-  Ok(#(state, list.append(dispatch(replayed), effects)))
+  // A replayed action is queued again and dispatched by `step`.
+  Ok(settle(env, State(..state, phase: Acting(turn, actions))))
 }
 
 /// Whether a tool action's body may be started again: its tool is
@@ -1946,7 +1989,8 @@ fn stop(
   let actions =
     list.map(actions, fn(action) {
       case action.state {
-        run.Queued | run.AwaitingApproval(..) -> withdrawn(action)
+        run.Queued | run.AwaitingApproval(..) ->
+          ActionRecord(..action, state: run.NotStarted)
         _ -> action
       }
     })
@@ -1974,10 +2018,10 @@ fn stop_outcome(reason: StopReason) -> Outcome(String) {
 fn settle(env: Env(context), state: State) -> #(State, List(Effect)) {
   case state.phase {
     Acting(turn, actions) -> {
-      let #(actions, released) = follow(actions)
+      let actions = follow(env, actions)
       let state = State(..state, phase: Acting(turn, actions))
       case list.try_map(actions, fn(action) { model_content(action.state) }) {
-        Error(Nil) -> #(state, dispatch(released))
+        Error(Nil) -> #(state, [])
         Ok(contents) -> {
           let results =
             list.map2(actions, contents, fn(action, content) {
@@ -2067,19 +2111,27 @@ fn end(
   )
 }
 
-/// The queued actions that run a body: not those waiting for an identical
-/// read (`follow`).
-fn dispatch(actions: List(ActionRecord)) -> List(Effect) {
-  case
-    list.filter(actions, fn(action) {
-      leads(action) && action.state == run.Queued
-    })
-  {
+/// The dispatch of every queued action of `batch` that may run its body.
+fn dispatch(env: Env(context), batch: List(ActionRecord)) -> List(Effect) {
+  case runnable(env, batch) {
     [] -> []
     queued -> [
       Dispatch(list.map(queued, fn(action) { #(action.id, action.call) })),
     ]
   }
+}
+
+/// The queued tool actions of `batch` that may run their body: not a read
+/// that waits for an identical read (`waits`).
+fn runnable(
+  env: Env(context),
+  batch: List(ActionRecord),
+) -> List(ActionRecord) {
+  list.filter(batch, fn(action) {
+    action.state == run.Queued
+    && action.child == None
+    && !waits(env, batch, action)
+  })
 }
 
 fn update(
@@ -2281,15 +2333,13 @@ fn resume(
   regated: List(ActionRecord),
 ) -> #(State, List(Effect)) {
   let state = ask_again(env, state, turn, regated)
-  // A read that waited for one that now asks for its approval again runs
-  // itself.
   let state = case state.phase {
     Acting(turn, actions) ->
-      State(..state, phase: Acting(turn, follow(actions).0))
+      State(..state, phase: Acting(turn, follow(env, actions)))
     _ -> state
   }
   let queued =
-    list.append(dispatch(current(state)), start_children(current(state)))
+    list.append(dispatch(env, current(state)), start_children(current(state)))
   case regated == actions {
     True -> #(state, queued)
     // A recheck refused work: the batch may now be complete.
@@ -2414,7 +2464,6 @@ fn ask_again(
               issued + 1,
               deadline(env),
             ),
-            recalled_from: None,
           ),
         )
         _, _ -> #(issued, action)
@@ -2553,11 +2602,12 @@ pub fn needs_runner(state: State) -> Bool {
   }
 }
 
-/// A read waiting for an identical read (`follow`) is in flight only
-/// through that read: it waits, with the run, for whatever that read waits
-/// for, such as a reconciliation.
+/// A queued read that waits for an identical read (`waits`) counts too:
+/// that read is queued or runs, so the batch has work in flight either way.
 fn in_flight(actions: List(ActionRecord)) -> Bool {
-  list.any(actions, leads)
+  list.any(actions, fn(action) {
+    action.state == run.Queued || action.state == run.Running
+  })
 }
 
 pub fn snapshot(state: State) -> run.Snapshot(String) {

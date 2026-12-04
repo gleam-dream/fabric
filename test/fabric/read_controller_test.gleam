@@ -120,14 +120,15 @@ pub fn the_first_of_identical_reads_runs_for_both_test() {
   ])
 }
 
-/// While the read it waits for is uncertain, a waiting read is not work in
-/// flight: the run is suspended on that read, and its reconciliation is
-/// the waiting read's result too.
-pub fn a_read_waits_through_the_reconciliation_of_its_identical_read_test() {
+/// A read waits only for an identical read that runs or is queued before
+/// it. One whose identical read became uncertain (a record from before the
+/// tool was a read, say) runs itself, and does not take the reconciliation:
+/// a person's account is not a read result.
+pub fn a_read_runs_itself_beside_an_uncertain_identical_read_test() {
   let env = env(policy.always_allow())
   let #(state, _) = requested(env, [call("r1"), call("r2")])
   let #(state, _) = step(env, state, controller.ToolStarting(ActionId(1, "r1")))
-  let #(state, _) =
+  let #(state, effects) =
     step(
       env,
       state,
@@ -136,27 +137,29 @@ pub fn a_read_waits_through_the_reconciliation_of_its_identical_read_test() {
         invocation.EffectUncertain("no reply"),
       ),
     )
-  controller.needs_runner(state) |> should.be_false
-  let assert run.Suspended([], [uncertain]) = controller.status(state)
-  uncertain.reference.id |> should.equal(ActionId(1, "r1"))
-  // A recovery's recheck keeps it waiting: it does not read again.
-  let #(state, effects) = controller.recover(env, state)
-  effects |> should.equal([])
-  let assert [_, #("r2", run.Queued, Some(_))] = actions(state)
+  effects |> should.equal([Dispatch([#(ActionId(1, "r2"), call("r2"))])])
+  let #(state, _) = step(env, state, controller.ToolStarting(ActionId(1, "r2")))
+  let #(state, _) =
+    step(
+      env,
+      state,
+      controller.ToolReported(ActionId(1, "r2"), invocation.Returned("\"a\"")),
+    )
   let #(state, effects) =
     step(env, state, controller.Reconcile(ActionId(1, "r1"), "\"b\""))
   let assert [CallModel(2, _)] = effects
   actions(state)
   |> should.equal([
     #("r1", run.Reconciled("\"b\""), None),
-    #("r2", run.Reconciled("\"b\""), Some(ActionId(1, "r1"))),
+    #("r2", run.Succeeded("\"a\""), None),
   ])
 }
 
-/// An approved read that waits for an identical read asks for its approval
-/// again after a recovery, as every approved queued action does, and no
-/// longer names the read it waited for; the read that runs is dispatched.
-pub fn a_waiting_approved_read_asks_again_at_recovery_test() {
+/// A call approved after an identical read was dispatched, but before its
+/// body started, runs instead: it is earlier in the batch, so the other
+/// waits and its fence is refused. The approved call asks for its approval
+/// again after a recovery, and the other then runs.
+pub fn an_approved_read_runs_before_a_later_identical_one_test() {
   let env = env(first_needs_approval)
   let #(state, effects) = requested(env, [call("r1"), call("r2")])
   effects |> should.equal([Dispatch([#(ActionId(1, "r2"), call("r2"))])])
@@ -177,14 +180,97 @@ pub fn a_waiting_approved_read_asks_again_at_recovery_test() {
       state,
       controller.Answer(reference, run.Approve, None, Some("test")),
     )
-  // It waits for r2, which is already dispatched.
-  effects |> should.equal([])
-  let assert [#("r1", run.Queued, Some(_)), #("r2", run.Queued, None)] =
-    actions(state)
+  effects |> should.equal([Dispatch([#(ActionId(1, "r1"), call("r1"))])])
+  controller.step(env, state, controller.ToolStarting(ActionId(1, "r2")))
+  |> should.be_error
   let #(state, effects) = controller.recover(env, state)
   effects |> should.equal([Dispatch([#(ActionId(1, "r2"), call("r2"))])])
   let assert [
     #("r1", run.AwaitingApproval(..), None),
     #("r2", run.Queued, None),
   ] = actions(state)
+}
+
+/// A read whose identical read already runs waits, whatever their order.
+pub fn a_read_waits_for_a_running_identical_read_test() {
+  let env = env(first_needs_approval)
+  let #(state, _) = requested(env, [call("r1"), call("r2")])
+  let #(state, _) = step(env, state, controller.ToolStarting(ActionId(1, "r2")))
+  let assert [first, _] = controller.snapshot(state).actions
+  let assert run.AwaitingApproval(requirement, revision, _) = first.state
+  let reference =
+    run.ApprovalRef(
+      support.id("run-1"),
+      ActionId(1, "r1"),
+      requirement,
+      revision,
+    )
+  let #(state, effects) =
+    step(
+      env,
+      state,
+      controller.Answer(reference, run.Approve, None, Some("test")),
+    )
+  effects |> should.equal([])
+  let #(state, effects) =
+    step(
+      env,
+      state,
+      controller.ToolReported(ActionId(1, "r2"), invocation.Returned("\"a\"")),
+    )
+  let assert [CallModel(2, _)] = effects
+  actions(state)
+  |> should.equal([
+    #("r1", run.Succeeded("\"a\""), Some(ActionId(1, "r2"))),
+    #("r2", run.Succeeded("\"a\""), None),
+  ])
+}
+
+/// The same tool bound with `bind`: what a record holds before the
+/// application declares the tool a read.
+fn bound_env() -> controller.Env(Nil) {
+  let assert Ok(tools) =
+    registry.new([
+      tool.define(
+        "lookup",
+        "Reads a value.",
+        codecs.one_field("x", codec.string()),
+        codec.string(),
+      )
+      |> tool.bind(
+        fn(_, _call, x: String) -> Result(String, Nil) { Ok(x) },
+        fn(_) { tool.Explain("failed") },
+      ),
+    ])
+  controller.Env(..env(policy.always_allow()), registry: tools)
+}
+
+/// Two identical calls queued while the tool was bound with `bind`, then
+/// recovered with the tool declared a read (the upgrade the migration guide
+/// describes): the first runs, the second takes its result. Nothing a
+/// record holds makes the two wait for each other.
+pub fn identical_queued_calls_recovered_as_reads_run_once_test() {
+  let #(state, effects) = requested(bound_env(), [call("r1"), call("r2")])
+  let assert [Dispatch([_, _])] = effects
+  let env = env(policy.always_allow())
+  let #(state, effects) = controller.recover(env, state)
+  effects |> should.equal([Dispatch([#(ActionId(1, "r1"), call("r1"))])])
+  controller.needs_runner(state) |> should.be_true
+  controller.status(state) |> should.equal(run.Working)
+  // The second call's task, already dispatched before, is refused its fence.
+  controller.step(env, state, controller.ToolStarting(ActionId(1, "r2")))
+  |> should.be_error
+  let #(state, _) = step(env, state, controller.ToolStarting(ActionId(1, "r1")))
+  let #(state, effects) =
+    step(
+      env,
+      state,
+      controller.ToolReported(ActionId(1, "r1"), invocation.Returned("\"a\"")),
+    )
+  let assert [CallModel(2, _)] = effects
+  actions(state)
+  |> should.equal([
+    #("r1", run.Succeeded("\"a\""), None),
+    #("r2", run.Succeeded("\"a\""), Some(ActionId(1, "r1"))),
+  ])
 }

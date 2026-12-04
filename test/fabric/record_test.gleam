@@ -66,8 +66,8 @@ fn every_action() -> List(run.ActionRecord) {
       recalled_from: Some(ActionId(1, "d")),
     ),
     run.ActionRecord(
-      ..action("s", run.Queued),
-      recalled_from: Some(ActionId(1, "b")),
+      ..action("s", run.ToolFailed("{\"error\":\"nope\"}")),
+      recalled_from: Some(ActionId(1, "e")),
     ),
     run.ActionRecord(
       ActionId(2, "a"),
@@ -225,13 +225,43 @@ pub fn a_recall_is_stored_and_a_record_without_it_reads_as_none_test() {
   let written_by_0_7 =
     encoded
     |> string.replace(key, "")
-    |> string.replace(",\"recalled_from\":{\"turn\":1,\"call_id\":\"b\"}", "")
+    |> string.replace(",\"recalled_from\":{\"turn\":1,\"call_id\":\"e\"}", "")
   string.contains(written_by_0_7, "recalled_from") |> should.be_false
   record.decode(written_by_0_7) |> should.equal(Ok(without))
 }
 
 /// A recall names another call of the same tool in the run, or the record
 /// is corrupt.
+/// Only an action that took its result from another call names one: a
+/// success or a typed failure. On any other state the key is corrupt, a
+/// queued action's included: no writer stores a wait.
+pub fn a_recall_on_an_action_without_a_taken_result_is_corrupt_test() {
+  list.each(
+    [
+      run.Queued,
+      run.Running,
+      run.Reconciled("{}"),
+      run.Uncertain("lost"),
+      run.NotStarted,
+      run.Denied("no"),
+    ],
+    fn(state) {
+      let recalled =
+        controller.State(
+          ..base(),
+          history: list.append(base().history, [
+            run.ActionRecord(
+              ..action("t", state),
+              recalled_from: Some(ActionId(1, "d")),
+            ),
+          ]),
+        )
+      let assert Error(record.Corrupt(_)) =
+        record.decode(record.encode(recalled))
+    },
+  )
+}
+
 pub fn a_recall_that_names_no_earlier_call_of_its_tool_is_corrupt_test() {
   let encoded = record.encode(base())
   let key = "\"recalled_from\":{\"turn\":1,\"call_id\":\"d\"}"

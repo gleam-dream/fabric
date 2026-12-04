@@ -120,8 +120,11 @@
 //// repeated call) stores that action's id as `"recalled_from"`, in any
 //// version; one without the key was not recalled. A reader that ignores
 //// the key (Fabric 0.7 and earlier) keeps the result and drops only the
-//// provenance when it writes; decoding refuses a key that does not name
-//// another call of the same tool in the run. A model failure stores its
+//// provenance when it writes. Only a success or a typed failure taken
+//// from another call carries the key: decoding refuses it on any other
+//// state, and when it does not name another call of the same tool in the
+//// run. A read waiting for an identical read is derived from its batch,
+//// never stored. A model failure stores its
 //// `"kind"` beside the `reason` and `retryable` it always had, and its
 //// provider delay as `"retry_after_ms"`; one stored without a kind reads
 //// as `other` (`overloaded` when it was retryable).
@@ -966,28 +969,40 @@ fn linked(state: State, found: Int) -> Result(State, DecodeError) {
   }
 }
 
-/// An action recalled from another (`recalled_from`) names a different
-/// action of the same run that called the same tool.
+/// An action recalled from another (`recalled_from`) took its result from
+/// that call: it is a success or a typed failure, and names a different
+/// action of the same run that called the same tool. No other state carries
+/// the key; in particular no writer stores a read that waits.
 fn validate_recalls(state: State) -> Result(Nil, String) {
   let actions = state_actions(state)
-  let linked =
-    list.all(actions, fn(action) {
-      case action.recalled_from {
-        None -> True
-        Some(from) ->
-          from != action.id
-          && list.any(actions, fn(other) {
-            other.id == from && other.call.name == action.call.name
-          })
-      }
-    })
-  case linked {
-    True -> Ok(Nil)
-    False ->
-      Error(
-        "a recalled action does not name another call of the same tool in its run",
-      )
-  }
+  list.try_each(actions, fn(action) {
+    case action.recalled_from, action.state {
+      None, _ -> Ok(Nil)
+      Some(_), run.Succeeded(_) | Some(_), run.ToolFailed(_) -> Ok(Nil)
+      Some(_), _ ->
+        Error("only a result taken from another call names that call")
+    }
+  })
+  |> result.try(fn(_) {
+    case
+      list.all(actions, fn(action) {
+        case action.recalled_from {
+          None -> True
+          Some(from) ->
+            from != action.id
+            && list.any(actions, fn(other) {
+              other.id == from && other.call.name == action.call.name
+            })
+        }
+      })
+    {
+      True -> Ok(Nil)
+      False ->
+        Error(
+          "a recalled action does not name another call of the same tool in its run",
+        )
+    }
+  })
 }
 
 /// The original prefix is closed history followed by exactly one current
