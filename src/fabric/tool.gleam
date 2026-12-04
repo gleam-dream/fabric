@@ -234,6 +234,42 @@ pub fn bind(
   )
 }
 
+/// How many times in all a read's body may start (`read`) unless
+/// `with_replay` sets another bound.
+pub const read_attempts = 3
+
+/// Binds a handler that only reads: it changes nothing outside the run, so
+/// one run reads one world. Within a run, a call whose arguments equal
+/// those of an earlier call of this tool that succeeded is answered with
+/// that call's recorded result, and the body does not run. Arguments are
+/// equal when they decode with the definition's input codec to values that
+/// encode to the same JSON, so the order of their keys and their spacing do
+/// not matter. Identical calls of one model turn share one run of the
+/// body, and each gets its result. `run.ActionRecord.recalled_from` names
+/// the action whose body produced a result that was not its own.
+///
+/// The policy still decides every call, and an approval it requires is
+/// still asked for: only the body is skipped. A read that failed is not
+/// remembered, so the next identical call runs the body; nor is any result
+/// of another run, a sub-agent's included. The run record is what is
+/// remembered, so a recovered run answers a repeated read as the run it
+/// continues would have.
+///
+/// `Error(message)` is a definite failure the model sees (`Explain`): a
+/// read cannot have an uncertain effect. A body that crashed, ran past its
+/// timeout or lost its runner has no result and starts again, up to
+/// `read_attempts` starts in all (`with_replay` sets another bound). A tool
+/// whose calls change something, or that must see the source again on each
+/// call (polling a job's status, say), is bound with `bind`.
+pub fn read(
+  definition: Definition(input, output),
+  handler: fn(context, Call, input) -> Result(output, String),
+) -> Tool(context) {
+  bind(definition, handler, Explain)
+  |> core.reads(core.definition_input(definition))
+  |> core.with_replay(read_attempts)
+}
+
 /// Binds a typed handler that also receives its invocation's `Settlement` (see
 /// the module documentation), and whose stopped run waits up to `settle_within`
 /// for that settlement before recording an uncertain effect. `settle_within` must
@@ -346,9 +382,10 @@ pub fn unconfirmed_reconciliation(note: String) -> String {
 /// a lost node). Without it, such an action becomes an uncertain effect
 /// that a person reconciles.
 ///
-/// Use it only for a tool whose effect is safe to repeat: a read, or a
-/// write the handler makes idempotent (keyed by `call.run` and
-/// `call.action`, which stay the same across attempts). A typed failure the
+/// Use it only for a tool whose effect is safe to repeat: a write the
+/// handler makes idempotent (keyed by `call.run` and `call.action`, which
+/// stay the same across attempts). Declare a read with `read`, which
+/// replays already; `with_replay` on a read changes its bound. A typed failure the
 /// handler returns (`Explain`, `Uncertain`) is never replayed, nor is a
 /// tool stopped by a cancellation. An approved action that is replayed
 /// after a lost runner asks for its approval again, as any approved action

@@ -39,6 +39,7 @@
   (slug: "term-oracle", title: [Oracle], body: [A pinned external implementation whose captured, normalized behavior is compared with Fabric for named behavior only. It supplies evidence and never authority.]),
   (slug: "term-recipe", title: [Recipe], body: [Application code compiled verbatim from public APIs that translates an independent package's outcomes into Fabric ports. Core depends on none of those packages.]),
   (slug: "term-replay-contract", title: [Replay Contract], body: [An explicit application promise, declared on a tool or operation, that bounded re-execution of an interrupted body is safe. Without it an interrupted body stays an uncertain effect.]),
+  (slug: "term-read", title: [Read], body: [A tool the application declares changes nothing outside the run. Within one run a read is answered once per distinct decoded arguments: a repeated call with equal arguments gets the recorded result of the earlier one that succeeded, and identical calls of one model turn share one body. _Avoid_: cache, which suggests expiry, sharing across runs or a store of its own.]),
   (slug: "term-applied-marker", title: [Applied Marker], body: [An application-owned durable record that a logical turn's outcome was incorporated. It prevents reinvoking the turn after Fabric prunes its record.]),
   (slug: "term-family-budget", title: [Family Budget], body: [The immutable limits a root declares for cumulative work admissions, child starts and nesting depth, enforced through the family ledger.]),
 )

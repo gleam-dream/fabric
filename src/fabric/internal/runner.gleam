@@ -1312,7 +1312,10 @@ fn lose_all(
   let held = case runner.state.phase {
     controller.Acting(_, actions) | controller.Stopping(actions:, ..) ->
       list.filter(actions, fn(action) {
+        // A read waiting for an identical read (`recalled_from`) was never
+        // given to the executor.
         action.child == None
+        && action.recalled_from == None
         && { action.state == run.Queued || action.state == run.Running }
       })
     controller.AwaitingModel(_)

@@ -1,0 +1,146 @@
+# A run reads one world
+
+<a id="adr-0029"></a>
+
+Proposed with the change that adds it; the pull request's merge accepts it. An
+application feeds what an agent read into a decision record that must replay
+exactly. Its read tools run in Fabric's processes over a durable run, so when
+the model reads one key twice while the source changes, the run holds two
+contents for one read, and the consuming record cannot say which the decision
+rested on. Fabric already stores every call with its exact arguments and the
+full result, and never runs a recorded result again on resume. The record
+needed only a rule that a read is asked once per run.
+
+## Decision
+
+A run reads one world: within one run, a read is answered once per distinct
+question.
+
+- **Declaring a read.** `tool.read(definition, handler)` binds a handler that
+  changes nothing outside the run. Its failure is `Error(message)`, a definite
+  failure the model sees: a read has no effect, so it cannot leave an
+  uncertain one. A read is replayable without `with_replay`, up to
+  `tool.read_attempts` starts; `with_replay` on a read changes that bound.
+  Every other binding behaves as before, polling included.
+- **Recall.** An allowed call of a read whose arguments equal those of an
+  earlier call of the same tool in the run that `Succeeded` is committed
+  `Succeeded` with that recorded content in the same transition, and is never
+  dispatched. A failed read is not remembered: the next identical call runs the
+  body, and a later call recalls that success.
+- **The same turn.** An identical read of the same batch whose result is still
+  to come (it is queued, runs, or its attempts ran out and it awaits a
+  reconciliation) makes the call wait: it stays `Queued`, names that read, is
+  never dispatched and is not work in flight, so the run suspends on that
+  read's reconciliation rather than reading again, also after a recovery. When
+  the read it waits for has a result the model sees (a success, a failure or a
+  reconciliation), every waiting call takes it. A failure shared this way is
+  still not recalled later. If that read
+  can no longer produce a result (after a recovery it asks for its approval
+  again), the waiting call runs itself.
+- **The policy decides first.** Recall and waiting happen only for a call the
+  policy allowed, or one whose approval was answered and rechecked. A denial, a
+  rejection or a handover is that call's result as before; only the body is
+  skipped.
+- **What "equal" is computed from.** The read's own input codec: the arguments
+  decoded and encoded again, so key order and spacing do not matter and
+  arguments that decode to different values are different reads. The tool
+  holds this function beside the decoder that admits its arguments, and the
+  pure controller calls it through the registry at each decision, on the
+  stored calls, as it already calls admission. Nothing derived is stored, so
+  there is one normalisation and a recovered run decides as the run did.
+  Arguments the read does not decode are refused before the policy as for any
+  tool, so they are never a recall.
+- **Scope.** One run. The memo is the run's own actions (its history and the
+  current batch); a sub-agent's run has its own, and nothing is looked up
+  across a family.
+- **Provenance.** `run.ActionRecord.recalled_from: Option(ActionId)` names the
+  action whose body produced the result: for a recall, the action recalled
+  from (through a recalled action to the one that ran); for a waiting call, the
+  read it waits for, then the read whose result it took. A call withdrawn
+  before it had a result, or asked to approve again, names none.
+- **Resume and durability.** The record is the memo. A recovered run recalls
+  from it exactly as the uninterrupted run would have; a read whose attempt
+  ended with no result is started again within its bound, as a replayable tool
+  is.
+- **Telemetry.** A recalled or waiting call runs no body, so it emits neither
+  `tool_dispatched` nor `tool_settled`; the read whose body ran emits both
+  once. No event is added: the record holds the provenance.
+- **Bounds.** A recalled call spends no model turn, no token and adds no reply.
+  `max_result_bytes` bounds the body's result when it is recorded; a recalled
+  result is that recorded content.
+
+## The stored form
+
+The record stores `"recalled_from"` (an action id object) on an action only
+when it is present, in every writer version, with no new record version, as
+`"replays"` is stored. A record written by Fabric 0.7 has no key and decodes
+with `None`. Decoding refuses a key that does not name another call of the same
+tool in the run, as ADR 0020 has decoding validate links.
+
+A 0.7 node reads a record that carries the key and ignores it. When it writes
+the record back the key is dropped: a recalled action keeps its `Succeeded`
+content and loses only its provenance. A call that was waiting for an
+identical read reads, on that node, as an ordinary queued call, so a 0.7 node
+that recovers the run may run that body once more; a read is safe to run, so
+this loses the sharing and never a result.
+
+## Rejected alternatives
+
+- **Normalising the arguments in the runner before the reply enters the
+  controller.** The stored call would then differ from what the model sent,
+  and the rule would live in a second place that must agree with the
+  controller's.
+- **Storing the normalised key on each action.** A second stored copy of the
+  arguments that every reader must trust and every writer must keep in step;
+  computing it from the stored call with the deployed codec needs neither.
+- **A new action state for a waiting call.** It would describe the wait
+  exactly, but a 0.7 node could not decode a record that holds one mid-batch.
+  `Queued` with `recalled_from` decodes on 0.7 as a call it may run, which is
+  safe for a read.
+- **Recalling failures too.** A failed read says the source could not be read
+  then; remembering it would make a transient failure permanent for the run.
+- **Marking reads with `with_replay`.** Replay says re-running an interrupted
+  body is safe; it says nothing about whether two completed calls must agree,
+  and idempotent writes use it too. Reads declared with `with_replay` alone
+  keep running on every call.
+- **A cache across runs or a family.** Different runs may legitimately read
+  different worlds; the requirement is that one run's record is consistent.
+- **A telemetry event for a recall.** The record already holds the
+  provenance; an event would add a contract for every handler to follow.
+
+## Verification
+
+Paths are relative to the repository root; the gate (`scripts/test.sh`) runs
+all of them.
+
+- Public runtime (`test/fabric/read_test.gleam`): a repeated read is answered
+  from the record though the source changed, with the body run once and turns,
+  usage and replies unchanged; a recall spends no turn; a failed read runs
+  again and its success is recalled; identical reads of one turn run once,
+  with key order and spacing ignored and a read of other arguments run on its
+  own; a shared failure; a tool bound with `bind` and `with_replay` runs on
+  every call; a policy denial and an approval apply to a repeated read; a
+  sub-agent and its parent do not recall each other's reads; a run recovered
+  after a crash between a read's result and the next reply recalls from the
+  record; a crashed read starts again; a recalled result within
+  `max_result_bytes`; a recalled read emits no tool events.
+- Pure controller (`test/fabric/read_controller_test.gleam`): only the first
+  identical read is dispatched and the run waits on it; a waiting read waits
+  through a reconciliation and a recovery and takes it; an approved waiting read asks again
+  at recovery and names no read.
+- Record (`test/fabric/record_test.gleam`): the key round-trips in every
+  writer version; a record without it, as 0.7 writes, decodes with `None` and
+  the same results; a key naming no other call of the same tool is corrupt.
+- Usage (`examples/usage/src/usage/reads.gleam`, asserted in
+  `examples/usage/test/fabric_usage_test.gleam`).
+
+## Compatibility
+
+This is a breaking change to the public API: `run.ActionRecord` gains the
+field `recalled_from`, so code that constructs an `ActionRecord` with every
+field, by label or by position, or matches it positionally with every field,
+no longer compiles until it adds the field. Code that reads by label, matches
+with `..` or updates with `..` is unaffected. `tool.read` and
+`tool.read_attempts` are new; `with_replay` keeps its signature and behaviour,
+and its documentation now points reads to `tool.read`. Stored data needs no
+migration.

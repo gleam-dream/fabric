@@ -69,6 +69,10 @@ pub opaque type Tool(context, call, refusal) {
     /// For a replayable tool (`with_replay`): how many times its body may
     /// start in all.
     replay: Option(Int),
+    /// For a read (`fabric/tool.read`): the arguments as the run compares
+    /// them, decoded with the input codec and encoded again; `Error` when
+    /// they do not decode.
+    recall: Option(fn(String) -> Result(String, Nil)),
   )
 }
 
@@ -102,6 +106,7 @@ pub fn handler(
     settles_within:,
     timeout: None,
     replay: None,
+    recall: None,
   )
 }
 
@@ -125,6 +130,7 @@ pub fn delegation(
     settles_within: None,
     timeout: None,
     replay: None,
+    recall: None,
     invoke: fn(_, _, _, _) {
       invocation.ArgumentsRejected(
         "a delegation starts a run; it is not invoked",
@@ -230,6 +236,36 @@ pub fn with_replay(
 
 pub fn replay(tool: Tool(context, call, refusal)) -> Option(Int) {
   tool.replay
+}
+
+/// Declares `tool`, bound from a definition with `input` as its input
+/// codec, a read: a call whose arguments equal those of an earlier call
+/// once both are decoded with `input` and encoded again is the same read.
+pub fn reads(
+  tool: Tool(context, call, refusal),
+  input: Codec(input),
+) -> Tool(context, call, refusal) {
+  Tool(
+    ..tool,
+    recall: Some(fn(arguments) {
+      use value <- result.try(
+        codec.decode_json(input, arguments) |> result.replace_error(Nil),
+      )
+      codec.encode_json(input, value) |> result.replace_error(Nil)
+    }),
+  )
+}
+
+/// The arguments of a call of the read `tool` as the run compares them:
+/// `Error` for a tool that is not a read or arguments it does not decode.
+pub fn recall_key(
+  tool: Tool(context, call, refusal),
+  arguments: String,
+) -> Result(String, Nil) {
+  case tool.recall {
+    Some(normalise) -> normalise(arguments)
+    None -> Error(Nil)
+  }
 }
 
 pub fn definition_description(definition: Definition(input, output)) -> String {
