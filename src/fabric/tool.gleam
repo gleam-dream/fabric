@@ -243,10 +243,15 @@ pub const read_attempts = 3
 /// those of an earlier call of this tool that succeeded is answered with
 /// that call's recorded result, and the body does not run. Arguments are
 /// equal when they decode with the definition's input codec to values that
-/// encode to the same JSON, so the order of their keys and their spacing do
-/// not matter. Identical calls of one model turn share one run of the
-/// body, and each gets its result. `run.ActionRecord.recalled_from` names
-/// the action whose body produced a result that was not its own.
+/// encode to the same JSON, with every object's keys sorted, so the order
+/// of their keys and their spacing do not matter. This relies on the input
+/// codec: its encoding must keep every field that changes what the read
+/// returns (an encoding that drops or redacts one makes two different
+/// questions equal, and the second gets the first's answer), and must be the
+/// same on every node that runs the agent. Identical calls of one model
+/// turn share one run of the body, and each gets its result.
+/// `run.ActionRecord.recalled_from` names the action whose body produced a
+/// result that was not its own.
 ///
 /// The policy still decides every call, and an approval it requires is
 /// still asked for: only the body is skipped. A read that failed is not

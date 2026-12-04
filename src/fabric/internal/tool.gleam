@@ -10,10 +10,13 @@ import fabric/internal/invocation.{type Outcome}
 import fabric/model.{type ToolCall}
 import fabric/run.{type DefinitionId, type Timeout}
 import gleam/int
+import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
+import gleam/string
 import gleam/time/duration.{type Duration}
 import json/blueprint/codec.{type Codec}
+import json/blueprint/value
 
 pub opaque type Definition(input, output) {
   Definition(
@@ -241,6 +244,10 @@ pub fn replay(tool: Tool(context, call, refusal)) -> Option(Int) {
 /// Declares `tool`, bound from a definition with `input` as its input
 /// codec, a read: a call whose arguments equal those of an earlier call
 /// once both are decoded with `input` and encoded again is the same read.
+/// The encoding is made canonical, every object's keys sorted, so that the
+/// key does not depend on the order decoding produced: an object of a
+/// `codec.value()` field decodes through a BEAM map, whose key order for
+/// more than 32 keys follows its hash and may differ between OTP releases.
 pub fn reads(
   tool: Tool(context, call, refusal),
   input: Codec(input),
@@ -248,12 +255,27 @@ pub fn reads(
   Tool(
     ..tool,
     recall: Some(fn(arguments) {
-      use value <- result.try(
+      use decoded <- result.try(
         codec.decode_json(input, arguments) |> result.replace_error(Nil),
       )
-      codec.encode_json(input, value) |> result.replace_error(Nil)
+      codec.encode(input, decoded)
+      |> result.replace_error(Nil)
+      |> result.map(fn(encoded) { value.to_string(canonical(encoded)) })
     }),
   )
+}
+
+/// `item` with the members of every object sorted by key.
+fn canonical(item: value.Value) -> value.Value {
+  case item {
+    value.Object(members) ->
+      members
+      |> list.map(fn(member) { #(member.0, canonical(member.1)) })
+      |> list.sort(fn(a, b) { string.compare(a.0, b.0) })
+      |> value.Object
+    value.Array(items) -> value.Array(list.map(items, canonical))
+    other -> other
+  }
 }
 
 /// The arguments of a call of the read `tool` as the run compares them:

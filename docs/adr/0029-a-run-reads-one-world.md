@@ -54,7 +54,17 @@ question.
   stored calls, as it already calls admission. Nothing derived is stored, so
   there is one normalisation and a recovered run decides as the run did.
   Arguments the read does not decode are refused before the policy as for any
-  tool, so they are never a recall.
+  tool, so they are never a recall. The encoding is made canonical before it
+  is compared: every object's keys are sorted, at every level. json_blueprint
+  encodes a record's fields in declared order, but an object held in a
+  `codec.value()` field decodes through a BEAM map, whose key order for more
+  than 32 keys follows the map's hash and may differ between OTP releases;
+  sorting keeps the comparison the same on every node. Equality is only as
+  good as the input codec: its encoding must keep every field that changes
+  what the read returns (one that drops or redacts a field makes two
+  questions equal, and the second gets the first's answer), and it must be the
+  same on every node that runs the agent, as the agent's definition version
+  already promises.
 - **Scope.** One run. The memo is the run's own actions (its history and the
   current batch); a sub-agent's run has its own, and nothing is looked up
   across a family.
@@ -146,6 +156,9 @@ all of them.
   read was dispatched runs first and the other's fence is refused, and after a
   recovery the approved one asks again and the other runs; a read waits for a
   running identical read whatever their order.
+- Canonical key (`test/fabric/read_controller_test.gleam`):
+  `a_reads_key_sorts_object_keys_at_every_level_test` compares a 40-key object
+  in two orders and checks the key is sorted.
 - Record (`test/fabric/record_test.gleam`): the key round-trips in every
   writer version; a record without it, as 0.7 writes, decodes with `None` and
   the same results; a key naming no other call of the same tool, or on an

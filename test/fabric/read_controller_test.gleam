@@ -10,8 +10,10 @@ import fabric/run.{ActionId}
 import fabric/support
 import fabric/support/codecs
 import fabric/tool
+import gleam/int
 import gleam/list
 import gleam/option.{None, Some}
+import gleam/string
 import gleam/time/duration
 import gleeunit/should
 import json/blueprint/codec
@@ -273,4 +275,35 @@ pub fn identical_queued_calls_recovered_as_reads_run_once_test() {
     #("r1", run.Succeeded("\"a\""), None),
     #("r2", run.Succeeded("\"a\""), Some(ActionId(1, "r1"))),
   ])
+}
+
+/// The arguments a read compares are canonical: object keys sorted at every
+/// level, whatever order decoding produced. An object of more than 32 keys
+/// decodes through a BEAM map whose key order is the map's hash order, which
+/// another OTP release may change; the key must not depend on it.
+pub fn a_reads_key_sorts_object_keys_at_every_level_test() {
+  let names =
+    list.repeat(Nil, 40)
+    |> list.index_map(fn(_, n) { "k" <> int.to_string(n + 1) })
+  let object = fn(names: List(String)) {
+    "{"
+    <> string.join(list.map(names, fn(name) { "\"" <> name <> "\":1" }), ",")
+    <> "}"
+  }
+  let assert Ok(tools) =
+    registry.new([
+      tool.define(
+        "inspect",
+        "Reads a document.",
+        codecs.one_field("doc", codec.value()),
+        codec.string(),
+      )
+      |> tool.read(fn(_, _call, _doc) { Ok("seen") }),
+    ])
+  let key = fn(names) {
+    registry.recall_key(tools, "inspect", "{\"doc\":" <> object(names) <> "}")
+  }
+  let sorted = list.sort(names, string.compare)
+  key(names) |> should.equal(Ok("{\"doc\":" <> object(sorted) <> "}"))
+  key(list.reverse(names)) |> should.equal(key(names))
 }
