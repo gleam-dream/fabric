@@ -111,6 +111,15 @@ every record this release writes exactly as before: no wait is stored, and the
 key sits only on settled results. When it writes the record back the key is
 dropped: a recalled action keeps its content and loses only its provenance.
 
+The guarantee holds only while 0.8 alone runs a run. A 0.7 node knows no
+reads: it runs every identical call of a turn and recalls nothing, so a run it
+started or continued, during a rolling deployment or after a rollback, can
+hold two different `Succeeded` contents for one read. This release does not
+repair that history: a later read recalls the first success, and the earlier
+pair stays (`after_identical_reads_ran_twice_a_later_call_recalls_the_first_test`).
+One run reads one world for a run that only 0.8 nodes have touched; a
+consumer that needs the guarantee starts such runs once every node runs 0.8.
+
 ## Rejected alternatives
 
 - **Normalising the arguments in the runner before the reply enters the

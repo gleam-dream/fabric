@@ -343,3 +343,42 @@ pub fn a_reconciled_read_is_not_recalled_test() {
     #("r2", run.Queued, None),
   ])
 }
+
+/// A node that does not know reads (Fabric 0.7, or the tool still bound
+/// with `bind`) runs both identical calls of a turn, and the record can hold
+/// two contents for one read: the run read two worlds. A later read recalls
+/// the first; the earlier pair stays as it was.
+pub fn after_identical_reads_ran_twice_a_later_call_recalls_the_first_test() {
+  let bound = bound_env()
+  let #(state, _) = requested(bound, [call("r1"), call("r2")])
+  let ran = fn(state, id, content) {
+    let #(state, _) = step(bound, state, controller.ToolStarting(id))
+    let #(state, _) =
+      step(
+        bound,
+        state,
+        controller.ToolReported(id, invocation.Returned(content)),
+      )
+    state
+  }
+  let state = ran(state, ActionId(1, "r1"), "\"a\"")
+  let state = ran(state, ActionId(1, "r2"), "\"b\"")
+  let env = env(policy.always_allow())
+  let #(state, effects) =
+    step(
+      env,
+      state,
+      controller.ModelReplied(
+        2,
+        model.ToolRequest(model.AssistantTurn("", [call("r3")], None), None),
+        duration.milliseconds(0),
+      ),
+    )
+  let assert [CallModel(3, _)] = effects
+  actions(state)
+  |> should.equal([
+    #("r1", run.Succeeded("\"a\""), None),
+    #("r2", run.Succeeded("\"b\""), None),
+    #("r3", run.Succeeded("\"a\""), Some(ActionId(1, "r1"))),
+  ])
+}

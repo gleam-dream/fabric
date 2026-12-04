@@ -71,11 +71,13 @@ Keep `tool.bind` for a tool that must see its source again on every call, such a
 
 - Fabric 0.8 reads a record that Fabric 0.7 wrote: every action reads with `recalled_from: None`, and every result is as stored.
 - Fabric 0.7 reads a record that Fabric 0.8 wrote and ignores the key. When it writes the record back, the key is dropped: a recalled result stays, and only the name of the action it came from is lost.
-- A call that waits for an identical read of its turn reads, on a 0.7 node, as an ordinary queued call. If that node recovers the run, it may run that read's body once more.
+- Fabric 0.8 stores no wait: a read waiting for an identical read of its turn is an ordinary queued call in the record, and a 0.7 node that continues the run runs it. Every record either release writes is readable by the other, so no run gets stuck when a node is upgraded or rolled back.
 
-**Who is affected.** An application that reads `recalled_from`, or relies on identical reads of one turn running once, and deploys 0.8 node by node while 0.7 nodes still run.
+**One run reads one world only while 0.8 alone runs it.** A 0.7 node knows no reads: it runs every identical call of a turn and recalls nothing, so a run it touched can hold two different results for one read. Fabric 0.8 does not repair that history; a later read recalls the first success. The guarantee holds for a run that only 0.8 nodes have started and continued, and it does not hold for a run a 0.7 node touched, during a rolling deployment or after a rollback.
 
-**What to do.** Nothing in stored data: no migration, backfill or record rewrite is needed. To have every recall named and every turn's identical reads run once, start runs after every node that can write them runs 0.8.
+**Who is affected.** An application that relies on one answer per read within a run, or reads `recalled_from`, and deploys 0.8 node by node while 0.7 nodes still run, or may roll back.
+
+**What to do.** Nothing in stored data: no migration, backfill or record rewrite is needed. Start runs whose reads must agree after every node that can write them runs 0.8, and treat a run that a 0.7 node wrote as one whose reads may differ.
 
 ### The PostgreSQL adapter
 
