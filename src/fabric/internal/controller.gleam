@@ -44,6 +44,21 @@
 //// started when its runner was lost therefore asks for its approval again:
 //// a stored answer alone does not authorize a later incarnation.
 ////
+//// An allowed call of a read (`tool.read`) is answered from the run's
+//// record when an earlier call of that read with equal arguments
+//// succeeded (`read_admitted`): it is committed `Succeeded` with that
+//// result and `recalled_from`, and nothing is dispatched. Arguments are
+//// compared by the read's own key (`registry.recall_key`), applied to the
+//// stored calls, so nothing derived is stored and a recovered run compares
+//// as the run did. A queued read waits, rather than runs, while an
+//// identical read of its batch runs or is queued before it (`waits`): this
+//// is computed from the batch each time and never stored, so a wait can
+//// only point at an earlier or running call and no record can hold a
+//// cycle. A waiting read is never dispatched, its fence is refused, and it
+//// takes the result of the identical read that ran (`follow`). Which queued
+//// actions to dispatch is derived the same way after every step
+//// (`dispatched`). The policy decides each call before any of this.
+////
 //// A delegation (a call that starts a sub-agent run) is admitted like a
 //// tool call, after checking the run's sub-agent budgets. When allowed it
 //// is committed `Running` with its child run id (the fence), the runner
@@ -432,6 +447,78 @@ pub fn step(
   state: State,
   event: Event,
 ) -> Transition(Rejection) {
+  use #(next, effects) <- result.map(step_event(env, state, event))
+  let approved = case event {
+    Answer(reference:, answer: run.Approve, ..) -> Some(reference.id)
+    _ -> None
+  }
+  dispatched(env, state, next, effects, approved)
+}
+
+/// The step's result with its dispatch derived: every queued action of the
+/// batch that may run its body and could not before the step, in batch
+/// order, ahead of the step's other effects. Every such action before the
+/// step was dispatched by an earlier step or by recovery, so none is lost
+/// and none is sent twice by the same rule.
+///
+/// The runner performs a step's effects with that step's context: an
+/// answer's recheck context for the answer, the run's for its own events.
+/// An approved action may therefore start only in the step that approved
+/// it (`approved`). One that becomes runnable in any later step (it waited
+/// for an identical read, or its body is replayed after a crash or a
+/// timeout) asks for its approval again instead, as it does at recovery:
+/// the context its answer was checked with is not stored.
+fn dispatched(
+  env: Env(context),
+  before: State,
+  after: State,
+  effects: List(Effect),
+  approved: Option(ActionId),
+) -> #(State, List(Effect)) {
+  let others =
+    list.filter(effects, fn(effect) {
+      case effect {
+        Dispatch(_) -> False
+        _ -> True
+      }
+    })
+  let runnable_before =
+    list.map(runnable(env, current(before)), fn(action) { action.id })
+  let new =
+    list.filter(runnable(env, current(after)), fn(action) {
+      !list.contains(runnable_before, action.id)
+    })
+  let elsewhere =
+    list.filter_map(new, fn(action) {
+      case action.approvals, Some(action.id) == approved {
+        [_, ..], False -> Ok(action.id)
+        _, _ -> Error(Nil)
+      }
+    })
+  case after.phase, elsewhere, new {
+    Acting(turn, actions), [_, ..], _ ->
+      dispatched(
+        env,
+        before,
+        ask_again(env, after, turn, actions, fn(action) {
+          list.contains(elsewhere, action.id)
+        }),
+        effects,
+        approved,
+      )
+    Acting(..), [], [_, ..] -> #(after, [
+      Dispatch(list.map(new, fn(action) { #(action.id, action.call) })),
+      ..others
+    ])
+    _, _, _ -> #(after, others)
+  }
+}
+
+fn step_event(
+  env: Env(context),
+  state: State,
+  event: Event,
+) -> Transition(Rejection) {
   case event {
     Answer(reference, answer, reviewer, verifier) ->
       answer_approval(env, state, reference, answer, reviewer, verifier)
@@ -498,10 +585,12 @@ fn step_phase(
     AwaitingModel(_), _ -> Error(StaleEvent)
 
     Acting(turn, actions), ToolStarting(id) ->
-      update(actions, id, fn(action_state) {
-        case action_state {
-          run.Queued -> Ok(run.Running)
-          _ -> Error(StaleEvent)
+      update_record(actions, id, fn(action) {
+        case action.state, waits(env, actions, action) {
+          // A read that waits for an identical read never starts: its
+          // task, dispatched before that read was queued, stops here.
+          run.Queued, False -> Ok(ActionRecord(..action, state: run.Running))
+          _, _ -> Error(StaleEvent)
         }
       })
       |> result.map(fn(actions) {
@@ -1294,13 +1383,16 @@ fn decide(
           let admitted =
             admitted(env, state, action.id, action.call, gated, 0, others)
           let approved =
-            ActionRecord(..answered(admitted.state), child: admitted.child)
+            ActionRecord(
+              ..answered(admitted.state),
+              child: admitted.child,
+              recalled_from: admitted.recalled_from,
+            )
           let state = State(..state, phase: Acting(turn, replace(approved)))
           let #(state, effects) = settle(env, state)
           #(
             state,
             list.flatten([
-              dispatch([approved]),
               start_children([approved]),
               effects,
             ]),
@@ -1438,6 +1530,7 @@ fn tools_requested(
             [],
             None,
             0,
+            None,
           )
         })
       case continuation_blocked(state, usage) {
@@ -1503,7 +1596,7 @@ fn admit_batch(
         // A call after a handover is never admitted, so the policy does
         // not see it.
         Some(_) -> {
-          let record = ActionRecord(id, call, run.NotStarted, [], None, 0)
+          let record = ActionRecord(id, call, run.NotStarted, [], None, 0, None)
           Ok(#(issued, list.append(records, [record])))
         }
         None -> {
@@ -1545,7 +1638,7 @@ fn admit_admitted(
   let state =
     State(..state, approvals_issued: issued, phase: Acting(turn, actions))
   let #(state, effects) = settle(env, state)
-  #(state, list.flatten([dispatch(actions), start_children(actions), effects]))
+  #(state, list.append(start_children(actions), effects))
 }
 
 /// Why the run must stop for a handover among `actions`: the first action
@@ -1576,14 +1669,24 @@ fn handed_over(
 
 /// The calls of a reply that ends in a handover before anything of it
 /// started: every call admitted to run or to wait for an approval is
-/// withdrawn, an allowed delegation without its child run; refusals keep
-/// their states.
+/// withdrawn, an allowed delegation without its child run and a recalled
+/// read without the call it named (it ran no body, so nothing is lost);
+/// refusals keep their states.
 fn unstarted(actions: List(ActionRecord)) -> List(ActionRecord) {
   list.map(actions, fn(action) {
-    case action.state {
-      run.Queued | run.AwaitingApproval(..) | run.Running ->
-        ActionRecord(..action, state: run.NotStarted, child: None)
-      _ -> action
+    case action.state, action.recalled_from {
+      run.Queued, _
+      | run.AwaitingApproval(..), _
+      | run.Running, _
+      | run.Succeeded(_), Some(_)
+      ->
+        ActionRecord(
+          ..action,
+          state: run.NotStarted,
+          child: None,
+          recalled_from: None,
+        )
+      _, _ -> action
     }
   })
 }
@@ -1667,7 +1770,7 @@ fn admitted(
   others: List(ActionRecord),
 ) -> ActionRecord {
   let record = fn(action_state) {
-    ActionRecord(id, call, action_state, [], None, 0)
+    ActionRecord(id, call, action_state, [], None, 0, None)
   }
   case gated {
     Refused(action_state) -> record(action_state)
@@ -1677,7 +1780,7 @@ fn admitted(
       record(run.AwaitingApproval(requirement, issued + 1, deadline(env)))
     Decided(policy.Allow) ->
       case registry.is_delegation(env.registry, call.name) {
-        False -> record(run.Queued)
+        False -> read_admitted(env, record(run.Queued), others)
         True ->
           ActionRecord(
             ..record(run.Running),
@@ -1685,6 +1788,143 @@ fn admitted(
           )
       }
   }
+}
+
+/// An allowed call of a read (`tool.read`), queued as `queued`, among the
+/// run's `others`: answered with the result of an earlier identical read
+/// that succeeded, or else queued. Arguments the read does not decode never
+/// get here: the gate refused them as `InvalidArguments`. Whether a queued
+/// read waits for an identical one of its batch is not decided here; it is
+/// derived from the batch each time (`waits`).
+fn read_admitted(
+  env: Env(context),
+  queued: ActionRecord,
+  others: List(ActionRecord),
+) -> ActionRecord {
+  case recall_key(env, queued) {
+    Error(Nil) -> queued
+    Ok(read) ->
+      case
+        list.find_map(others, fn(other) {
+          case other.state, identical(env, other, queued, read) {
+            run.Succeeded(content), True -> Ok(#(origin(other), content))
+            _, _ -> Error(Nil)
+          }
+        })
+      {
+        Ok(#(from, content)) ->
+          ActionRecord(
+            ..queued,
+            state: run.Succeeded(content),
+            recalled_from: Some(from),
+          )
+        Error(Nil) -> queued
+      }
+  }
+}
+
+/// The arguments of `action` as the run compares reads; `Error` when it is
+/// not a call of a read or they do not decode.
+fn recall_key(env: Env(context), action: ActionRecord) -> Result(String, Nil) {
+  case action.child {
+    Some(_) -> Error(Nil)
+    None ->
+      registry.recall_key(
+        env.registry,
+        action.call.name,
+        action.call.arguments_json,
+      )
+  }
+}
+
+/// Whether `other` is another call of the read `action` calls, with the
+/// arguments `read` (`recall_key`).
+fn identical(
+  env: Env(context),
+  other: ActionRecord,
+  action: ActionRecord,
+  read: String,
+) -> Bool {
+  other.id != action.id
+  && other.call.name == action.call.name
+  && recall_key(env, other) == Ok(read)
+}
+
+/// The action whose body produced `action`'s result.
+fn origin(action: ActionRecord) -> ActionId {
+  option.unwrap(action.recalled_from, action.id)
+}
+
+/// Whether the queued read `action` waits for an identical read of `batch`
+/// instead of running: one runs, or one is queued before it. Only a
+/// running call or an earlier queued one is waited for, so the first queued
+/// call of a set of identical reads never waits and no wait is circular.
+fn waits(
+  env: Env(context),
+  batch: List(ActionRecord),
+  action: ActionRecord,
+) -> Bool {
+  case action.state, recall_key(env, action) {
+    run.Queued, Ok(read) -> {
+      let #(before, _) = list.split_while(batch, fn(a) { a.id != action.id })
+      list.any(batch, fn(other) {
+        other.state == run.Running && identical(env, other, action, read)
+      })
+      || list.any(before, fn(other) {
+        other.state == run.Queued && identical(env, other, action, read)
+      })
+    }
+    _, _ -> False
+  }
+}
+
+/// A queued read of the batch takes the result of an identical read of the
+/// batch that has one from its body, a success or a typed failure, and names
+/// it (`recalled_from`): the reads of one turn share one run of the body,
+/// failure included, though no later turn recalls a failure. A
+/// reconciliation is a person's account, not a read result, and is not
+/// taken.
+fn follow(env: Env(context), batch: List(ActionRecord)) -> List(ActionRecord) {
+  list.map(batch, fn(action) {
+    case action.state, recall_key(env, action) {
+      run.Queued, Ok(read) ->
+        case
+          list.find(batch, fn(other) {
+            case other.state {
+              run.Succeeded(_) | run.ToolFailed(_) ->
+                identical(env, other, action, read)
+              _ -> False
+            }
+          })
+        {
+          Ok(source) ->
+            ActionRecord(
+              ..action,
+              state: source.state,
+              recalled_from: Some(origin(source)),
+            )
+          Error(Nil) -> action
+        }
+      _, _ -> action
+    }
+  })
+}
+
+/// The actions of the current batch a dead executor held: those it was
+/// given and has not reported, so not a read that waits for another.
+pub fn executor_held(env: Env(context), state: State) -> List(ActionId) {
+  let batch = current(state)
+  list.filter_map(batch, fn(action) {
+    case action.child, action.state {
+      None, run.Running -> Ok(action.id)
+      None, run.Queued ->
+        case waits(env, batch, action) {
+          True -> Error(Nil)
+          False -> Ok(action.id)
+        }
+      _, _ -> Error(Nil)
+    }
+  })
 }
 
 fn accept_report(
@@ -1750,13 +1990,8 @@ fn interrupted(
       }
     }),
   )
-  let state = State(..state, phase: Acting(turn, actions))
-  let #(state, effects) = settle(env, state)
-  let replayed =
-    list.filter(actions, fn(action) {
-      action.id == id && action.state == run.Queued
-    })
-  Ok(#(state, list.append(dispatch(replayed), effects)))
+  // A replayed action is queued again and dispatched by `step`.
+  Ok(settle(env, State(..state, phase: Acting(turn, actions))))
 }
 
 /// Whether a tool action's body may be started again: its tool is
@@ -1821,7 +2056,9 @@ fn stop_outcome(reason: StopReason) -> Outcome(String) {
 /// results back in the model's call order and request the next turn.
 fn settle(env: Env(context), state: State) -> #(State, List(Effect)) {
   case state.phase {
-    Acting(_, actions) ->
+    Acting(turn, actions) -> {
+      let actions = follow(env, actions)
+      let state = State(..state, phase: Acting(turn, actions))
       case list.try_map(actions, fn(action) { model_content(action.state) }) {
         Error(Nil) -> #(state, [])
         Ok(contents) -> {
@@ -1837,6 +2074,7 @@ fn settle(env: Env(context), state: State) -> #(State, List(Effect)) {
           |> call_model(env, _)
         }
       }
+    }
     _ -> #(state, [])
   }
 }
@@ -1912,13 +2150,27 @@ fn end(
   )
 }
 
-fn dispatch(actions: List(ActionRecord)) -> List(Effect) {
-  case list.filter(actions, fn(action) { action.state == run.Queued }) {
+/// The dispatch of every queued action of `batch` that may run its body.
+fn dispatch(env: Env(context), batch: List(ActionRecord)) -> List(Effect) {
+  case runnable(env, batch) {
     [] -> []
     queued -> [
       Dispatch(list.map(queued, fn(action) { #(action.id, action.call) })),
     ]
   }
+}
+
+/// The queued tool actions of `batch` that may run their body: not a read
+/// that waits for an identical read (`waits`).
+fn runnable(
+  env: Env(context),
+  batch: List(ActionRecord),
+) -> List(ActionRecord) {
+  list.filter(batch, fn(action) {
+    action.state == run.Queued
+    && action.child == None
+    && !waits(env, batch, action)
+  })
 }
 
 fn update(
@@ -2119,9 +2371,14 @@ fn resume(
   actions: List(ActionRecord),
   regated: List(ActionRecord),
 ) -> #(State, List(Effect)) {
-  let state = ask_again(env, state, turn, regated)
+  let state = ask_again(env, state, turn, regated, fn(_) { True })
+  let state = case state.phase {
+    Acting(turn, actions) ->
+      State(..state, phase: Acting(turn, follow(env, actions)))
+    _ -> state
+  }
   let queued =
-    list.append(dispatch(current(state)), start_children(current(state)))
+    list.append(dispatch(env, current(state)), start_children(current(state)))
   case regated == actions {
     True -> #(state, queued)
     // A recheck refused work: the batch may now be complete.
@@ -2190,6 +2447,7 @@ fn regate(
                 ..action,
                 state: rechecked.state,
                 child: rechecked.child,
+                recalled_from: rechecked.recalled_from,
               )
             Ok(#(issued, [action, ..done]))
           }
@@ -2211,7 +2469,8 @@ fn regate(
 pub fn hand_off(env: Env(context), state: State) -> State {
   case state.phase {
     AwaitingModel(turn) -> State(..state, turns_used: turn - 1)
-    Acting(turn, actions) -> ask_again(env, state, turn, actions)
+    Acting(turn, actions) ->
+      ask_again(env, state, turn, actions, fn(_) { True })
     Stopping(..) | Ended(_) | NeverStarted -> state
   }
 }
@@ -2232,11 +2491,12 @@ fn ask_again(
   state: State,
   turn: Int,
   actions: List(ActionRecord),
+  which: fn(ActionRecord) -> Bool,
 ) -> State {
   let #(issued, actions) =
     list.map_fold(actions, state.approvals_issued, fn(issued, action) {
-      case action.state, list.last(action.approvals) {
-        run.Queued, Ok(approval) -> #(
+      case action.state, list.last(action.approvals), which(action) {
+        run.Queued, Ok(approval), True -> #(
           issued + 1,
           ActionRecord(
             ..action,
@@ -2247,7 +2507,7 @@ fn ask_again(
             ),
           ),
         )
-        _, _ -> #(issued, action)
+        _, _, _ -> #(issued, action)
       }
     })
   State(..state, approvals_issued: issued, phase: Acting(turn, actions))
@@ -2383,6 +2643,8 @@ pub fn needs_runner(state: State) -> Bool {
   }
 }
 
+/// A queued read that waits for an identical read (`waits`) counts too:
+/// that read is queued or runs, so the batch has work in flight either way.
 fn in_flight(actions: List(ActionRecord)) -> Bool {
   list.any(actions, fn(action) {
     action.state == run.Queued || action.state == run.Running

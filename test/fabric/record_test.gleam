@@ -30,6 +30,7 @@ fn action(id: String, state: run.ActionState) -> run.ActionRecord {
     [],
     None,
     0,
+    None,
   )
 }
 
@@ -61,6 +62,14 @@ fn every_action() -> List(run.ActionRecord) {
     action("p", run.LimitReached(run.ChildLimit(2))),
     action("q", run.LimitReached(run.DepthLimit(1))),
     run.ActionRecord(
+      ..action("r", run.Succeeded("{\"summary\":\"sunny\"}")),
+      recalled_from: Some(ActionId(1, "d")),
+    ),
+    run.ActionRecord(
+      ..action("s", run.ToolFailed("{\"error\":\"nope\"}")),
+      recalled_from: Some(ActionId(1, "e")),
+    ),
+    run.ActionRecord(
       ActionId(2, "a"),
       call("a", "transfer_funds"),
       run.Queued,
@@ -82,6 +91,7 @@ fn every_action() -> List(run.ActionRecord) {
       ],
       None,
       0,
+      None,
     ),
   ]
 }
@@ -190,6 +200,85 @@ pub fn every_record_shape_survives_a_round_trip_test() {
   list.each(states, fn(state) {
     record.decode(record.encode(state)) |> should.equal(Ok(state))
   })
+}
+
+/// A recalled action stores the id of the action it was recalled from, in
+/// every writer version. A record written by Fabric 0.7, which has no such
+/// key, reads with no recall and the same results; a 0.7 node that writes
+/// the record back drops the key, and with it only the provenance.
+pub fn a_recall_is_stored_and_a_record_without_it_reads_as_none_test() {
+  let state = base()
+  let encoded = record.encode(state)
+  let key = ",\"recalled_from\":{\"turn\":1,\"call_id\":\"d\"}"
+  string.contains(encoded, key) |> should.be_true
+  list.each([record.V2, record.V8, record.V10], fn(writer) {
+    let assert Ok(written) = record.encode_as(state, writer)
+    record.decode(written) |> should.equal(Ok(state))
+  })
+  let without =
+    controller.State(
+      ..state,
+      history: list.map(state.history, fn(action) {
+        run.ActionRecord(..action, recalled_from: None)
+      }),
+    )
+  let written_by_0_7 =
+    encoded
+    |> string.replace(key, "")
+    |> string.replace(",\"recalled_from\":{\"turn\":1,\"call_id\":\"e\"}", "")
+  string.contains(written_by_0_7, "recalled_from") |> should.be_false
+  record.decode(written_by_0_7) |> should.equal(Ok(without))
+}
+
+/// A recall names another call of the same tool in the run, or the record
+/// is corrupt.
+/// Only an action that took its result from another call names one: a
+/// success or a typed failure. On any other state the key is corrupt, a
+/// queued action's included: no writer stores a wait.
+pub fn a_recall_on_an_action_without_a_taken_result_is_corrupt_test() {
+  list.each(
+    [
+      run.Queued,
+      run.Running,
+      run.Reconciled("{}"),
+      run.Uncertain("lost"),
+      run.NotStarted,
+      run.Denied("no"),
+    ],
+    fn(state) {
+      let recalled =
+        controller.State(
+          ..base(),
+          history: list.append(base().history, [
+            run.ActionRecord(
+              ..action("t", state),
+              recalled_from: Some(ActionId(1, "d")),
+            ),
+          ]),
+        )
+      let assert Error(record.Corrupt(_)) =
+        record.decode(record.encode(recalled))
+    },
+  )
+}
+
+pub fn a_recall_that_names_no_earlier_call_of_its_tool_is_corrupt_test() {
+  let encoded = record.encode(base())
+  let key = "\"recalled_from\":{\"turn\":1,\"call_id\":\"d\"}"
+  list.each(
+    [
+      // No such action.
+      "\"recalled_from\":{\"turn\":1,\"call_id\":\"zz\"}",
+      // Itself.
+      "\"recalled_from\":{\"turn\":1,\"call_id\":\"r\"}",
+      // Another tool.
+      "\"recalled_from\":{\"turn\":2,\"call_id\":\"a\"}",
+    ],
+    fn(bad) {
+      let assert Error(record.Corrupt(_)) =
+        record.decode(string.replace(encoded, key, bad))
+    },
+  )
 }
 
 pub fn a_graph_parent_is_retained_and_refused_by_legacy_writers_test() {
@@ -318,6 +407,7 @@ pub fn a_version_1_record_is_read_as_a_root_run_without_sub_agents_test() {
           [],
           None,
           0,
+          None,
         ),
       ]),
       family_budget: None,
@@ -387,6 +477,7 @@ pub fn a_record_continues_only_under_its_agent_and_tools_test() {
           [],
           None,
           0,
+          None,
         ),
         run.ActionRecord(
           ActionId(2, "old"),
@@ -395,6 +486,7 @@ pub fn a_record_continues_only_under_its_agent_and_tools_test() {
           [],
           None,
           0,
+          None,
         ),
       ]),
     )

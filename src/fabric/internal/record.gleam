@@ -115,7 +115,16 @@
 //// as `"verifier"`; an answer stored before proofs has no verifier. An expired request is stored as a rejection
 //// with `"expired": true`, which a reader that ignores the key reads as a
 //// rejection. A replayed action (`tool.with_replay`) stores `"replays"`;
-//// one without the key was never replayed. A model failure stores its
+//// one without the key was never replayed. An action whose result was
+//// recalled from another (`ActionRecord.recalled_from`, a read tool's
+//// repeated call) stores that action's id as `"recalled_from"`, in any
+//// version; one without the key was not recalled. A reader that ignores
+//// the key (Fabric 0.7 and earlier) keeps the result and drops only the
+//// provenance when it writes. Only a success or a typed failure taken
+//// from another call carries the key: decoding refuses it on any other
+//// state, and when it does not name another call of the same tool in the
+//// run. A read waiting for an identical read is derived from its batch,
+//// never stored. A model failure stores its
 //// `"kind"` beside the `reason` and `retryable` it always had, and its
 //// provider delay as `"retry_after_ms"`; one stored without a kind reads
 //// as `other` (`overloaded` when it was retryable).
@@ -563,21 +572,25 @@ fn requirement(requirement: Requirement) -> Json {
 }
 
 fn action(action: ActionRecord) -> Json {
-  json.object(
+  json.object(list.append(
+    [
+      #("id", action_id(action.id)),
+      #("call", tool_call(action.call)),
+      #("state", action_state(action.state)),
+      #("approvals", json.array(action.approvals, approval)),
+      #("child", json.nullable(action.child, run_id)),
+    ],
     list.append(
-      [
-        #("id", action_id(action.id)),
-        #("call", tool_call(action.call)),
-        #("state", action_state(action.state)),
-        #("approvals", json.array(action.approvals, approval)),
-        #("child", json.nullable(action.child, run_id)),
-      ],
       case action.replays {
         0 -> []
         replays -> [#("replays", json.int(replays))]
       },
+      case action.recalled_from {
+        None -> []
+        Some(from) -> [#("recalled_from", action_id(from))]
+      },
     ),
-  )
+  ))
 }
 
 /// The reason an expired request is stored with, as the rejection a reader
@@ -902,6 +915,7 @@ fn linked(state: State, found: Int) -> Result(State, DecodeError) {
     validate_initial(state, found) |> result.map_error(Corrupt),
   )
   use Nil <- result.try(validate_replies(state) |> result.map_error(Corrupt))
+  use Nil <- result.try(validate_recalls(state) |> result.map_error(Corrupt))
   use Nil <- result.try(
     budget_config.validate(state.parent == None, state.family_budget)
     |> result.map_error(Corrupt),
@@ -953,6 +967,42 @@ fn linked(state: State, found: Int) -> Result(State, DecodeError) {
         "a child of the run " <> state.run <> " does not extend its id",
       ))
   }
+}
+
+/// An action recalled from another (`recalled_from`) took its result from
+/// that call: it is a success or a typed failure, and names a different
+/// action of the same run that called the same tool. No other state carries
+/// the key; in particular no writer stores a read that waits.
+fn validate_recalls(state: State) -> Result(Nil, String) {
+  let actions = state_actions(state)
+  list.try_each(actions, fn(action) {
+    case action.recalled_from, action.state {
+      None, _ -> Ok(Nil)
+      Some(_), run.Succeeded(_) | Some(_), run.ToolFailed(_) -> Ok(Nil)
+      Some(_), _ ->
+        Error("only a result taken from another call names that call")
+    }
+  })
+  |> result.try(fn(_) {
+    case
+      list.all(actions, fn(action) {
+        case action.recalled_from {
+          None -> True
+          Some(from) ->
+            from != action.id
+            && list.any(actions, fn(other) {
+              other.id == from && other.call.name == action.call.name
+            })
+        }
+      })
+    {
+      True -> Ok(Nil)
+      False ->
+        Error(
+          "a recalled action does not name another call of the same tool in its run",
+        )
+    }
+  })
 }
 
 /// The original prefix is closed history followed by exactly one current
@@ -1476,7 +1526,20 @@ fn action_decoder(found: Int) -> Decoder(ActionRecord) {
   use approvals <- decode.field("approvals", decode.list(approval_decoder()))
   use child <- since_2(found, "child", None, decode.optional(run_id_decoder()))
   use replays <- decode.optional_field("replays", 0, decode.int)
-  decode.success(ActionRecord(id, call, state, approvals, child, replays))
+  use recalled_from <- decode.optional_field(
+    "recalled_from",
+    None,
+    decode.map(action_id_decoder(), Some),
+  )
+  decode.success(ActionRecord(
+    id,
+    call,
+    state,
+    approvals,
+    child,
+    replays,
+    recalled_from,
+  ))
 }
 
 pub fn approval_decoder() -> Decoder(Approval) {

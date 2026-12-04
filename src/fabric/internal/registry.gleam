@@ -220,6 +220,20 @@ pub fn replay_attempts(
   }
 }
 
+/// The arguments of a call of `name` as a run compares repeated reads
+/// (`fabric/tool.read`): `Error` when `name` is not a read or the arguments
+/// do not decode. Two calls of one read with equal keys read the same.
+pub fn recall_key(
+  registry: Registry(context),
+  name: String,
+  arguments: String,
+) -> Result(String, Nil) {
+  case dict.get(registry.tools, name) {
+    Ok(tool) -> tool.recall_key(tool, arguments)
+    Error(Nil) -> Error(Nil)
+  }
+}
+
 /// What a call to `name` does: invoke a tool or start a sub-agent.
 /// An unknown name is a tool call (admission refuses it first).
 pub fn target(registry: Registry(context), name: String) -> policy.Target {

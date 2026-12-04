@@ -234,6 +234,56 @@ pub fn bind(
   )
 }
 
+/// How many times in all a read's body may start (`read`) unless
+/// `with_replay` sets another bound.
+pub const read_attempts = 3
+
+/// Binds a handler that only reads: it changes nothing outside the run, so
+/// one run reads one world. Within a run, a call whose arguments equal
+/// those of an earlier call of this tool that succeeded is answered with
+/// that call's recorded result, and the body does not run. Arguments are
+/// equal when they decode with the definition's input codec to values that
+/// encode to the same JSON, with every object's keys sorted, so the order
+/// of their keys and their spacing do not matter. This relies on the input
+/// codec: its encoding must keep every field that changes what the read
+/// returns (an encoding that drops or redacts one makes two different
+/// questions equal, and the second gets the first's answer), and must be the
+/// same on every node that runs the agent. Identical calls of one model
+/// turn share one run of the body, and each gets its result.
+/// `run.ActionRecord.recalled_from` names the action whose body produced a
+/// result that was not its own.
+///
+/// The policy still decides every call, and an approval it requires is
+/// still asked for: only the body is skipped. A read that failed is not
+/// remembered, so the next identical call runs the body; nor is any result
+/// of another run, a sub-agent's included. The run record is what is
+/// remembered, so a recovered run answers a repeated read as the run it
+/// continues would have.
+///
+/// A reconciliation (`fabric.reconcile`) of a read that ran out of attempts
+/// is a person's account, not a read result: it is not recalled, and the
+/// next identical call runs the body. Its content was placed in the
+/// transcript all the same, so an application that derives what the model
+/// received from the record treats a `Reconciled` read as received.
+///
+/// `Error(message)` is a definite failure the model sees (`Explain`): the
+/// body changes nothing, so it reports no uncertain effect. A body that
+/// crashed, ran past its timeout or lost its runner has no result and starts
+/// again, up to `read_attempts` starts in all (`with_replay` sets another
+/// bound). A read still without a result after those starts, or one queued
+/// with an executor that died, is uncertain like any tool, and an identical
+/// read then runs itself with its own starts. A tool
+/// whose calls change something, or that must see the source again on each
+/// call (polling a job's status, say), is bound with `bind`.
+pub fn read(
+  definition: Definition(input, output),
+  handler: fn(context, Call, input) -> Result(output, String),
+) -> Tool(context) {
+  bind(definition, handler, Explain)
+  |> core.reads(core.definition_input(definition))
+  |> core.with_replay(read_attempts)
+}
+
 /// Binds a typed handler that also receives its invocation's `Settlement` (see
 /// the module documentation), and whose stopped run waits up to `settle_within`
 /// for that settlement before recording an uncertain effect. `settle_within` must
@@ -346,13 +396,15 @@ pub fn unconfirmed_reconciliation(note: String) -> String {
 /// a lost node). Without it, such an action becomes an uncertain effect
 /// that a person reconciles.
 ///
-/// Use it only for a tool whose effect is safe to repeat: a read, or a
-/// write the handler makes idempotent (keyed by `call.run` and
-/// `call.action`, which stay the same across attempts). A typed failure the
+/// Use it only for a tool whose effect is safe to repeat: a write the
+/// handler makes idempotent (keyed by `call.run` and `call.action`, which
+/// stay the same across attempts). Declare a read with `read`, which
+/// replays already; `with_replay` on a read changes its bound. A typed failure the
 /// handler returns (`Explain`, `Uncertain`) is never replayed, nor is a
-/// tool stopped by a cancellation. An approved action that is replayed
-/// after a lost runner asks for its approval again, as any approved action
-/// does at recovery. `agent.build` refuses fewer than 1 or more than 100
+/// tool stopped by a cancellation. An approved action that is replayed,
+/// after a crash, a timeout or a lost runner, asks for its approval again,
+/// as any approved action does at recovery: its body may start only in the
+/// step that approved it, which carries the answer's context. `agent.build` refuses fewer than 1 or more than 100
 /// attempts (`InvalidToolLimit`); `run.ActionRecord.replays` counts the
 /// replays.
 pub fn with_replay(tool: Tool(context), max_attempts: Int) -> Tool(context) {

@@ -122,6 +122,12 @@
 //// committed |
 //// | `graph_finished` | `[fabric, graph, stop]` | the run ended |
 ////
+//// A call of a read (`tool.read`) answered from the run's record, or by
+//// an identical read of its turn, runs no body: it emits neither
+//// `tool_dispatched` nor `tool_settled`, and the read whose body ran
+//// emits both once. Its record names that read
+//// (`run.ActionRecord.recalled_from`).
+////
 //// A late settlement (`tool.bind_settling`) of a stopped action is
 //// observed as that action's `tool_settled`; one that resolves an
 //// uncertain effect emits nothing, like a reconciliation. A settlement the

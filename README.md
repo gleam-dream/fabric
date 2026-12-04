@@ -241,6 +241,37 @@ flowchart LR
   deadline; token and family budgets are opt-in. See [agent](https://github.com/gleam-dream/fabric/blob/main/src/fabric/agent.gleam)
   and [graph](https://github.com/gleam-dream/fabric/blob/main/src/fabric/graph.gleam) for the available limits.
 
+## Tools that only read
+
+Declare a tool that changes nothing with `tool.read` instead of `tool.bind`. One run then reads one world: a call whose arguments decode to the same value as an earlier successful call of that tool in the run is answered with the recorded result, without running the body, and identical calls in one model turn run the body once. The policy and any approval still apply to every call. A failed read is not remembered, a sub-agent's run keeps its own reads, and `run.ActionRecord.recalled_from` names the call a result came from. A tool that must see the source again on every call, such as polling a job's status, stays bound with `tool.bind`; `tool.with_replay` remains for idempotent writes.
+
+<!-- prettier-ignore-start -->
+
+<!-- snips: examples/usage/src/usage/reads.gleam#reads -->
+```gleam
+import fabric/tool
+
+/// The balance of an account, in cents, as the ledger reports it now.
+fn balance(ledger: Ledger) -> tool.Tool(Nil) {
+  tool.define(
+    "balance",
+    "The balance of an account, in cents.",
+    support.one_field("account", codec.string()),
+    codec.int(),
+  )
+  |> tool.read(fn(_context, _call, account: String) {
+    case current(ledger, account) {
+      Ok(cents) -> Ok(cents)
+      Error(Nil) -> Error("no account " <> account)
+    }
+  })
+}
+```
+
+<!-- prettier-ignore-end -->
+
+The [`usage/reads`](https://github.com/gleam-dream/fabric/blob/main/examples/usage/src/usage/reads.gleam) example reads a ledger that changes between two reads of one run.
+
 ## Handing a call over to another system
 
 When a person or another system decides a call, possibly days later, the

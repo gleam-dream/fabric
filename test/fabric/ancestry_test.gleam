@@ -112,6 +112,7 @@ pub fn ancestry_follows_mixed_parents_and_checks_both_sides_of_each_link_test() 
           [],
           Some(support.id(descendant)),
           0,
+          None,
         ),
       ]),
     )

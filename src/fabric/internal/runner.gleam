@@ -1309,16 +1309,8 @@ fn lose_all(
   runner: Runner(context),
   reason: String,
 ) -> Result(Runner(context), ApplyError) {
-  let held = case runner.state.phase {
-    controller.Acting(_, actions) | controller.Stopping(actions:, ..) ->
-      list.filter(actions, fn(action) {
-        action.child == None
-        && { action.state == run.Queued || action.state == run.Running }
-      })
-    controller.AwaitingModel(_)
-    | controller.Ended(_)
-    | controller.NeverStarted -> []
-  }
+  // A read that waits for an identical read was never given to it.
+  let held = controller.executor_held(runner.setup.env, runner.state)
   case held {
     [] ->
       case runner.state.phase {
@@ -1327,7 +1319,7 @@ fn lose_all(
       }
     _ ->
       list.try_fold(held, runner, fn(runner, action) {
-        apply(runner, controller.ToolLost(action.id, reason))
+        apply(runner, controller.ToolLost(action, reason))
       })
   }
 }
