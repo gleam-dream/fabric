@@ -260,6 +260,12 @@ pub const read_attempts = 3
 /// remembered, so a recovered run answers a repeated read as the run it
 /// continues would have.
 ///
+/// A reconciliation (`fabric.reconcile`) of a read that ran out of attempts
+/// is a person's account, not a read result: it is not recalled, and the
+/// next identical call runs the body. Its content was placed in the
+/// transcript all the same, so an application that derives what the model
+/// received from the record treats a `Reconciled` read as received.
+///
 /// `Error(message)` is a definite failure the model sees (`Explain`): a
 /// read cannot have an uncertain effect. A body that crashed, ran past its
 /// timeout or lost its runner has no result and starts again, up to

@@ -307,3 +307,39 @@ pub fn a_reads_key_sorts_object_keys_at_every_level_test() {
   key(names) |> should.equal(Ok("{\"doc\":" <> object(sorted) <> "}"))
   key(list.reverse(names)) |> should.equal(key(names))
 }
+
+/// A reconciliation is a person's account of a read that had no result,
+/// not a read result: the model receives it, and a later identical call
+/// reads again rather than recall it.
+pub fn a_reconciled_read_is_not_recalled_test() {
+  let env = env(policy.always_allow())
+  let #(state, _) = requested(env, [call("r1")])
+  let #(state, _) = step(env, state, controller.ToolStarting(ActionId(1, "r1")))
+  let #(state, _) =
+    step(
+      env,
+      state,
+      controller.ToolReported(
+        ActionId(1, "r1"),
+        invocation.EffectUncertain("no reply"),
+      ),
+    )
+  let #(state, _) =
+    step(env, state, controller.Reconcile(ActionId(1, "r1"), "\"b\""))
+  let #(state, effects) =
+    step(
+      env,
+      state,
+      controller.ModelReplied(
+        2,
+        model.ToolRequest(model.AssistantTurn("", [call("r2")], None), None),
+        duration.milliseconds(0),
+      ),
+    )
+  effects |> should.equal([Dispatch([#(ActionId(2, "r2"), call("r2"))])])
+  actions(state)
+  |> should.equal([
+    #("r1", run.Reconciled("\"b\""), None),
+    #("r2", run.Queued, None),
+  ])
+}

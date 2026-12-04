@@ -42,6 +42,14 @@ question.
   later. An identical read whose attempts ran out and that awaits a
   reconciliation is not waited for: the queued read runs itself, and does not
   take the reconciliation (see below).
+- **A reconciliation is not a read result.** A read whose attempts ran out
+  is uncertain like any tool, and a person may reconcile it. That content is
+  an account of what happened, not what the source said: it is never
+  recalled, and an identical call in a later turn runs the body, so the
+  record then holds the reconciliation and a new result for one question.
+  The reconciliation's content was placed in the transcript all the same, so
+  a consumer deriving what the model received treats a `Reconciled` read as
+  received.
 - **The policy decides first.** Recall and waiting happen only for a call the
   policy allowed, or one whose approval was answered and rechecked. A denial, a
   rejection or a handover is that call's result as before; only the body is
@@ -155,7 +163,8 @@ all of them.
   does not take the reconciliation; a read approved after a later identical
   read was dispatched runs first and the other's fence is refused, and after a
   recovery the approved one asks again and the other runs; a read waits for a
-  running identical read whatever their order.
+  running identical read whatever their order; a reconciled read is not
+  recalled by a later identical call (`a_reconciled_read_is_not_recalled_test`).
 - Canonical key (`test/fabric/read_controller_test.gleam`):
   `a_reads_key_sorts_object_keys_at_every_level_test` compares a 40-key object
   in two orders and checks the key is sorted.
