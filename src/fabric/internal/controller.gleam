@@ -1438,6 +1438,7 @@ fn tools_requested(
             [],
             None,
             0,
+            None,
           )
         })
       case continuation_blocked(state, usage) {
@@ -1503,7 +1504,7 @@ fn admit_batch(
         // A call after a handover is never admitted, so the policy does
         // not see it.
         Some(_) -> {
-          let record = ActionRecord(id, call, run.NotStarted, [], None, 0)
+          let record = ActionRecord(id, call, run.NotStarted, [], None, 0, None)
           Ok(#(issued, list.append(records, [record])))
         }
         None -> {
@@ -1667,7 +1668,7 @@ fn admitted(
   others: List(ActionRecord),
 ) -> ActionRecord {
   let record = fn(action_state) {
-    ActionRecord(id, call, action_state, [], None, 0)
+    ActionRecord(id, call, action_state, [], None, 0, None)
   }
   case gated {
     Refused(action_state) -> record(action_state)

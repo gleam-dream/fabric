@@ -413,7 +413,8 @@ pub fn describe_host_failure(failure: HostFailure) -> String {
 /// Where one action stands. This union may grow: keep a catch-all, or
 /// branch on `action_state_kind`.
 pub type ActionState {
-  /// Allowed and waiting for a concurrency slot.
+  /// Allowed and waiting for a concurrency slot, or, for an action with
+  /// `ActionRecord.recalled_from`, for the result of that identical read.
   Queued
   /// The start was committed before the tool body ran.
   Running
@@ -548,6 +549,14 @@ pub fn describe_action_state(state: ActionState) -> String {
 /// moment it is started, and stays after the action settles. `replays`
 /// counts how often a replayable tool's body was started again after a
 /// crash, a timeout or a lost runner (`tool.with_replay`).
+///
+/// `recalled_from` names the action of the same run whose body produced
+/// this action's result, for a call of a read tool (`tool.read`) whose body
+/// did not run: it repeated a read that had succeeded, or an identical read
+/// of the same model turn that ran once for both. While that identical read
+/// still runs, this action is `Queued` and waits for its result instead of
+/// a slot. `None` for every other action. A record written before Fabric
+/// 0.8 reads as `None`.
 pub type ActionRecord {
   ActionRecord(
     id: ActionId,
@@ -556,6 +565,7 @@ pub type ActionRecord {
     approvals: List(Approval),
     child: Option(RunId),
     replays: Int,
+    recalled_from: Option(ActionId),
   )
 }
 

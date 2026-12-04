@@ -926,7 +926,17 @@ pub fn cancelling_a_record_a_lost_runner_left_stopping_ends_it_test() {
       approvals_issued: 0,
       phase: controller.Stopping(
         1,
-        [run.ActionRecord(ActionId(1, "a"), call, run.Running, [], None, 0)],
+        [
+          run.ActionRecord(
+            ActionId(1, "a"),
+            call,
+            run.Running,
+            [],
+            None,
+            0,
+            None,
+          ),
+        ],
         controller.CancelRequested,
         False,
       ),
