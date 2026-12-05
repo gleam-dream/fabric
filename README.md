@@ -1,13 +1,14 @@
 # Fabric
 
-> **Fabric 0.7.0 is a breaking release.** Read the [migration guide](https://github.com/gleam-dream/fabric/blob/main/docs/MIGRATION.md) before you upgrade from 0.6. The guide also covers the upgrade from 0.5 to 0.6.
+> **Fabric 0.8.0 is a breaking release.** Read the [migration guide](https://github.com/gleam-dream/fabric/blob/main/docs/MIGRATION.md) before you upgrade from 0.7. The guide also covers the upgrades from 0.6 to 0.7 and from 0.5 to 0.6.
 >
-> - `run.Snapshot` has a new field, `replies`: every model reply of the run with its usage and duration (`run.EveryReply`), or the replies the record kept when it lost some (`run.RepliesMissing`). Code that constructs a `Snapshot` with every field or matches it by position must add the field.
-> - A model reply that reports a negative token count ends its run as `Failed(ModelFailed)` with the error kind `InvalidReply`.
-> - Stored records need no migration. A record written by Fabric 0.6 reads as missing its replies, or as having none when the run had started no model attempt.
-> - Fabric 0.7.0 depends on the same ranges as 0.6.1: `llm_wire >= 0.3.0 and < 0.4.0`, `http_gun >= 0.4.0 and < 0.5.0`, `json_blueprint >= 3.0.0 and < 4.0.0` and `sinal >= 0.2.0 and < 0.4.0`.
-> - The PostgreSQL adapter for Fabric 0.7 is `fabric_postgres-v0.6.0`: it requires `fabric >= 0.7.0 and < 0.8.0` and changes no adapter API and no table. `fabric_postgres-v0.5.0` remains the adapter for Fabric 0.6.
-> - Depend on `fabric >= 0.7.0 and < 0.8.0`.
+> - `run.ActionRecord` has a new field, `recalled_from`: the action of the same run whose body produced this action's result, for a call of a read whose body did not run. Code that constructs an `ActionRecord` with every field or matches it by position must add the field.
+> - New: `tool.read` binds a tool that only reads. Within one run, a call with the same arguments as an earlier successful call of that tool gets the recorded result, and identical calls of one model turn run the body once. A tool bound with `tool.bind` still runs on every call.
+> - An approved call of a replayable tool (`tool.with_replay`, or a read) that crashed or ran past its timeout asks for its approval again before it is replayed, as it already did after a lost runner.
+> - Stored records need no migration. One run reads one world only for a run that Fabric 0.8 alone has started and continued: a run that a 0.7 node wrote can hold two results for one read.
+> - Fabric 0.8.0 depends on the same ranges as 0.7.0: `llm_wire >= 0.3.0 and < 0.4.0`, `http_gun >= 0.4.0 and < 0.5.0`, `json_blueprint >= 3.0.0 and < 4.0.0` and `sinal >= 0.2.0 and < 0.4.0`.
+> - The PostgreSQL adapter release `fabric_postgres-v0.6.0` accepts only Fabric 0.7. `fabric_postgres` 0.7.0, for Fabric 0.8, follows once Fabric 0.8.0 is published; an application that uses the adapter stays on Fabric 0.7 until then.
+> - Depend on `fabric >= 0.8.0 and < 0.9.0`.
 
 [![CI](https://github.com/gleam-dream/fabric/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/gleam-dream/fabric/actions/workflows/ci.yml)
 [![fabric on Hex](https://img.shields.io/hexpm/v/fabric?label=Hex%3A%20fabric)](https://hex.pm/packages/fabric)
@@ -47,14 +48,15 @@ gleam add fabric
 ```
 
 Commit `gleam.toml` and `manifest.toml` to retain the resolved versions.
-The examples below are for Fabric 0.7. The
+The examples below are for Fabric 0.8. The
 [migration guide](https://github.com/gleam-dream/fabric/blob/main/docs/MIGRATION.md)
-lists every change from 0.6 and from 0.5. In Fabric 0.5 the function
+lists every change from 0.7, from 0.6 and from 0.5. In Fabric 0.5 the function
 `agent.build` is named `agent.build_with`.
 The optional [PostgreSQL adapter](https://github.com/gleam-dream/fabric/blob/main/integrations/fabric_postgres/README.md)
 installs from a Git subdirectory; its release `fabric_postgres-v0.6.0`
 requires fabric `>= 0.7.0 and < 0.8.0`, and `fabric_postgres-v0.5.0` remains
-the adapter for Fabric 0.6.
+the adapter for Fabric 0.6. The adapter release for Fabric 0.8,
+`fabric_postgres` 0.7.0, follows once Fabric 0.8.0 is published.
 
 ## Start with an agent
 

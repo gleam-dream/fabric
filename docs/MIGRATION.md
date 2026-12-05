@@ -8,7 +8,7 @@ This guide has one part for each breaking release, newest first. An application 
 
 ## Migrating from 0.7 to 0.8
 
-Fabric 0.8.0 is a breaking release. Change the dependency to `fabric >= 0.8.0 and < 0.9.0` in `gleam.toml`, then work through the sections below.
+Fabric 0.8.0 is a breaking release. Change the dependency to `fabric >= 0.8.0 and < 0.9.0` in `gleam.toml`, then work through the sections below. An application that uses `fabric_postgres` stays on Fabric 0.7 until the adapter release for Fabric 0.8 exists, as [the last section](#the-postgresql-adapter-follows-fabric-080) describes.
 
 | Change                                                                                                    | Who must act                                                                         |
 | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
@@ -16,9 +16,9 @@ Fabric 0.8.0 is a breaking release. Change the dependency to `fabric >= 0.8.0 an
 | [Declare reads with `tool.read`](#declare-reads-with-toolread)                                            | Applications whose read tools must give one answer per run (optional)                |
 | [A record written by Fabric 0.7 has no recalls](#a-record-written-by-fabric-07-has-no-recalls)            | Applications that read `recalled_from` and deploy node by node                       |
 | [An approved tool replayed after a crash asks again](#an-approved-tool-replayed-after-a-crash-asks-again) | Applications with a replayable tool that needs an approval                           |
-| [The PostgreSQL adapter](#the-postgresql-adapter)                                                         | Applications that use `fabric_postgres`                                              |
+| [The PostgreSQL adapter follows Fabric 0.8.0](#the-postgresql-adapter-follows-fabric-080)                 | Applications that use `fabric_postgres`                                              |
 
-New in 0.8.0 and not breaking: `tool.read` and `tool.read_attempts`. Stored records need no migration.
+New in 0.8.0 and not breaking: `tool.read` and `tool.read_attempts`. Fabric 0.8.0 depends on the same ranges of llm_wire, http_gun, json_blueprint and sinal as Fabric 0.7.0, so no sibling package moves. Stored records need no migration.
 
 ### `run.ActionRecord` has a `recalled_from` field
 
@@ -40,7 +40,9 @@ run.ActionRecord(ActionId(1, "a"), call, run.Running, [], None, 0, None)
 
 ### Declare reads with `tool.read`
 
-**What changed.** A tool bound with `tool.read` only reads. Within one run, a call whose arguments decode to the same value as those of an earlier call of that tool that succeeded gets the earlier call's recorded result, and the body does not run; identical calls in one model turn run the body once and share its result. The policy, and any approval it requires, still decides every call. A failed read is not remembered, and a sub-agent's run keeps its own reads. The handler's failure is a message the model sees, and a read is replayable after a crash, a timeout or a lost runner without `with_replay`.
+**What changed.** A tool bound with `tool.read` only reads. Within one run, a call whose arguments decode to the same value as those of an earlier call of that tool that succeeded gets the earlier call's recorded result, and the body does not run; identical calls in one model turn run the body once and share its result. The policy, and any approval it requires, still decides every call. A failed read is not remembered, and a sub-agent's run keeps its own reads. The handler's failure is a message the model sees, and a read is replayable after a crash, a timeout or a lost runner without `with_replay`: its body starts at most `tool.read_attempts` times in all (3).
+
+A call answered without running its body is recorded as an action of its own, with `recalled_from` naming the action whose body ran, and emits neither the `tool_dispatched` nor the `tool_settled` telemetry event. A policy that hands a call over when a reply is admitted withdraws every other call of that reply that it allowed or that waits for an approval, as in 0.7. A read of that reply that an earlier success would have answered is withdrawn with them: it reads `NotStarted` with `recalled_from: None`. A stop decided after admission (a cancellation, a host fault, a handover on a recheck) keeps the results the reply already has, a recalled read included.
 
 Nothing changes for a tool bound with `tool.bind` or `tool.bind_settling`, with or without `with_replay`: it runs on every call, as in 0.7. `with_replay` keeps its signature and meaning; it is now documented for idempotent writes, and on a read it changes the read's bound.
 
@@ -90,9 +92,19 @@ Keep `tool.bind` for a tool that must see its source again on every call, such a
 
 **What to do.** Answer the new request as any other; its reference has a new revision, and the earlier reference is stale.
 
-### The PostgreSQL adapter
+### The PostgreSQL adapter follows Fabric 0.8.0
 
-`fabric_postgres` stores each record as Fabric encoded it, so the new key needs no schema migration. Use the adapter release whose `gleam.toml` accepts `fabric >= 0.8.0`; until it is published, an application on Fabric 0.8 cannot resolve the adapter.
+**What changed.** `fabric_postgres-v0.6.0` requires `fabric >= 0.7.0 and < 0.8.0`, so it works only with Fabric 0.7: a project that names it cannot resolve Fabric 0.8. The adapter requires the published core from Hex, so its next release cannot be made before Fabric 0.8.0 is on Hex. `fabric_postgres` 0.7.0 follows once Fabric 0.8.0 is published, under the tag `fabric_postgres-v0.7.0`. It will require `fabric >= 0.8.0 and < 0.9.0` and change no adapter API and no table. The adapter stores each record as Fabric encoded it, so the new key needs no schema migration.
+
+**What to do.** Stay on Fabric 0.7 and `fabric_postgres-v0.6.0` until the tag `fabric_postgres-v0.7.0` exists. Then move both together:
+
+```toml
+[dependencies]
+fabric = ">= 0.8.0 and < 0.9.0"
+fabric_postgres = { git = "https://github.com/gleam-dream/fabric.git", ref = "fabric_postgres-v0.7.0", path = "integrations/fabric_postgres" }
+```
+
+Stored runs need no migration. They read as [an earlier section](#a-record-written-by-fabric-07-has-no-recalls) describes.
 
 ## Migrating from 0.6 to 0.7
 
