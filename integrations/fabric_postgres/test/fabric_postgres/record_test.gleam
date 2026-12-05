@@ -113,6 +113,65 @@ pub fn a_record_with_replies_round_trips_test() {
   |> should.equal(run.Finished(run.Completed("done")))
 }
 
+/// A finished run whose second read was recalled from its first: the action
+/// `r` carries `"recalled_from"`, naming the action `d` whose body produced
+/// its result, as Fabric 0.8 stores it. The two actions are the parent
+/// package's `d` and `r` (`test/fabric/record_test.gleam`, `every_action`),
+/// whose stored key that package asserts. This package builds against the
+/// published Fabric 0.8 core, and the test below asserts that this text,
+/// with the write token `w`, is exactly what that core writes for the run.
+const stored_with_a_recall =
+  "{\"format\":\"fabric.run\",\"version\":10,\"write\":\"w\",\"run\":\"run-01\",\"agent\":{\"name\":\"desk\",\"version\":3},\"incarnation\":1,\"parent\":null,\"depth\":0,\"limits\":{\"max_turns\":8,\"token_budget\":20000,\"max_children\":3,\"max_depth\":2},\"turns_used\":2,\"usage\":{\"input_tokens\":12,\"output_tokens\":4,\"unreported_replies\":1,\"thought_tokens\":1},\"transcript\":[{\"tag\":\"user\",\"text\":\"go\"}],\"history\":[{\"id\":{\"turn\":1,\"call_id\":\"d\"},\"call\":{\"id\":\"d\",\"name\":\"lookup_weather\",\"arguments\":\"{\\\"city\\\":\\\"Paris\\\"}\",\"provider_id\":\"fc_d\",\"provider_state\":\"signature-d\"},\"state\":{\"tag\":\"succeeded\",\"content\":\"{\\\"summary\\\":\\\"sunny\\\"}\"},\"approvals\":[],\"child\":null},{\"id\":{\"turn\":1,\"call_id\":\"r\"},\"call\":{\"id\":\"r\",\"name\":\"lookup_weather\",\"arguments\":\"{\\\"city\\\":\\\"Paris\\\"}\",\"provider_id\":\"fc_r\",\"provider_state\":\"signature-r\"},\"state\":{\"tag\":\"succeeded\",\"content\":\"{\\\"summary\\\":\\\"sunny\\\"}\"},\"approvals\":[],\"child\":null,\"recalled_from\":{\"turn\":1,\"call_id\":\"d\"}}],\"approvals_issued\":0,\"phase\":{\"tag\":\"ended\",\"outcome\":{\"tag\":\"completed\",\"text\":\"done\"}},\"initial_message_count\":1,\"family_budget\":null,\"replies\":{\"tag\":\"every\",\"replies\":[{\"turn\":1,\"usage\":{\"input_tokens\":12,\"output_tokens\":4,\"thought_tokens\":1},\"duration_ms\":1250},{\"turn\":2,\"usage\":null,\"duration_ms\":7}]}}"
+
+/// `encoded` with its random write token replaced by `w`.
+fn with_fixed_write_token(encoded: String) -> String {
+  let assert Ok(#(before, rest)) = string.split_once(encoded, "\"write\":\"")
+  let assert Ok(#(_token, after)) = string.split_once(rest, "\"")
+  before <> "\"write\":\"w\"" <> after
+}
+
+/// A record with a recalled action goes through the table untouched, and
+/// the core decodes what comes out: the recalled action names the action it
+/// took its result from and holds that action's content.
+pub fn a_record_with_a_recall_round_trips_test() {
+  let connection = support.pool(1)
+  let schema = support.schema()
+  let backend =
+    fabric_postgres.backend(support.migrated(connection, "a", schema))
+  backend.insert("run-01", stored_with_a_recall, backend.Release)
+  |> should.equal(Ok(Nil))
+  backend.get("run-01")
+  |> should.equal(Ok(backend.Current(1, stored_with_a_recall, backend.Free)))
+  phase(connection, schema, "run-01") |> should.equal(Some("ended"))
+  // Written again by a lease holder: a new revision, the same bytes.
+  backend.compare_and_set(
+    "run-01",
+    1,
+    stored_with_a_recall,
+    backend.Claim("o1", 60_000),
+  )
+  |> should.equal(Ok(Nil))
+  let assert Ok(backend.Current(2, read, backend.Held("o1", True))) =
+    backend.get("run-01")
+  read |> should.equal(stored_with_a_recall)
+  string.contains(read, "\"recalled_from\":{\"turn\":1,\"call_id\":\"d\"}")
+  |> should.be_true
+
+  let assert Ok(state) = record.decode(read)
+  let assert [first, recalled] = state.history
+  first.id |> should.equal(run.ActionId(1, "d"))
+  first.recalled_from |> should.equal(None)
+  first.state |> should.equal(run.Succeeded("{\"summary\":\"sunny\"}"))
+  recalled.id |> should.equal(run.ActionId(1, "r"))
+  recalled.recalled_from |> should.equal(Some(run.ActionId(1, "d")))
+  recalled.state |> should.equal(first.state)
+  controller.status(state)
+  |> should.equal(run.Finished(run.Completed("done")))
+  // The core this package builds against writes the same text for the run.
+  with_fixed_write_token(record.encode(state))
+  |> should.equal(stored_with_a_recall)
+}
+
 /// A run id outside what the table accepts is refused by its CHECK, as an
 /// `Unavailable` write that changed nothing.
 pub fn a_malformed_run_id_is_refused_test() {
