@@ -8,7 +8,7 @@ This guide has one part for each breaking release, newest first. An application 
 
 ## Migrating from 0.7 to 0.8
 
-Fabric 0.8.0 is a breaking release. Change the dependency to `fabric >= 0.8.0 and < 0.9.0` in `gleam.toml`, then work through the sections below. An application that uses `fabric_postgres` stays on Fabric 0.7 until the adapter release for Fabric 0.8 exists, as [the last section](#the-postgresql-adapter-follows-fabric-080) describes.
+Fabric 0.8.0 is a breaking release. Change the dependency to `fabric >= 0.8.0 and < 0.9.0` in `gleam.toml`, then work through the sections below. An application that uses `fabric_postgres` moves the adapter in the same change, as [the last section](#the-postgresql-adapter-moves-with-fabric-08) describes.
 
 | Change                                                                                                    | Who must act                                                                         |
 | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
@@ -16,7 +16,7 @@ Fabric 0.8.0 is a breaking release. Change the dependency to `fabric >= 0.8.0 an
 | [Declare reads with `tool.read`](#declare-reads-with-toolread)                                            | Applications whose read tools must give one answer per run (optional)                |
 | [A record written by Fabric 0.7 has no recalls](#a-record-written-by-fabric-07-has-no-recalls)            | Applications that read `recalled_from` and deploy node by node                       |
 | [An approved tool replayed after a crash asks again](#an-approved-tool-replayed-after-a-crash-asks-again) | Applications with a replayable tool that needs an approval                           |
-| [The PostgreSQL adapter follows Fabric 0.8.0](#the-postgresql-adapter-follows-fabric-080)                 | Applications that use `fabric_postgres`                                              |
+| [The PostgreSQL adapter moves with Fabric 0.8](#the-postgresql-adapter-moves-with-fabric-08)              | Applications that use `fabric_postgres`                                              |
 
 New in 0.8.0 and not breaking: `tool.read` and `tool.read_attempts`. Fabric 0.8.0 depends on the same ranges of llm_wire, http_gun, json_blueprint and sinal as Fabric 0.7.0, so no sibling package moves. Stored records need no migration.
 
@@ -92,11 +92,11 @@ Keep `tool.bind` for a tool that must see its source again on every call, such a
 
 **What to do.** Answer the new request as any other; its reference has a new revision, and the earlier reference is stale.
 
-### The PostgreSQL adapter follows Fabric 0.8.0
+### The PostgreSQL adapter moves with Fabric 0.8
 
-**What changed.** `fabric_postgres-v0.6.0` requires `fabric >= 0.7.0 and < 0.8.0`, so it works only with Fabric 0.7: a project that names it cannot resolve Fabric 0.8. The adapter requires the published core from Hex, so its next release cannot be made before Fabric 0.8.0 is on Hex. `fabric_postgres` 0.7.0 follows once Fabric 0.8.0 is published, under the tag `fabric_postgres-v0.7.0`. It will require `fabric >= 0.8.0 and < 0.9.0` and change no adapter API and no table. The adapter stores each record as Fabric encoded it, so the new key needs no schema migration.
+**What changed.** `fabric_postgres-v0.6.0` requires `fabric >= 0.7.0 and < 0.8.0`, so it works only with Fabric 0.7: a project that names it cannot resolve Fabric 0.8. It remains the adapter for Fabric 0.7. `fabric_postgres-v0.7.0` requires `fabric >= 0.8.0 and < 0.9.0`. It changes no adapter API and no table. The adapter stores each record as Fabric encoded it, so the new key needs no schema migration.
 
-**What to do.** Stay on Fabric 0.7 and `fabric_postgres-v0.6.0` until the tag `fabric_postgres-v0.7.0` exists. Then move both together:
+**What to do.** Move both together:
 
 ```toml
 [dependencies]
