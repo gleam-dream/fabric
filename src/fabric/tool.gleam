@@ -102,6 +102,7 @@ import json/blueprint/value
 import llm_wire/tool as wire_tool
 
 import fabric/internal/invocation.{type Outcome}
+import fabric/internal/stored_json
 import fabric/internal/tool as core
 import fabric/policy
 import fabric/run.{type Timeout}
@@ -404,7 +405,8 @@ pub fn action(settlement: Settlement(output)) -> run.ActionRef {
 /// action of `definition`: the output encoded with the tool's output codec,
 /// as the handler's result would have been, or for `Error(message)` the
 /// definite failure the model sees (`{"error": message}`, as for
-/// `Explain`). Use it instead of writing the JSON by hand.
+/// `Explain`). Use it instead of writing the JSON by hand; `reconciled`
+/// reads the recorded content back.
 ///
 /// ```gleam
 /// let assert Ok(content) =
@@ -441,6 +443,82 @@ pub fn reconciliation(
 /// ```
 pub fn unconfirmed_reconciliation(note: String) -> String {
   invocation.unconfirmed_content(note)
+}
+
+/// What the content of a reconciled action says, as `reconciled` reads it.
+pub type Reconciliation(output) {
+  /// An output of the tool: content the definition's output codec decodes,
+  /// as `reconciliation(definition, Ok(output))` writes it.
+  Answered(output: output)
+  /// The definite failure `reconciliation(definition, Error(message))`
+  /// writes: the action did not have its effect, and there is no output.
+  Failed(message: String)
+  /// The note `unconfirmed_reconciliation(note)` writes: nobody knows yet
+  /// whether the effect happened, and there is no output.
+  Unconfirmed(note: String)
+  /// Neither form, and not an output the definition decodes: text a person
+  /// passed to `fabric.reconcile` without `reconciliation`, or an output
+  /// recorded under another version of the output codec. The content is
+  /// returned as recorded; Fabric does not guess what it meant.
+  Unreadable(content: String)
+}
+
+/// Reads the content of a reconciled action of `definition`
+/// (`run.Reconciled(content)`): an output, a failure, an unconfirmed note,
+/// or none of them. The model received that content as the call's result
+/// whichever it is.
+///
+/// The failure and the note are read by the code that writes them
+/// (`reconciliation`, `unconfirmed_reconciliation`), so what those two
+/// write, this reads back: `Error(message)` as `Failed(message)` and a note
+/// as `Unconfirmed(note)`, whatever their size (a reconciliation is not
+/// bounded by `max_result_bytes`, and no parse limit is applied here). The
+/// two forms are recognised by shape, a JSON object whose one member is
+/// `error` or `unconfirmed` and holds text, so the same object written by
+/// hand, spaced otherwise, reads the same. The stored form is that of
+/// Fabric 0.8.0 and earlier, so content those releases recorded is read
+/// too.
+///
+/// Content of neither form is decoded with the definition's output codec:
+/// `Answered(output)` when it decodes, `Unreadable(content)` when it does
+/// not.
+///
+/// One case is ambiguous in the stored form. A tool whose own output
+/// encodes as one of the two forms, `{"error": "…"}` or
+/// `{"unconfirmed": "…"}`, stores a reconciled output and a reconciled
+/// failure (or note) as the same text, and the model reads the same text
+/// either way: `reconciled` then says `Failed` (or `Unconfirmed`), never
+/// `Answered`. Give such a tool an output of another shape (a second
+/// member, or another member name) if its reconciliations must be told
+/// apart. An action a late settlement resolved (`settle`) is recorded as a
+/// reconciliation and reads the same way: its output as `Answered`, an
+/// `Explain` as `Failed`.
+///
+/// ```gleam
+/// case action.state {
+///   run.Reconciled(content) ->
+///     case tool.reconciled(refund_definition, content) {
+///       tool.Answered(refund) -> record(refund)
+///       tool.Failed(message) -> record_failure(message)
+///       tool.Unconfirmed(note) -> keep_open(note)
+///       tool.Unreadable(content) -> ask_a_person(content)
+///     }
+///   _ -> Nil
+/// }
+/// ```
+pub fn reconciled(
+  definition: Definition(input, output),
+  content: String,
+) -> Reconciliation(output) {
+  case invocation.no_answer(content) {
+    Ok(invocation.Failure(message)) -> Failed(message)
+    Ok(invocation.Unconfirmed(note)) -> Unconfirmed(note)
+    Error(Nil) ->
+      case stored_json.decode(core.definition_output(definition), content) {
+        Ok(output) -> Answered(output)
+        Error(_) -> Unreadable(content)
+      }
+  }
 }
 
 /// Lets the runtime start this tool's body again, up to `max_attempts`

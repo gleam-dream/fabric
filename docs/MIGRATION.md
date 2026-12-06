@@ -20,7 +20,7 @@ Fabric 0.8.0 is a breaking release. Change the dependency to `fabric >= 0.8.0 an
 
 New in 0.8.0 and not breaking: `tool.read` and `tool.read_attempts`. Fabric 0.8.0 depends on the same ranges of llm_wire, http_gun, json_blueprint and sinal as Fabric 0.7.0, so no sibling package moves. Stored records need no migration.
 
-New in 0.8.1 and not breaking: `tool.read_key` and `tool.read_key_of`, the text by which Fabric compares two calls of a read. An application that rebuilt that text from `tool.input_codec` replaces its copy with them; the text is the same.
+New in 0.8.1 and not breaking: `tool.read_key` and `tool.read_key_of`, the text by which Fabric compares two calls of a read. An application that rebuilt that text from `tool.input_codec` replaces its copy with them; the text is the same. Also new: `tool.reconciled`, which reads the content of a `run.Reconciled` action as an output, a failure, an unconfirmed note or none of them (`tool.Reconciliation`), in place of matching `{"error": …}` and `{"unconfirmed": …}` by hand. Neither changes what is stored, so 0.8.0 and 0.8.1 nodes read each other's records.
 
 ### `run.ActionRecord` has a `recalled_from` field
 
