@@ -244,7 +244,8 @@ pub const read_attempts = 3
 /// that call's recorded result, and the body does not run. Arguments are
 /// equal when they decode with the definition's input codec to values that
 /// encode to the same JSON, with every object's keys sorted, so the order
-/// of their keys and their spacing do not matter. This relies on the input
+/// of their keys and their spacing do not matter; `read_key` gives the text
+/// compared. This relies on the input
 /// codec: its encoding must keep every field that changes what the read
 /// returns (an encoding that drops or redacts one makes two different
 /// questions equal, and the second gets the first's answer), and must be the
@@ -282,6 +283,58 @@ pub fn read(
   bind(definition, handler, Explain)
   |> core.reads(core.definition_input(definition))
   |> core.with_replay(read_attempts)
+}
+
+/// The text by which Fabric compares two calls of a read of `definition`
+/// (`read`), for the arguments a call carries: `arguments_json` decoded
+/// with the definition's input codec and encoded again, every object's keys
+/// sorted at every level. A run decides its recalls with this same
+/// function, applied to its stored calls, so for two calls of one tool
+/// bound with `read`:
+///
+/// - equal keys are calls Fabric treats as one read: the later one is
+///   answered from the earlier one's success, and identical calls of one
+///   model turn share one body;
+/// - different keys are calls Fabric runs apart.
+///
+/// `Error(Nil)` when the input codec does not decode the arguments: such a
+/// call has no key. Fabric refuses it before the policy, so it is never a
+/// read. The arguments are read under json_blueprint's default limits, as a
+/// call's arguments are when a reply is admitted.
+///
+/// The key names the question, to compare and to store, and is itself JSON
+/// that the input codec decodes to the same question. It is only as good
+/// as the input codec, as `read` describes, and it is computed with the
+/// codec given here: a key made with another version of the codec names
+/// the question as that version read it.
+///
+/// ```gleam
+/// tool.read_key(balance_definition(), "{ \"day\": 3, \"account\": \"acme\" }")
+/// // Ok("{\"account\":\"acme\",\"day\":3}")
+/// ```
+pub fn read_key(
+  definition: Definition(input, output),
+  arguments_json: String,
+) -> Result(String, Nil) {
+  core.read_key(core.definition_input(definition), arguments_json)
+}
+
+/// `read_key` for a typed input: the key of every call whose arguments
+/// decode to `input`, without writing the JSON first. `read_key` is this
+/// function applied to the decoded arguments, so the two agree for an input
+/// codec that decodes what it encodes.
+///
+/// `Error(Nil)` when the input codec does not encode `input`.
+///
+/// ```gleam
+/// tool.read_key_of(balance_definition(), Query(account: "acme", day: 3))
+/// // Ok("{\"account\":\"acme\",\"day\":3}")
+/// ```
+pub fn read_key_of(
+  definition: Definition(input, output),
+  input: input,
+) -> Result(String, Nil) {
+  core.read_key_of(core.definition_input(definition), input)
 }
 
 /// Binds a typed handler that also receives its invocation's `Settlement` (see

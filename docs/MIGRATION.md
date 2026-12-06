@@ -20,6 +20,8 @@ Fabric 0.8.0 is a breaking release. Change the dependency to `fabric >= 0.8.0 an
 
 New in 0.8.0 and not breaking: `tool.read` and `tool.read_attempts`. Fabric 0.8.0 depends on the same ranges of llm_wire, http_gun, json_blueprint and sinal as Fabric 0.7.0, so no sibling package moves. Stored records need no migration.
 
+New in 0.8.1 and not breaking: `tool.read_key` and `tool.read_key_of`, the text by which Fabric compares two calls of a read. An application that rebuilt that text from `tool.input_codec` replaces its copy with them; the text is the same.
+
 ### `run.ActionRecord` has a `recalled_from` field
 
 **What changed.** `run.ActionRecord` has a new last field, `recalled_from: Option(run.ActionId)`. It names the action of the same run whose body produced this action's result, for a call of a read (`tool.read`) whose body did not run. It is `None` for every other action.
