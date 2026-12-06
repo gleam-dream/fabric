@@ -1,6 +1,7 @@
 //// Decoding of JSON text that Fabric itself encoded from application values
 //// and stored in a run's record: a graph's state and answer, an
-//// activation's input, output and job receipt, a child's input and output.
+//// activation's input, output and job receipt, a child's input and output,
+//// and the output a reconciliation recorded.
 ////
 //// json_blueprint's `codec.decode_json` applies `value.default_limits()`
 //// (1 MiB, depth 128), which guard text from a model, a tool call or a

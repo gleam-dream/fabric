@@ -242,27 +242,36 @@ pub fn replay(tool: Tool(context, call, refusal)) -> Option(Int) {
 }
 
 /// Declares `tool`, bound from a definition with `input` as its input
-/// codec, a read: a call whose arguments equal those of an earlier call
-/// once both are decoded with `input` and encoded again is the same read.
-/// The encoding is made canonical, every object's keys sorted, so that the
-/// key does not depend on the order decoding produced: an object of a
-/// `codec.value()` field decodes through a BEAM map, whose key order for
-/// more than 32 keys follows its hash and may differ between OTP releases.
+/// codec, a read: two calls with equal read keys (`read_key`) are the same
+/// read.
 pub fn reads(
   tool: Tool(context, call, refusal),
   input: Codec(input),
 ) -> Tool(context, call, refusal) {
-  Tool(
-    ..tool,
-    recall: Some(fn(arguments) {
-      use decoded <- result.try(
-        codec.decode_json(input, arguments) |> result.replace_error(Nil),
-      )
-      codec.encode(input, decoded)
-      |> result.replace_error(Nil)
-      |> result.map(fn(encoded) { value.to_string(canonical(encoded)) })
-    }),
-  )
+  Tool(..tool, recall: Some(read_key(input, _)))
+}
+
+/// The key of a read asked `arguments`: they are decoded with `input`, the
+/// read's input codec, and the value is keyed by `read_key_of`. `Error`
+/// when they do not decode. This is the one comparison of two calls of a
+/// read: the controller's recall (`recall_key`) and
+/// `fabric/tool.read_key` both call it.
+pub fn read_key(input: Codec(input), arguments: String) -> Result(String, Nil) {
+  codec.decode_json(input, arguments)
+  |> result.replace_error(Nil)
+  |> result.try(read_key_of(input, _))
+}
+
+/// The key of a read asked `item`: `item` encoded with `input`, as text.
+/// The encoding is made canonical, every object's keys sorted, so that the
+/// key does not depend on the order decoding produced: an object of a
+/// `codec.value()` field decodes through a BEAM map, whose key order for
+/// more than 32 keys follows its hash and may differ between OTP releases.
+/// `Error` when `input` does not encode `item`.
+pub fn read_key_of(input: Codec(input), item: input) -> Result(String, Nil) {
+  codec.encode(input, item)
+  |> result.replace_error(Nil)
+  |> result.map(fn(encoded) { value.to_string(canonical(encoded)) })
 }
 
 /// `item` with the members of every object sorted by key.
