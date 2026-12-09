@@ -80,14 +80,24 @@ writes a CSV file in one call and totals it in the next.
 Each run has its own workspace, keyed by its run id, and its calls take turns
 with it. In Lua, over paths relative to the workspace root:
 
-| Function               | Does                                                                                             |
-| ---------------------- | ------------------------------------------------------------------------------------------------ |
-| `fs.read(path)`        | returns the file's contents                                                                      |
-| `fs.write(path, text)` | creates or replaces the file                                                                     |
-| `fs.delete(path)`      | removes the file                                                                                 |
-| `fs.list([prefix])`    | returns the sorted paths that start with `prefix`, normalized like a path (`./notes` is `notes`) |
-| `fs.exists(path)`      | returns whether the file exists                                                                  |
-| `print(...)`           | writes a line of the result                                                                      |
+| Function                       | Does                                                                                             |
+| ------------------------------ | ------------------------------------------------------------------------------------------------ |
+| `fs.read(path)`                | returns the file's contents                                                                      |
+| `fs.write(path, text)`         | creates or replaces the file                                                                     |
+| `fs.delete(path)`              | removes the file                                                                                 |
+| `fs.list([prefix])`            | returns the sorted paths that start with `prefix`, normalized like a path (`./notes` is `notes`) |
+| `fs.exists(path)`              | returns whether the file exists                                                                  |
+| `fs.read_tree(tree, path)`     | returns a file of another tree, named by the id a result gives, such as a sub-agent's final tree |
+| `fs.list_tree(tree, [prefix])` | lists that tree's paths as `fs.list` does                                                        |
+| `print(...)`                   | writes a line of the result                                                                      |
+
+A run's first call starts from the run's own latest tree. A run with none
+starts from a copy of the run it came from: a sub-agent from its parent's
+latest tree (`tool.Call.parent`), and a run started with `input.with_source`
+from that run's last tree; the result notes the tree it started from. Each run
+then writes only its own copy, so sub-agents working at once never see each
+other's writes. The parent reads a sub-agent's files with `fs.read_tree`, by the
+tree id the sub-agent's result names.
 
 A refused operation (a missing file, a `..` path, a passed limit) raises a Lua
 error naming the reason. The result is what `print` wrote, then the values the
@@ -143,7 +153,9 @@ saved since it started. Under the defaults, ten runs evaluating at once can take
 
 Live workspaces are held by the sandbox process. `fabric_sandbox.release(sandbox, run)`
 drops a run's live workspace once its run has ended; the application calls it,
-because the sandbox does not watch runs.
+because the sandbox does not watch runs. A released sub-agent's final tree stays
+held for its parent, so the parent can still read it with `fs.read_tree`, until
+the parent is released.
 
 A workspace outlives the sandbox process only through the persistence port in
 `fabric_sandbox/persistence`: `save` a tree under its id as an owner's latest,
