@@ -137,8 +137,8 @@ pub fn a_model_that_elides_and_recalls_sees_its_view_test() {
   finish(run) |> should.equal(run.Finished(run.Completed("done")))
 
   let first = receive(seen)
-  let assert [UserMessage(prompt)] = first
-  string.starts_with(prompt, "read a\n\n[status] turn 1 · view ≈")
+  let assert [UserMessage("read a"), UserMessage(status)] = first
+  string.starts_with(status, "[status] turn 1 · view ≈")
   |> should.be_true
 
   let fetched = receive(seen)
@@ -156,19 +156,22 @@ pub fn a_model_that_elides_and_recalls_sees_its_view_test() {
   string.contains(content_of(elided, "c2"), "elided x1.1") |> should.be_true
 
   let recalled = receive(seen)
-  // Nothing before the recall changed: the earlier view is a prefix, but for
-  // the status line its last message carried.
+  // Nothing before the recall changed: the earlier view, every result
+  // included and only its status line left out, is a prefix of the next.
+  let view_of = fn(messages) { list.take(messages, list.length(messages) - 1) }
   list.take(recalled, list.length(elided) - 1)
-  |> should.equal(list.take(elided, list.length(elided) - 1))
+  |> should.equal(view_of(elided))
+  let assert Ok(ToolResultMessage("c2", _)) = list.last(view_of(elided))
   let assert Ok(#(_, body)) =
     string.split_once(content_of(recalled, "c3"), "\n")
-  body |> string.starts_with(secret <> "\n\n[status] turn 4") |> should.be_true
+  body |> should.equal(secret)
 
-  // The status line is on the last message of each request only.
+  // The status line is a user message of its own after the view, in every
+  // request, and no other message carries it.
   list.each([first, fetched, elided, recalled], fn(messages) {
     list.filter(messages, with_status) |> list.length |> should.equal(1)
-    let assert Ok(last) = list.last(messages)
-    with_status(last) |> should.be_true
+    let assert Ok(UserMessage(last)) = list.last(messages)
+    string.starts_with(last, "[status] ") |> should.be_true
   })
 }
 
@@ -220,11 +223,13 @@ pub fn a_custom_status_line_formats_the_meter_test() {
       }),
     ))
   finish(run) |> should.equal(run.Finished(run.Completed("done")))
-  let assert [UserMessage(first)] = receive(seen)
-  first |> should.equal("read a\n\nturn=1 window=100000 in=0")
-  content_of(receive(seen), "c1")
-  |> string.ends_with("\n\nturn=2 window=100000 in=100")
-  |> should.be_true
+  receive(seen)
+  |> should.equal([
+    UserMessage("read a"),
+    UserMessage("turn=1 window=100000 in=0"),
+  ])
+  let assert Ok(UserMessage("turn=2 window=100000 in=100")) =
+    list.last(receive(seen))
 }
 
 pub fn a_status_line_of_nothing_appends_nothing_test() {
@@ -393,4 +398,83 @@ pub fn recovery_restores_the_same_view_test() {
   let assert Ok(snapshot) = fabric.snapshot(run)
   list.length(snapshot.actions) |> should.equal(2)
   restart.remove_dir(dir)
+}
+
+// --- Fabric's elisions ------------------------------------------------------------
+
+fn repeating_tool() -> tool.Tool(Nil) {
+  tool.define(
+    "fetch",
+    "Fetches a document.",
+    {
+      use path <- codec.field("path", codec.string(), get: fn(path) { path })
+      codec.success(path)
+    },
+    codec.string(),
+  )
+  |> tool.bind(fn(_, _, path) { Ok(string.repeat(path, 12_000)) }, fn(_: Nil) {
+    tool.Explain("failed")
+  })
+}
+
+/// A result Fabric elided for the window stays elided after the model has
+/// freed space, until the model recalls it; the recall brings it back once.
+pub fn a_fabric_elision_persists_until_the_model_recalls_it_test() {
+  let seen = process.new_subject()
+  let model =
+    model.new(fn(request: model.Request) {
+      process.send(seen, request.messages)
+      Ok(case results(request.messages) {
+        0 -> calling("c1", "fetch", "{\"path\":\"p\"}")
+        1 -> calling("c2", "fetch", "{\"path\":\"q\"}")
+        2 -> calling("c3", view.elide_tool, "{\"handles\":[\"x1\"]}")
+        3 -> calling("c4", view.recall_tool, "{\"handle\":\"x2.1\"}")
+        _ -> FinalAnswer("done", usage())
+      })
+    })
+  let run =
+    start(support.agent(
+      agent.new("viewer", model, [repeating_tool()], policy.always_allow())
+      |> agent.with_view(5000),
+    ))
+  finish(run) |> should.equal(run.Finished(run.Completed("done")))
+  let _ = receive(seen)
+  let _ = receive(seen)
+  let by_fabric = fn(messages, id) {
+    string.contains(content_of(messages, id), "elided by Fabric")
+  }
+  let overflowed = receive(seen)
+  by_fabric(overflowed, "c2") |> should.be_true
+  string.contains(content_of(overflowed, "c1"), "ppp") |> should.be_true
+  // The model frees space; Fabric's stub stays.
+  let freed = receive(seen)
+  string.contains(content_of(freed, "c1"), "elided;") |> should.be_true
+  by_fabric(freed, "c2") |> should.be_true
+  // The recall brings the content back once, as its own result.
+  let recalled = receive(seen)
+  by_fabric(recalled, "c2") |> should.be_true
+  string.contains(content_of(recalled, "c4"), string.repeat("q", 12_000))
+  |> should.be_true
+  list.count(recalled, fn(message) {
+    case message {
+      ToolResultMessage(_, content) -> string.contains(content, "qqqq")
+      _ -> False
+    }
+  })
+  |> should.equal(1)
+}
+
+/// A view edit is settled by the controller when the policy allows it: it
+/// is never dispatched to a task, so it can never be uncertain, and an
+/// approved one is settled in the step that approves it.
+pub fn view_edits_are_settled_without_a_task_test() {
+  let seen = process.new_subject()
+  let run =
+    start(support.agent(view_agent(eliding_model(seen), policy.always_allow())))
+  finish(run) |> should.equal(run.Finished(run.Completed("done")))
+  let assert Ok(snapshot) = fabric.snapshot(run)
+  let assert [_, elide, recall] = snapshot.actions
+  elide.state |> should.equal(run.Succeeded("\"\""))
+  recall.state |> should.equal(run.Succeeded("\"\""))
+  elide.replays |> should.equal(0)
 }

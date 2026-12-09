@@ -40,6 +40,7 @@ fn state(phase: agent.Phase) -> agent.State {
     correlation.from_key("stats-agent"),
     "stats-agent",
     True,
+    [],
   )
 }
 

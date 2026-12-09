@@ -6,8 +6,15 @@
 //// succeeded (`applied`), in transcript order, computes each edit's result
 //// from the record, labels every result with its handle and approximate
 //// size, and elides the newest results when the view would exceed the
-//// window. Nothing it computes is recorded: a recovered run derives the same
-//// view from the same record.
+//// window. Those elisions are Fabric's edits: the controller records them
+//// (`Built.elided`), and every later view applies them like the model's
+//// own, so a result Fabric elided stays a stub until the model recalls it.
+//// Everything else it computes is derived: a recovered run derives the
+//// same view from the same record.
+////
+//// A condensation removes its exchanges from the view, and the condense
+//// call's own result holds the summary, so the view never gains a message
+//// the model or the record did not make.
 ////
 //// An edit in exchange `n` sees exactly the exchanges before `n`, the ones
 //// that existed when the model made it, so its result never changes and the
@@ -36,25 +43,30 @@ pub type Setting {
 }
 
 /// The messages the model receives and their approximate size in tokens,
-/// `reserved` included.
+/// `reserved` included. `elided` names the results Fabric elided for the
+/// window in this view, newest first, which earlier views had not: the
+/// caller records them, and passes them back as `by_fabric` from then on.
 pub type Built {
-  Built(messages: List(Message), tokens: Int)
+  Built(messages: List(Message), tokens: Int, elided: List(String))
 }
 
 /// The view of `messages` within `window` tokens, of which `reserved` (the
 /// system prompt and tool declarations) are taken. `applied` names the view
 /// edits whose action succeeded, by exchange number and call id; any other
-/// view call shows its recorded result. `Error(tokens)` when the view does
-/// not fit even with every result elided.
+/// view call shows its recorded result. `by_fabric` names the results
+/// Fabric elided for the window in earlier views, which stay elided.
+/// `Error(tokens)` when the view does not fit even with every result
+/// elided.
 pub fn build(
   messages: List(Message),
   applied: Set(#(Int, String)),
+  by_fabric by_fabric: List(String),
   reserved reserved: Int,
   window window: Int,
 ) -> Result(Built, Int) {
   let items = parse(messages)
   let state = apply_edits(items, applied)
-  fit(items, state, reserved, window)
+  fit(items, state, set.from_list(by_fabric), reserved, window)
 }
 
 /// The approximate size of `messages`, in tokens.
@@ -135,9 +147,10 @@ fn note_codec() -> Codec(Note) {
   codec.success(Note(text))
 }
 
-/// The four view tools. Their handlers do nothing: the view computes each
-/// edit's result from the record. They are replayable, since they have no
-/// effect.
+/// The four view tools. The controller settles a call of one itself
+/// (`controller.admitted`), so their handlers never run, and the view
+/// computes each edit's result from the record. They are bound like any
+/// tool so that the model is offered them and the policy sees them.
 pub fn tools() -> List(Tool(context)) {
   [
     view_tool(tool.define(
@@ -148,7 +161,7 @@ pub fn tools() -> List(Tool(context)) {
     )),
     view_tool(tool.define(
       public.condense_tool,
-      "Replaces a contiguous range of earlier exchanges, from and to included, with a summary you write. User messages cannot be condensed. The record keeps the exchanges, and view_recall brings back any result inside them.",
+      "Removes a contiguous range of earlier exchanges, from and to included, from your view; the summary you write stays as this call's result. User messages cannot be condensed. The record keeps the exchanges, and view_recall brings back any result inside them.",
       condense_codec(),
       codec.string(),
     )),
@@ -263,8 +276,12 @@ fn numbers(from: Int, to: Int) -> List(Int) {
   }
 }
 
+/// A range of exchanges, `x1–x3`, or `x2` for one.
 fn span(from: Int, to: Int) -> String {
-  exchange_handle(from) <> "–" <> exchange_handle(to)
+  case from == to {
+    True -> exchange_handle(from)
+    False -> exchange_handle(from) <> "–" <> exchange_handle(to)
+  }
 }
 
 // --- edits ---------------------------------------------------------------------
@@ -495,7 +512,7 @@ fn condense(state: State, current: Int, edit: Condense) -> #(State, String) {
         })
       #(
         State(..state, condensed: [#(from, to, edit.summary), ..kept]),
-        "condensed " <> span(from, to),
+        "[" <> span(from, to) <> " condensed] " <> edit.summary,
       )
     }
   }
@@ -525,7 +542,7 @@ fn recall(state: State, current: Int, text: String) -> String {
 // --- rendering -----------------------------------------------------------------
 
 /// How a result appears: as the model first saw it, elided by the model, or
-/// elided by Fabric for the window.
+/// elided by Fabric for the window, in this view or an earlier one.
 type Shown {
   Whole
   ElidedByModel
@@ -541,36 +558,38 @@ fn render(
   list.flat_map(items, fn(item) {
     case item {
       Loose(message) -> [message]
+      // A condensed exchange leaves the view; its summary is the result
+      // of the condense call that made it.
       Exchange(number, turn, results) ->
-        case list.find(state.condensed, fn(range) { range.0 == number }) {
-          Ok(#(from, to, summary)) -> [
-            UserMessage("[" <> span(from, to) <> " condensed] " <> summary),
+        case condensed_into(state, number) {
+          Ok(_) -> []
+          Error(Nil) -> [
+            AssistantMessage(turn),
+            ..list.map(results, fn(entry) {
+              ToolResultMessage(
+                entry.call_id,
+                show(
+                  state,
+                  number,
+                  turn,
+                  entry,
+                  shown(state, forced, result_handle(number, entry.index)),
+                  window,
+                ),
+              )
+            })
           ]
-          Error(Nil) ->
-            case condensed_into(state, number) {
-              Ok(_) -> []
-              Error(Nil) -> [
-                AssistantMessage(turn),
-                ..list.map(results, fn(entry) {
-                  let handle = result_handle(number, entry.index)
-                  let shown = case
-                    set.contains(forced, handle),
-                    set.contains(state.elided, handle)
-                  {
-                    True, _ -> ElidedForWindow
-                    False, True -> ElidedByModel
-                    False, False -> Whole
-                  }
-                  ToolResultMessage(
-                    entry.call_id,
-                    show(state, number, turn, entry, shown, window),
-                  )
-                })
-              ]
-            }
         }
     }
   })
+}
+
+fn shown(state: State, forced: Set(String), handle: String) -> Shown {
+  case set.contains(forced, handle), set.contains(state.elided, handle) {
+    True, _ -> ElidedForWindow
+    False, True -> ElidedByModel
+    False, False -> Whole
+  }
 }
 
 fn content(state: State, number: Int, entry: Entry) -> String {
@@ -634,50 +653,74 @@ fn show(
   }
 }
 
-/// Elides the newest results the model has not elided, one at a time,
-/// until the view fits the window.
+/// Applies Fabric's earlier elisions (`by_fabric`), then elides the newest
+/// results not yet elided, one at a time, until the view fits the window.
+/// A result whose stub is no smaller than it is never elided. Each
+/// result's size is computed once: eliding one changes only its own
+/// message, so the view is rendered twice, before and after.
 fn fit(
   items: List(Item),
   state: State,
+  by_fabric: Set(String),
   reserved: Int,
   window: Int,
 ) -> Result(Built, Int) {
-  let size = fn(forced) {
-    let messages = render(items, state, window, forced)
-    #(messages, reserved + estimate(messages))
-  }
+  // Fabric's earlier elisions of results that a condensation has since
+  // removed are kept: they change nothing while the range stays condensed.
+  let base = render(items, state, window, by_fabric)
+  let tokens = reserved + estimate(base)
   let candidates =
     items
     |> list.reverse
     |> list.flat_map(fn(item) {
       case item {
-        Exchange(number, _, results) ->
+        Exchange(number, turn, results) ->
           case condensed_into(state, number) {
             Ok(_) -> []
             Error(Nil) ->
               results
               |> list.reverse
-              |> list.map(fn(entry) { result_handle(number, entry.index) })
-              |> list.filter(fn(handle) { !set.contains(state.elided, handle) })
+              |> list.filter_map(fn(entry) {
+                let handle = result_handle(number, entry.index)
+                case shown(state, by_fabric, handle) {
+                  Whole -> {
+                    let size = fn(shown) {
+                      tokens_of(show(state, number, turn, entry, shown, window))
+                    }
+                    case size(Whole) - size(ElidedForWindow) {
+                      saved if saved > 0 -> Ok(#(handle, saved))
+                      _ -> Error(Nil)
+                    }
+                  }
+                  ElidedByModel | ElidedForWindow -> Error(Nil)
+                }
+              })
           }
         Loose(_) -> []
       }
     })
-  fit_loop(size, set.new(), candidates, window)
+  case fit_loop(tokens, candidates, window, []) {
+    Error(tokens) -> Error(tokens)
+    Ok(#(_, [])) -> Ok(Built(base, tokens, []))
+    Ok(#(tokens, elided)) -> {
+      let forced = list.fold(elided, by_fabric, set.insert)
+      Ok(Built(render(items, state, window, forced), tokens, elided))
+    }
+  }
 }
 
+/// The candidates elided, newest first, until `tokens` fits the window.
 fn fit_loop(
-  size: fn(Set(String)) -> #(List(Message), Int),
-  forced: Set(String),
-  candidates: List(String),
+  tokens: Int,
+  candidates: List(#(String, Int)),
   window: Int,
-) -> Result(Built, Int) {
-  let #(messages, tokens) = size(forced)
+  elided: List(String),
+) -> Result(#(Int, List(String)), Int) {
   case tokens <= window, candidates {
-    True, _ -> Ok(Built(messages, tokens))
+    True, _ -> Ok(#(tokens, list.reverse(elided)))
     False, [] -> Error(tokens)
-    False, [next, ..rest] ->
-      fit_loop(size, set.insert(forced, next), rest, window)
+    False, [#(handle, saved), ..rest] ->
+      fit_loop(tokens - saved, rest, window, [handle, ..elided])
   }
 }
 

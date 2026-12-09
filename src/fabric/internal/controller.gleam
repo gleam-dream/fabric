@@ -246,6 +246,11 @@ pub type State {
     /// (`ancestry.resolve_root`); it stays `False` when an ancestor cannot be
     /// read, with the topmost readable ancestor as its root.
     root_exact: Bool,
+    /// The results Fabric elided from the view of an agent with a view
+    /// (`agent.with_view`) because it would exceed the window, by handle,
+    /// in the order Fabric elided them: Fabric's view edits, which stay applied as the model's
+    /// do. Empty for an agent without a view.
+    view_elided: List(String),
   )
 }
 
@@ -430,6 +435,7 @@ pub fn start_with_input(
       correlation:,
       root:,
       root_exact: True,
+      view_elided: [],
     )
   call_model(env, state)
 }
@@ -1769,9 +1775,10 @@ fn decide_policy(
   })
 }
 
-/// The record of a gated call. An allowed tool is queued for the executor;
-/// an allowed delegation is committed running with its child run id, and
-/// the runner starts the child after the commit.
+/// The record of a gated call. An allowed view edit is settled at once, an
+/// allowed tool is queued for the executor, and an allowed delegation is
+/// committed running with its child run id; the runner starts the child
+/// after the commit.
 fn admitted(
   env: Env(context),
   state: State,
@@ -1792,6 +1799,14 @@ fn admitted(
       record(run.AwaitingApproval(requirement, issued + 1, deadline(env)))
     Decided(policy.Allow) ->
       case registry.is_delegation(env.registry, call.name) {
+        // A view edit changes only the view, which is computed from the
+        // record: it is settled here, never dispatched, so it is never
+        // uncertain (ADR 0033).
+        False if env.view != None ->
+          case view.is_view_tool(call.name) {
+            True -> record(run.Succeeded(view_edit_output))
+            False -> read_admitted(env, record(run.Queued), others)
+          }
         False -> read_admitted(env, record(run.Queued), others)
         True ->
           ActionRecord(
@@ -1801,6 +1816,10 @@ fn admitted(
       }
   }
 }
+
+/// The output recorded for a view edit: the empty string its tool's
+/// handler would return. The view computes the result the model sees.
+const view_edit_output = "\"\""
 
 /// An allowed call of a read (`tool.read`), queued as `queued`, among the
 /// run's `others`: answered with the result of an earlier identical read
@@ -2142,6 +2161,7 @@ fn call_model(env: Env(context), state: State) -> #(State, List(Effect)) {
                 state.initial_message_count,
                 state.history,
               ),
+              by_fabric: state.view_elided,
               reserved: reserved(env, tools),
               window: setting.window,
             )
@@ -2155,13 +2175,23 @@ fn call_model(env: Env(context), state: State) -> #(State, List(Effect)) {
                   usage: state.usage,
                   replies: state.replies,
                 )
-              #(State(..state, turns_used: turn, phase: AwaitingModel(turn)), [
-                CallModel(
-                  turn,
-                  model.Request(..request, messages: built.messages),
-                  Some(meter),
+              // Fabric's elisions are recorded with the turn, so the next
+              // view keeps them until the model recalls the content.
+              #(
+                State(
+                  ..state,
+                  turns_used: turn,
+                  phase: AwaitingModel(turn),
+                  view_elided: list.append(state.view_elided, built.elided),
                 ),
-              ])
+                [
+                  CallModel(
+                    turn,
+                    model.Request(..request, messages: built.messages),
+                    Some(meter),
+                  ),
+                ],
+              )
             }
             // Eliding every result is not enough: the run ends as the
             // provider's refusal of an oversized request would end it,
@@ -2664,6 +2694,7 @@ pub fn never_started(
     correlation: parent.correlation,
     root: parent.root,
     root_exact: parent.root_exact,
+    view_elided: [],
   )
 }
 

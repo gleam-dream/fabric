@@ -537,17 +537,27 @@ pub fn with_answer_attempts(
 /// whole transcript, within a model window of `window` tokens (see
 /// `fabric/view`). The model is offered four view tools beside the agent's
 /// own (`view.elide_tool`, `view.condense_tool`, `view.recall_tool`,
-/// `view.note_tool`), which pass the policy like any tool; a tool of the
-/// agent's own with one of those names is refused as `DuplicateToolName`.
-/// The record keeps every message whatever the view shows, and a recovered
-/// run derives the same view from it.
+/// `view.note_tool`); a tool of the agent's own with one of those names is
+/// refused as `DuplicateToolName`. A view edit passes the policy like any
+/// tool call, so a policy that denies or asks approval for unknown tools
+/// does so for these too, and each reply that edits the view costs a model
+/// turn of `with_max_turns`. An allowed edit is settled at once and never
+/// runs a task. The record keeps every message whatever the view shows, and
+/// a recovered run derives the same view from it.
 ///
 /// When the view would exceed `window`, Fabric elides the newest results,
-/// with a stub that says so, until it fits; when eliding every result is
-/// not enough, the run ends with `run.Failed(run.ModelFailed(error))` of
-/// kind `model.Rejected`, as when a provider refuses an oversized request,
-/// without calling the model. Sizes are estimates, a quarter of a token per
-/// byte, so leave headroom below the provider's real limit.
+/// with a stub that says so, until it fits. Those elisions are recorded:
+/// a result Fabric elided stays elided until the model recalls it. When
+/// eliding every result is not enough, the run ends with
+/// `run.Failed(run.ModelFailed(error))` of kind `model.Rejected`, as when a
+/// provider refuses an oversized request, without calling the model.
+///
+/// `window` bounds the input Fabric sends: the system prompt, the tool
+/// declarations and the view. It reserves nothing for the reply or for the
+/// status line, so set it below the provider's context window by at least
+/// the output cap (`model.Request` `max_output_tokens`) and a status line.
+/// Sizes are estimates, a quarter of a token per byte, so leave headroom
+/// for that too.
 ///
 /// Every request then ends with a status line (`with_status_line`,
 /// `view.default_status_line` otherwise). `build` refuses a window below 1
@@ -559,9 +569,11 @@ pub fn with_view(
   Spec(..spec, view_window: Some(window))
 }
 
-/// Formats the status line appended to the last message of each request of
-/// an agent with a view (`with_view`), from the run's `view.Meter`. The line
-/// is never recorded and never enters the view. A formatter that returns
+/// Formats the status line of each request of an agent with a view
+/// (`with_view`), from the run's `view.Meter`: a user message of its own
+/// after the view, so that every message before it stays the same from one
+/// request to the next. The line is never recorded and never enters the
+/// view. A formatter that returns
 /// `""` appends nothing. One that crashes fails the model call as a
 /// crashing model does (`model.Crashed`, not retried). `build` refuses a
 /// status line without a view (`StatusLineWithoutView`).

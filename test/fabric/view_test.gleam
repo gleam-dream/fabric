@@ -43,7 +43,13 @@ fn view(
   applied: List(#(Int, String)),
 ) -> List(Message) {
   let assert Ok(Built(messages:, ..)) =
-    view.build(messages, set.from_list(applied), reserved: 0, window: big)
+    view.build(
+      messages,
+      set.from_list(applied),
+      by_fabric: [],
+      reserved: 0,
+      window: big,
+    )
   messages
 }
 
@@ -192,15 +198,16 @@ pub fn a_condensation_replaces_whole_exchanges_with_a_summary_test() {
       ),
     ])
   let shown = view(messages, [#(4, "e")])
+  // The condensed exchanges leave the view, and the summary is the condense
+  // call's result: no message stands in for them.
   let assert [
     UserMessage("task"),
-    UserMessage("[x1–x2 condensed] read alpha and beta"),
     AssistantMessage(_),
     ToolResultMessage("c", _),
     AssistantMessage(_),
     ToolResultMessage("e", done),
   ] = shown
-  body(done) |> should.equal("condensed x1–x2")
+  body(done) |> should.equal("[x1–x2 condensed] read alpha and beta")
   paired(shown) |> should.be_true
 }
 
@@ -223,10 +230,10 @@ pub fn a_wider_condensation_replaces_the_one_inside_it_test() {
   let shown = view(messages, [#(3, "e"), #(4, "f")])
   let assert [
     UserMessage("task"),
-    UserMessage("[x1–x3 condensed] second"),
     AssistantMessage(_),
-    ToolResultMessage("f", _),
+    ToolResultMessage("f", done),
   ] = shown
+  body(done) |> should.equal("[x1–x3 condensed] second")
 }
 
 /// Recall returns the exact recorded content as its own result, at the end of
@@ -380,8 +387,9 @@ pub fn the_newest_results_are_elided_when_the_view_overflows_test() {
   let large = string.repeat("x", 400)
   let messages =
     transcript([read("a", "small"), read("b", large), read("c", large)])
-  let assert Ok(Built(messages: shown, tokens:)) =
-    view.build(messages, set.new(), reserved: 10, window: 200)
+  let assert Ok(Built(messages: shown, tokens:, elided:)) =
+    view.build(messages, set.new(), by_fabric: [], reserved: 10, window: 200)
+  elided |> should.equal(["x3.1"])
   { tokens <= 200 } |> should.be_true
   string.contains(
     result_of(shown, "c"),
@@ -395,10 +403,60 @@ pub fn the_newest_results_are_elided_when_the_view_overflows_test() {
   view(messages, []) |> result_of("c") |> body |> should.equal(large)
 }
 
+/// A result Fabric elided stays elided in every later view, even once the
+/// window has room, until the model recalls it; a recall returns it once,
+/// as the recall's result, and the stub stays.
+pub fn fabric_elisions_persist_until_recalled_test() {
+  let large = string.repeat("x", 400)
+  let messages = transcript([read("a", "small"), read("b", large)])
+  let assert Ok(Built(elided: ["x2.1"], ..)) =
+    view.build(messages, set.new(), by_fabric: [], reserved: 0, window: 80)
+  let later =
+    list.append(messages, edit("n", public.note_tool, "{\"text\":\"room\"}"))
+  let assert Ok(Built(messages: shown, elided: [], ..)) =
+    view.build(
+      later,
+      set.from_list([#(3, "n")]),
+      by_fabric: ["x2.1"],
+      reserved: 0,
+      window: big,
+    )
+  string.contains(result_of(shown, "b"), "elided by Fabric") |> should.be_true
+  let recalled =
+    list.append(later, edit("r", public.recall_tool, "{\"handle\":\"x2.1\"}"))
+  let assert Ok(Built(messages: shown, elided: [], ..)) =
+    view.build(
+      recalled,
+      set.from_list([#(3, "n"), #(4, "r")]),
+      by_fabric: ["x2.1"],
+      reserved: 0,
+      window: big,
+    )
+  result_of(shown, "r") |> body |> should.equal(large)
+  string.contains(result_of(shown, "b"), "elided by Fabric") |> should.be_true
+  list.count(shown, fn(message) {
+    case message {
+      ToolResultMessage(_, content) -> string.contains(content, large)
+      _ -> False
+    }
+  })
+  |> should.equal(1)
+}
+
+/// A result whose stub would be no smaller than it is never elided for the
+/// window.
+pub fn a_result_smaller_than_its_stub_is_not_elided_test() {
+  let large = string.repeat("x", 400)
+  let messages = transcript([read("a", large), read("b", "tiny")])
+  let assert Ok(Built(messages: shown, elided: ["x1.1"], ..)) =
+    view.build(messages, set.new(), by_fabric: [], reserved: 0, window: 80)
+  result_of(shown, "b") |> body |> should.equal("tiny")
+}
+
 pub fn a_view_that_cannot_fit_is_refused_test() {
   let messages = transcript([read("a", "small")])
   let assert Error(tokens) =
-    view.build(messages, set.new(), reserved: 500, window: 200)
+    view.build(messages, set.new(), by_fabric: [], reserved: 500, window: 200)
   { tokens > 200 } |> should.be_true
 }
 

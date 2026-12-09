@@ -942,6 +942,7 @@ pub fn cancelling_a_record_a_lost_runner_left_stopping_ends_it_test() {
       correlation: correlation.from_key("run-stopping"),
       root: "run-stopping",
       root_exact: True,
+      view_elided: [],
     )
   let assert Ok(1) =
     store_core.insert(

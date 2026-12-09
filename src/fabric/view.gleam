@@ -7,8 +7,8 @@
 ////
 //// - `view_elide` empties exchanges (`x3`) or single results (`x3.1`); each
 ////   keeps its call and shows a stub that says how to recall it.
-//// - `view_condense` replaces a contiguous range of whole exchanges with a
-////   summary the model writes.
+//// - `view_condense` removes a contiguous range of whole exchanges from the
+////   view; the summary the model writes is the condense call's result.
 //// - `view_recall` returns one result's exact recorded content as its own
 ////   result, at the end of the view, so nothing earlier changes.
 //// - `view_note` keeps text of the model's own as a result.
@@ -23,15 +23,17 @@
 //// these names.
 ////
 //// When the view would exceed the window, Fabric elides the newest results
-//// with a stub that says so, recomputed on every turn and never recorded.
+//// with a stub that says so. Fabric's elisions are recorded with the turn
+//// and stay, like the model's, until the model recalls the content.
 //// When that is not enough, the run ends as a model call the provider
 //// rejected (`model.Rejected`) would, before any call is made.
 ////
 //// Every request of an agent with a view ends with a status line: facts
 //// about the run's standing, formatted from a `Meter` by the agent's
 //// formatter (`agent.with_status_line`, `default_status_line` otherwise).
-//// The line is appended to the request's last message only and never enters
-//// the record or the view.
+//// The line is a user message of its own after the view, in the request
+//// only: it never enters the record or the view, and no message before it
+//// changes for it.
 
 import fabric/run
 import gleam/float

@@ -2529,10 +2529,10 @@ fn call_model(
   }
 }
 
-/// `request` with the status line `format` makes of `status` appended to
-/// its last message: a tool result or a user message gains it after a blank
-/// line, and any other last message is followed by a user message holding
-/// it. A formatter that prints nothing appends nothing. It runs in the model
+/// `request` with the status line `format` makes of `status` appended as a
+/// user message of its own after the last message, so that no message the
+/// view holds changes and the cached prefix covers every one of them. A
+/// formatter that prints nothing appends nothing. It runs in the model
 /// call's task, so a formatter that crashes fails the call as a crashing
 /// model does.
 fn with_status_line(
@@ -2547,16 +2547,7 @@ fn with_status_line(
         line ->
           model.Request(
             ..request,
-            messages: case list.reverse(request.messages) {
-              [model.ToolResultMessage(id, content), ..rest] ->
-                list.reverse([
-                  model.ToolResultMessage(id, content <> "\n\n" <> line),
-                  ..rest
-                ])
-              [model.UserMessage(text), ..rest] ->
-                list.reverse([model.UserMessage(text <> "\n\n" <> line), ..rest])
-              _ -> list.append(request.messages, [model.UserMessage(line)])
-            },
+            messages: list.append(request.messages, [model.UserMessage(line)]),
           )
       }
     _, _ -> request

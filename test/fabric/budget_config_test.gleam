@@ -41,6 +41,7 @@ fn agent_root() {
     correlation.from_key("root"),
     "root",
     True,
+    [],
   )
 }
 

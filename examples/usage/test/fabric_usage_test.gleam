@@ -228,7 +228,7 @@ pub fn a_wrapped_model_sends_the_changed_request_test() {
 
 pub fn a_model_with_a_view_sees_its_edits_while_the_record_keeps_all_test() {
   let seen = managed_view.read_note_and_elide()
-  seen.recorded |> should.equal([managed_view.page(), "", ""])
+  seen.recorded |> should.equal([managed_view.page(), "(empty)", "(empty)"])
   let assert [page, note, elided] = seen.last_request
   string.ends_with(
     page,
@@ -236,6 +236,5 @@ pub fn a_model_with_a_view_sees_its_edits_while_the_record_keeps_all_test() {
   )
   |> should.be_true
   string.ends_with(note, "\nThe page repeats itself.") |> should.be_true
-  string.contains(elided, "\nelided x1\n\n[status] turn 4 · view ≈")
-  |> should.be_true
+  string.ends_with(elided, "\nelided x1") |> should.be_true
 }
