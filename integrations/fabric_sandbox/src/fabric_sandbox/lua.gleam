@@ -84,11 +84,16 @@ pub fn heap_bytes(bounds: Bounds) -> Int {
   bounds.heap_bytes
 }
 
-/// The longest string that `string.rep` or `table.concat` builds, in bytes:
-/// a quarter of the heap bound. The heap bound is checked only when the
-/// process collects garbage, so one call that builds a huge string at once
-/// would pass it before the check; these two refuse such a string before
-/// building it instead, with a Lua error.
+/// The longest string that one library call builds at once, in bytes: a
+/// quarter of the heap bound. The heap bound is checked only when the
+/// process collects garbage, so one call that builds a huge string in a
+/// single allocation would pass it before the check. `string.rep`,
+/// `table.concat`, `string.gsub`, `string.format` and `os.date` can each
+/// build a string many times longer than their arguments; they refuse such
+/// a string before building it instead, with a Lua error. `print` builds
+/// only the output it keeps. `..` joins two strings, so its result is at
+/// most twice the longest string the heap bound let live; that bound is
+/// left to collection.
 pub fn string_bytes(bounds: Bounds) -> Int {
   bounds.heap_bytes / 4
 }
@@ -175,8 +180,8 @@ fn exists(ws: Workspace, path_bytes: BitArray) -> Bool {
   }
 }
 
-/// Lua run before the model's code, with `cap` the longest string
-/// `string.rep` and `table.concat` build.
+/// Lua run before the model's code, with `cap` the longest string one
+/// library call builds (`string_bytes`).
 ///
 /// Luerl 1.5.1 leaves `string.gmatch` a stub that always fails; this one
 /// follows Lua 5.4's: a leading `^` is an ordinary character, not an
@@ -185,10 +190,12 @@ fn exists(ws: Workspace, path_bytes: BitArray) -> Bool {
 /// pattern that is neither a string nor a number is a `string expected`
 /// error. Drop it once a Luerl release implements `gmatch`.
 ///
-/// `string.rep` and `table.concat` build their whole result in one
-/// allocation, which the heap bound sees only at the next garbage
-/// collection; the wrappers count the result's bytes first and refuse one
-/// longer than `cap`.
+/// `string.rep`, `table.concat`, `string.gsub`, `string.format` and
+/// `os.date` build their whole result in one allocation, which the heap
+/// bound sees only at the next garbage collection; the wrappers bound the
+/// result's bytes first and refuse one longer than `cap`. Each bound reads
+/// what Luerl's own function reads: `table.concat` reads its table raw, as
+/// Luerl does.
 fn prelude(cap: Int) -> String {
   "local cap = " <> int.to_string(cap) <> "\n" <> prelude_body
 }
@@ -198,6 +205,9 @@ const prelude_body =
 do
   local find, sub, unpack = string.find, string.sub, table.unpack
   local rep, concat = string.rep, table.concat
+  local gsub, format, pack = string.gsub, string.format, table.pack
+  local date = os.date
+  local rawlen, rawget = rawlen, rawget
   local type, tostring, tonumber, error = type, tostring, tonumber, error
   local tointeger = math.tointeger
 
@@ -224,14 +234,16 @@ do
     return rep(s, n, sep)
   end
 
+  -- Luerl's concat reads the table raw, ignoring __len and __index, so the
+  -- count reads it raw too.
   table.concat = function(t, sep, i, j)
     if type(t) == 'table' then
       local between = sep == nil and 0 or length(sep)
-      local first, last = tonumber(i or 1), tonumber(j or #t)
+      local first, last = tonumber(i or 1), tonumber(j or rawlen(t))
       if between and first and last then
         local bytes = 0
         for k = first, last do
-          local size = length(t[k])
+          local size = length(rawget(t, k))
           if size == nil then break end
           bytes = bytes + size + (k > first and between or 0)
           if bytes > cap then refuse('table.concat', 'more than ' .. cap) end
@@ -239,6 +251,83 @@ do
       end
     end
     return concat(t, sep, i, j)
+  end
+
+  -- Luerl's gsub refuses an explicit nil count.
+  local function substitute(s, pattern, repl, n)
+    if n == nil then return gsub(s, pattern, repl) end
+    return gsub(s, pattern, repl, n)
+  end
+
+  -- The result is the subject's unreplaced bytes and each replacement, so
+  -- the subject's length plus every replacement's bounds it. A function or
+  -- table replacement is counted as it answers; a string one is counted
+  -- once the matches are known: its literal bytes for each match, and the
+  -- subject's length for each capture it names, since the captures of
+  -- distinct matches never overlap.
+  string.gsub = function(s, pattern, repl, n)
+    local subject = length(s)
+    if subject == nil then return substitute(s, pattern, repl, n) end
+    local kind = type(repl)
+    if kind == 'string' or kind == 'number' then
+      local text = tostring(repl)
+      local _, matches = substitute(s, pattern, function() end, n)
+      local captures, at = 0, find(text, '%%%d')
+      while at do
+        captures = captures + 1
+        at = find(text, '%%%d', at + 2)
+      end
+      local bytes = subject + matches * #text + captures * subject
+      if bytes > cap then refuse('string.gsub', 'up to ' .. bytes) end
+      return substitute(s, pattern, repl, n)
+    end
+    if kind ~= 'function' and kind ~= 'table' then
+      return substitute(s, pattern, repl, n)
+    end
+    local answer = repl
+    if kind == 'table' then answer = function(key) return repl[key] end end
+    local bytes = subject
+    local counted = function(...)
+      local value = answer(...)
+      local size = length(value)
+      if size and value then
+        bytes = bytes + size
+        if bytes > cap then refuse('string.gsub', 'more than ' .. cap) end
+      end
+      return value
+    end
+    return substitute(s, pattern, counted, n)
+  end
+
+  -- string.format passes each string argument of %s through whole, so the
+  -- format's length plus every string argument's bounds the bytes that
+  -- arrive as binaries; numbers and padding are built as lists, which the
+  -- heap bound sees. A table argument is formatted by its __tostring,
+  -- called once here so that its string is counted too.
+  string.format = function(fmt, ...)
+    local bytes = length(fmt)
+    if bytes == nil then return format(fmt, ...) end
+    local args = pack(...)
+    for k = 1, args.n do
+      local value = args[k]
+      if type(value) == 'table' then
+        value = tostring(value)
+        args[k] = value
+      end
+      if type(value) == 'string' then
+        bytes = bytes + #value
+        if bytes > cap then refuse('string.format', 'more than ' .. cap) end
+      end
+    end
+    return format(fmt, unpack(args, 1, args.n))
+  end
+
+  -- os.date replaces each two-byte directive with up to 24 bytes (%c).
+  os.date = function(fmt, ...)
+    if type(fmt) == 'string' and #fmt * 12 > cap then
+      refuse('os.date', 'up to ' .. #fmt * 12)
+    end
+    return date(fmt, ...)
   end
 
   local function text(value, n)

@@ -35,11 +35,18 @@ its view and a safe place to compute.
   code allocates in small steps and is killed near the bound. One call that
   builds a large string in one allocation would pass it first, by as much as
   it asks for: `string.rep` of a 1 MB string 1,500 times reached 1.65 GB
-  under a 400 MB bound. So `string.rep` and `table.concat` count the bytes of
-  their result before building it and raise a Lua error past a cap of a
-  quarter of the heap bound. Other operations rely on collection alone: `..`
-  builds a string as long as its two operands in one allocation, so repeated
-  doubling can end near twice the bound before it is killed.
+  under a 400 MB bound. So every library call that can build a string many
+  times longer than its arguments bounds its result before building it and
+  raises a Lua error past a cap of a quarter of the heap bound: `string.rep`,
+  `table.concat` (counting the table raw, as Luerl's concat reads it),
+  `string.gsub` (counting each replacement a function or table answers, and
+  the matches times a string replacement), `string.format` (counting each
+  string argument) and `os.date`. `print` builds only the output it keeps.
+  Operations whose result is at most about as long as their input, such as
+  `string.upper` or `string.reverse`, or that build lists the heap bound
+  sees, rely on collection, as does `..`: it builds a string as long as its
+  two operands in one allocation, so repeated doubling can end near twice
+  the bound before it is killed.
 - Luerl 1.5.1, the latest release, leaves `string.gmatch` a stub that always
   fails, though its main branch implements it. The package installs a Lua
   `gmatch` before the model's code runs and tests it, with the standard

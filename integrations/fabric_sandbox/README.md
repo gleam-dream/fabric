@@ -125,9 +125,12 @@ Output past the first bound is cut, and the whole output is written to
 whose output fits removes it. Output is kept
 up to the file bound. The heap bound counts the binaries the process references,
 so file contents count against it. The BEAM checks it when the process collects
-garbage, so `string.rep` and `table.concat`, which build their whole result at
-once, refuse a result longer than a quarter of the heap bound with a Lua error
-before building it (`lua.string_bytes`).
+garbage, so the library calls that can build a string many times longer than
+their arguments in one allocation (`string.rep`, `table.concat`, `string.gsub`,
+`string.format` and `os.date`) refuse a result longer than a quarter of the heap
+bound with a Lua error before building it (`lua.string_bytes`), and `print`
+builds only the output it keeps. `..` joins two strings and relies on
+collection.
 
 Size the node's memory for the sum of three things: the runs calling `lua` at
 once (one run's calls take turns) times the heap bound, up to twice that for code

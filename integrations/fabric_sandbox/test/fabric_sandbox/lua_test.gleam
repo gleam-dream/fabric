@@ -379,6 +379,97 @@ pub fn table_concat_past_the_cap_is_refused_test() {
     == "abc\n"
 }
 
+/// The count reads the table raw, as Luerl's concat does: a `__len` that
+/// hides the elements does not hide their bytes.
+pub fn table_concat_counts_the_raw_table_test() {
+  assert bounded_output(
+      "local s = string.rep('x', 1000000)
+       local t = setmetatable({s, s, s, s, s, s}, {__len = function() return 0 end})
+       return #table.concat(t)",
+    )
+    == "error: table.concat would build a string of more than 5000000 bytes; one string holds at most 5000000 bytes"
+  // An __index that answers for missing elements adds nothing to count.
+  assert bounded_output(
+      "local s = string.rep('x', 1000000)
+       local t = setmetatable({'a', 'b'}, {__index = function() return s end})
+       return table.concat(t)",
+    )
+    == "ab\n"
+}
+
+pub fn string_gsub_past_the_cap_is_refused_test() {
+  let refused =
+    "string.gsub would build a string of more than 5000000 bytes; one string holds at most 5000000 bytes"
+  // A function that answers each match with a large string.
+  assert bounded_output(
+      "local r = string.rep('x', 1000000)
+       return #(('.'):rep(100):gsub('.', function() return r end))",
+    )
+    == "error: " <> refused
+  // A table whose entry is a large string.
+  assert bounded_output(
+      "local t = {['.'] = string.rep('x', 1000000)}
+       return #(('.'):rep(100):gsub('.', t))",
+    )
+    == "error: " <> refused
+  // A string that names the whole match many times.
+  assert bounded_output(
+      "local s = string.rep('x', 100000)
+       return #(s:gsub('.+', ('%0'):rep(100)))",
+    )
+    == "error: string.gsub would build a string of up to 10100200 bytes; one string holds at most 5000000 bytes"
+  // Ordinary replacements still work, and pcall catches a refusal.
+  assert bounded_output(
+      "print((('a b c'):gsub('%w', function(w) return w:upper() end)))
+       print((('a b'):gsub('%w', {a = 'x'})))
+       print((('a b'):gsub('(%w)', '<%1>')))
+       print(pcall(string.gsub, ('.'):rep(100), '.', function() return ('x'):rep(1000000) end))",
+    )
+    == "A B C\nx b\n<a> <b>\nfalse\t" <> refused <> "\n"
+}
+
+pub fn string_format_past_the_cap_is_refused_test() {
+  assert bounded_output(
+      "local s, t = string.rep('x', 1000000), {}
+       for i = 1, 100 do t[i] = s end
+       return #string.format(('%s'):rep(100), table.unpack(t))",
+    )
+    == "error: string.format would build a string of more than 5000000 bytes; one string holds at most 5000000 bytes"
+  // A table's __tostring string counts too.
+  assert bounded_output(
+      "local s = string.rep('x', 1000000)
+       local big = setmetatable({}, {__tostring = function() return s end})
+       return #string.format(('%s'):rep(10), big, big, big, big, big, big, big, big, big, big)",
+    )
+    == "error: string.format would build a string of more than 5000000 bytes; one string holds at most 5000000 bytes"
+  assert bounded_output(
+      "local named = setmetatable({}, {__tostring = function() return 'n' end})
+       return string.format('%s=%d %5.1f %q', named, 3, 2.5, 'a')",
+    )
+    == "n=3   2.5 \"a\"\n"
+}
+
+pub fn os_date_past_the_cap_is_refused_test() {
+  assert bounded_output("return #os.date(('%c'):rep(250000))")
+    == "error: os.date would build a string of up to 6000000 bytes; one string holds at most 5000000 bytes"
+  assert bounded_output("return #os.date('%Y-%m-%d', 0)") == "10\n"
+}
+
+/// `print` builds only the output it keeps, however often a line names a
+/// large string.
+pub fn print_builds_only_the_kept_output_test() {
+  let assert lua.Finished(output:, output_bytes:, error: None, ..) =
+    lua.evaluate(
+      workspace.new(workspace.limits() |> workspace.with_max_file_bytes(4)),
+      "local s = string.rep('x', 1000000)
+       local t = {} for i = 1, 200 do t[i] = s end
+       print(table.unpack(t))",
+      lua.bounds() |> lua.with_heap_bytes(20_000_000),
+    )
+  assert output == <<"xxxx">>
+  assert output_bytes == 200 * 1_000_000 + 199 + 1
+}
+
 pub fn output_is_kept_up_to_the_file_limit_test() {
   let limits = workspace.limits() |> workspace.with_max_file_bytes(10)
   let assert lua.Finished(output:, output_bytes:, ..) =

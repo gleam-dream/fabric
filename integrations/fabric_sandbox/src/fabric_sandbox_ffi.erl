@@ -135,13 +135,27 @@ line(Args, St0) ->
 emit_values([], _) -> ok;
 emit_values(Values, St) -> {Line, _} = line(Values, St), emit([Line, $\n]).
 
-%% Keeps at most OutputCap bytes and counts them all.
+%% Keeps at most OutputCap bytes and counts them all. A line can name one
+%% large string many times (`print(s, s, s)`), so only the kept prefix is
+%% ever built into a binary.
 emit(IoData) ->
-    Bytes = iolist_to_binary(IoData),
+    Size = iolist_size(IoData),
     {Chunks, Total, Cap} = get(?OUTPUT),
     Kept = Cap - min(Cap, Total),
-    Chunk = binary:part(Bytes, 0, min(Kept, byte_size(Bytes))),
-    put(?OUTPUT, {[Chunk | Chunks], Total + byte_size(Bytes), Cap}).
+    {Prefix, _} = prefix(IoData, min(Kept, Size)),
+    put(?OUTPUT, {[iolist_to_binary(Prefix) | Chunks], Total + Size, Cap}).
+
+%% The first N bytes of IoData, as iodata, and how many are still wanted.
+prefix(_, 0) -> {[], 0};
+prefix(Byte, N) when is_integer(Byte) -> {Byte, N - 1};
+prefix(Bin, N) when is_binary(Bin) ->
+    Take = min(N, byte_size(Bin)),
+    {binary:part(Bin, 0, Take), N - Take};
+prefix([], N) -> {[], N};
+prefix([Head | Tail], N) ->
+    {First, Left} = prefix(Head, N),
+    {Rest, Remaining} = prefix(Tail, Left),
+    {[First | Rest], Remaining}.
 
 lua_message(E) ->
     try luerl_lib:format_error(E) catch _:_ -> describe(E) end.
