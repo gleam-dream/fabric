@@ -7,7 +7,7 @@
   [vocabulary](docs/design/CONTEXT.typ), [coverage](docs/COVERAGE.md) and
   [ADRs](docs/adr/) before changing storage guarantees. Parent instructions,
   skills configuration and GitHub tracker continue to apply.
-- Preserve fixture and license provenance when changing retained evidence. README examples use the parent shared Snips command for synchronization; compiled adapter tests own their behavior. SQL copies are maintained through review.
+- Preserve fixture and license provenance when changing retained evidence. README examples use the parent shared Snips command for synchronization; compiled adapter tests own their behavior. A test checks that the SQL copies match the runtime migration statements.
 - Use the parent `nix develop` shell. Run database tests only through
   `integrations/fabric_postgres/scripts/test-postgres.sh`; it creates and removes
   its own private cluster. Never select a production database for verification.
