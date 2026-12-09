@@ -1,6 +1,7 @@
 %% Runs one Lua chunk with Luerl in its own process. The only reach outside
 %% the Lua state is the `fs` table, whose functions call the Gleam workspace
-%% operations given in `Files`, and `print`, which this module captures.
+%% operations given in `Files`, the `tools` table, whose functions call the
+%% run's reads through `Files` too, and `print`, which this module captures.
 %% Everything else (bounds, paths, limits, the result text) is Gleam's.
 -module(fabric_sandbox_ffi).
 -export([evaluate/6, lossy_text/1]).
@@ -79,7 +80,10 @@ run(Code, Workspace, Files, Prelude, OutputCap) ->
         Class:Reason -> {failed, describe({Class, Reason})}
     end.
 
-bind(St0, {files, Read, Write, Delete, List, Exists, TreeRead, TreeList}) ->
+bind(St0, {files, Read, Write, Delete, List, Exists, TreeRead, TreeList, Names, Call}) ->
+    bind_tools(bind_files(St0, {Read, Write, Delete, List, Exists, TreeRead, TreeList}), Names, Call).
+
+bind_files(St0, {Read, Write, Delete, List, Exists, TreeRead, TreeList}) ->
     Print = fun(Args, St) -> {Line, St1} = line(Args, St), emit([Line, $\n]), {[], St1} end,
     Functions = [
         {<<"read">>, fun([P | _], St) when is_binary(P) ->
@@ -127,6 +131,139 @@ bind(St0, {files, Read, Write, Delete, List, Exists, TreeRead, TreeList}) ->
                         {ok, Next} = luerl:set_table_keys_dec([<<"fs">>, Name], Fun, St),
                         Next
                 end, St3, Functions).
+
+%% The `tools` table: one function per read code may call, `tools.all` for
+%% a batch, and `tools.null`, the one value JSON null reads as. `Call` takes
+%% a list of {Name, ArgumentsJson} and returns, in order, {ok, OutputJson}
+%% or {error, Message}.
+bind_tools(St0, Names, Call) ->
+    {Null, St1} = luerl:encode({userdata, json_null}, St0),
+    {Tools, St2} = luerl:encode([], St1),
+    {ok, St3} = luerl:set_table_keys([<<"tools">>], Tools, St2),
+    {ok, St4} = luerl:set_table_keys([<<"tools">>, <<"null">>], Null, St3),
+    One = fun(Name) ->
+                  fun(Args, St) ->
+                          Arguments = case Args of [] -> nil; [A | _] -> A end,
+                          [Result] = calls([{Name, Arguments}], Null, Call, St),
+                          answer(Result, Null, St)
+                  end
+          end,
+    All = fun([Batch | _], St) ->
+                  case luerl:decode(Batch, St) of
+                      Items when is_list(Items) ->
+                          Pairs = [item(V) || {_, V} <- Items],
+                          Results = calls_decoded(Pairs, Call),
+                          answers(Results, Null, St, []);
+                      _ -> raise(<<"tools.all expects a list of {name, arguments}">>, St)
+                  end;
+             (_, St) -> raise(<<"tools.all expects a list of {name, arguments}">>, St)
+          end,
+    St5 = lists:foldl(fun(Name, St) ->
+                              {Fun, StF} = luerl:encode(One(Name), St),
+                              {ok, Next} = luerl:set_table_keys([<<"tools">>, Name], Fun, StF),
+                              Next
+                      end, St4, Names),
+    {AllFun, St6} = luerl:encode(All, St5),
+    {ok, St7} = luerl:set_table_keys([<<"tools">>, <<"all">>], AllFun, St6),
+    St7.
+
+%% One {name, arguments} item of a `tools.all` batch, decoded.
+item(Item) when is_list(Item) ->
+    Name = proplists:get_value(1, Item, proplists:get_value(1.0, Item)),
+    Args = proplists:get_value(2, Item, proplists:get_value(2.0, Item, nil)),
+    {Name, Args};
+item(_) -> {invalid, nil}.
+
+calls(Pairs, _Null, Call, St) ->
+    calls_decoded([{Name, luerl:decode(Args, St)} || {Name, Args} <- Pairs], Call).
+
+%% Each {Name, DecodedArguments} as JSON, then one call of the run for all
+%% of them; an item whose arguments are not JSON fails without a call.
+calls_decoded(Pairs, Call) ->
+    Encoded = [encode_item(Name, Args) || {Name, Args} <- Pairs],
+    Valid = [{N, J} || {ok, N, J} <- Encoded],
+    Results = case Valid of [] -> []; _ -> Call(Valid) end,
+    merge(Encoded, Results).
+
+merge([], _) -> [];
+merge([{ok, _, _} | Rest], [Result | Results]) -> [Result | merge(Rest, Results)];
+merge([{error, Message} | Rest], Results) -> [{error, Message} | merge(Rest, Results)].
+
+encode_item(Name, nil) when is_binary(Name) -> {ok, Name, <<"{}">>};
+encode_item(Name, Args) when is_binary(Name) ->
+    try {ok, Name, iolist_to_binary(json:encode(to_json(Args)))}
+    catch throw:{not_json, Why} ->
+        {error, <<"the arguments of ", Name/binary, " are not JSON: ", Why/binary>>}
+    end;
+encode_item(_, _) -> {error, <<"a tool call names no tool">>}.
+
+answers([], _, St, Acc) ->
+    {Table, St1} = alloc_list(lists:reverse(Acc), St),
+    {[Table], St1};
+answers([Result | Rest], Null, St, Acc) ->
+    case answer(Result, Null, St) of
+        {[Value], St1} -> answers(Rest, Null, St1, [Value | Acc])
+    end.
+
+answer({ok, Json}, Null, St) ->
+    {Value, St1} = to_lua(json:decode(Json), Null, St),
+    {[Value], St1};
+answer({error, Message}, _, St) -> raise(Message, St).
+
+%% A decoded Lua value as a JSON term: a table with keys 1..n is an array,
+%% any other table an object (an empty table is `{}`), nil and tools.null
+%% are null.
+to_json(nil) -> null;
+to_json({userdata, json_null}) -> null;
+to_json(true) -> true;
+to_json(false) -> false;
+to_json(B) when is_binary(B) -> B;
+to_json(N) when is_integer(N) -> N;
+to_json(F) when is_float(F) ->
+    case F == F andalso abs(F) =< 1.7976931348623157e308 of
+        true -> F;
+        false -> throw({not_json, <<"a number that is not finite">>})
+    end;
+to_json([]) -> #{};
+to_json(Table) when is_list(Table) ->
+    Keys = [K || {K, _} <- Table],
+    N = length(Keys),
+    case lists:sort([index(K) || K <- Keys]) == lists:seq(1, N) of
+        true ->
+            Sorted = lists:sort(fun({A, _}, {B, _}) -> index(A) =< index(B) end, Table),
+            [to_json(V) || {_, V} <- Sorted];
+        false ->
+            maps:from_list([{key(K), to_json(V)} || {K, V} <- Table])
+    end;
+to_json(_) -> throw({not_json, <<"a function or other value JSON cannot hold">>}).
+
+index(K) when is_integer(K) -> K;
+index(K) when is_float(K), K == trunc(K) -> trunc(K);
+index(_) -> 0.
+
+key(K) when is_binary(K) -> K;
+key(K) when is_integer(K) -> integer_to_binary(K);
+key(K) when is_float(K), K == trunc(K) -> integer_to_binary(trunc(K));
+key(K) when is_float(K) -> float_to_binary(K, [short]);
+key(_) -> throw({not_json, <<"a table key that is not a string or a number">>}).
+
+%% A JSON term as a Lua value: an object a table, an array a sequence from
+%% 1, null the one `tools.null`.
+to_lua(null, Null, St) -> {Null, St};
+to_lua(B, _, St) when is_binary(B); is_number(B); is_boolean(B) -> {B, St};
+to_lua(Map, Null, St) when is_map(Map) ->
+    {Entries, St1} = lists:mapfoldl(fun({K, V}, S) ->
+                                            {LV, S1} = to_lua(V, Null, S),
+                                            {{K, LV}, S1}
+                                    end, St, maps:to_list(Map)),
+    luerl_heap:alloc_table(Entries, St1);
+to_lua(List, Null, St) when is_list(List) ->
+    {Values, St1} = lists:mapfoldl(fun(V, S) -> to_lua(V, Null, S) end, St, List),
+    alloc_list(Values, St1).
+
+alloc_list(Values, St) ->
+    {Entries, _} = lists:mapfoldl(fun(V, I) -> {{I, V}, I + 1} end, 1, Values),
+    luerl_heap:alloc_table(Entries, St).
 
 update({ok, Workspace}, St) -> put(?WORKSPACE, Workspace), {[true], St};
 update({error, Message}, St) -> raise(Message, St).

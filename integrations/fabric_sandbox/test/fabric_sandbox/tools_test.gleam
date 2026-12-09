@@ -1,0 +1,216 @@
+//// Lua calls the run's reads through the `tools` table (ADR 0003): each
+//// call passes the policy, its arguments and output cross as JSON, and a
+//// failure raises a Lua error.
+
+import fabric
+import fabric/agent
+import fabric/model
+import fabric/policy
+import fabric/run
+import fabric/tool
+import fabric_sandbox
+import fabric_sandbox/support
+import gleam/erlang/process.{type Subject}
+import gleam/list
+import gleam/option.{type Option, None}
+import gleam/string
+import gleam/time/duration
+import json/blueprint/codec
+
+type Account {
+  Account(name: String, tags: List(String), owner: Option(String))
+}
+
+fn account_codec() -> codec.Codec(Account) {
+  use name <- codec.field("name", codec.string(), get: fn(a: Account) { a.name })
+  use tags <- codec.field(
+    "tags",
+    codec.list(codec.string()),
+    get: fn(a: Account) { a.tags },
+  )
+  use owner <- codec.field(
+    "owner",
+    codec.nullable(codec.string()),
+    get: fn(a: Account) { a.owner },
+  )
+  codec.success(Account(name:, tags:, owner:))
+}
+
+fn one_field(name: String, inner: codec.Codec(a)) -> codec.Codec(a) {
+  use value <- codec.field(name, inner, get: fn(value) { value })
+  codec.success(value)
+}
+
+/// A read `account`, reporting each body run to `runs`.
+fn account(runs: Subject(String)) -> tool.Tool(Nil) {
+  tool.define(
+    "account",
+    "An account by its id.",
+    one_field("id", codec.string()),
+    account_codec(),
+  )
+  |> tool.read(fn(_context, _call, id: String) {
+    process.send(runs, id)
+    case id {
+      "missing" -> Error("no such account")
+      _ ->
+        Ok(Account(name: string.uppercase(id), tags: ["a", "b"], owner: None))
+    }
+  })
+}
+
+/// A read `echo` that returns its argument, any JSON.
+fn echo_read() -> tool.Tool(Nil) {
+  tool.define(
+    "echo",
+    "Returns its value.",
+    one_field("value", codec.value()),
+    codec.value(),
+  )
+  |> tool.read(fn(_context, _call, value) { Ok(value) })
+}
+
+fn deny_secret(_context: Nil, action: policy.Action) {
+  case
+    action.name == "account" && string.contains(action.arguments_json, "secret")
+  {
+    True -> Ok(policy.Deny("secret"))
+    False -> Ok(policy.Allow)
+  }
+}
+
+/// Runs `code` as one `lua` call of an agent that has the reads too, and
+/// returns the call's result text and the run's snapshot.
+fn run_lua(
+  code: String,
+  runs: Subject(String),
+  max_concurrency: Int,
+) -> #(String, run.Snapshot(String)) {
+  let sandbox = support.sandbox()
+  let assert Ok(coder) =
+    agent.build(fn() {
+      agent.new(
+        "coder",
+        support.scripted([code]),
+        [fabric_sandbox.tool(sandbox), account(runs), echo_read()],
+        deny_secret,
+      )
+      |> agent.with_max_concurrency(max_concurrency)
+    })
+  let assert Ok(handle) =
+    fabric.start(
+      support.store(),
+      coder,
+      id: run.new_id(),
+      context: Nil,
+      prompt: "go",
+      correlation: None,
+    )
+  let assert Ok(run.Finished(run.Completed(answer))) =
+    fabric.await(handle, within: duration.seconds(30))
+  let assert Ok(snapshot) = fabric.snapshot(handle)
+  #(support.text(answer), snapshot)
+}
+
+fn output(text: String) -> List(String) {
+  string.split(text, "\n")
+  |> list.filter(fn(line) { !string.starts_with(line, "--") && line != "" })
+}
+
+pub fn lua_calls_a_read_and_reads_its_output_as_tables_test() {
+  let runs = process.new_subject()
+  let #(text, snapshot) =
+    run_lua(
+      "local a = tools.account{id = 'acme'}
+       print(a.name, #a.tags, a.tags[1], a.owner == tools.null)",
+      runs,
+      4,
+    )
+  assert output(text) == ["ACME\t2\ta\ttrue"]
+  let assert [lua_call, nested] = snapshot.actions
+  assert nested.caller == option.Some(lua_call.id)
+  assert nested.call.name == "account"
+}
+
+pub fn arguments_and_outputs_cross_as_json_test() {
+  let #(text, _) =
+    run_lua(
+      "local v = tools.echo{value = {list = {1, 2.5, 'x'}, empty = {}, none = tools.null, flag = true}}
+       print(#v.list, v.list[2], v.list[3], type(v.empty), next(v.empty), v.none == tools.null, v.flag)
+       print(tools.echo{value = 'text'})",
+      process.new_subject(),
+      4,
+    )
+  assert output(text) == ["3\t2.5\tx\ttable\tnil\ttrue\ttrue", "text"]
+}
+
+pub fn a_failure_raises_a_lua_error_test() {
+  let #(text, _) =
+    run_lua(
+      "print(pcall(tools.account, {id = 'missing'}))
+       print(pcall(tools.account, {id = 'secret'}))
+       print(pcall(tools.account, {nope = 1}))
+       print(pcall(function() return tools.lua end))",
+      process.new_subject(),
+      4,
+    )
+  let assert [missing, secret, invalid, absent] = output(text)
+  assert string.starts_with(missing, "false\taccount: failed: ")
+  assert string.contains(missing, "no such account")
+  assert secret == "false\taccount: refused: secret"
+  assert string.starts_with(invalid, "false\taccount: invalid arguments")
+  // Only reads are in the table: the lua tool itself is not.
+  assert absent == "true\tnil"
+}
+
+pub fn tools_all_calls_several_at_once_test() {
+  let runs = process.new_subject()
+  let #(text, snapshot) =
+    run_lua(
+      "local r = tools.all{{'account', {id = 'a'}}, {'account', {id = 'b'}}, {'account', {id = 'a'}}}
+       print(r[1].name, r[2].name, r[3].name)
+       print(pcall(tools.all, {{'account', {id = 'c'}}, {'account', {id = 'missing'}}}))",
+      runs,
+      1,
+    )
+  let assert [names, failed] = output(text)
+  assert names == "A\tB\tA"
+  assert string.starts_with(failed, "false\taccount: failed: ")
+  // The identical read ran once; every call is a nested action.
+  assert list.length(snapshot.actions) == 6
+}
+
+pub fn the_description_lists_the_reads_as_lua_signatures_test() {
+  let sandbox = support.sandbox()
+  let requests = process.new_subject()
+  let assert Ok(coder) =
+    agent.build(fn() {
+      agent.new(
+        "coder",
+        model.new(fn(request: model.Request) {
+          process.send(requests, request.tools)
+          Ok(model.FinalAnswer("done", None))
+        }),
+        [
+          fabric_sandbox.tool(sandbox),
+          account(process.new_subject()) |> tool.callable_from(tool.Lua),
+        ],
+        policy.always_allow(),
+      )
+    })
+  let assert Ok(handle) =
+    fabric.start(
+      support.store(),
+      coder,
+      id: run.new_id(),
+      context: Nil,
+      prompt: "go",
+      correlation: None,
+    )
+  let assert Ok(_) = fabric.await(handle, within: duration.seconds(10))
+  let assert Ok([lua]) = process.receive(requests, 1000)
+  assert string.contains(
+    lua.description,
+    "tools.account{id = string} -> {name = string, tags = {string...}, owner = string|null}: An account by its id.",
+  )
+}

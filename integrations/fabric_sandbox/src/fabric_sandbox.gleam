@@ -28,6 +28,7 @@
 import fabric/run
 import fabric/tool
 import fabric_sandbox/internal/ask
+import fabric_sandbox/internal/signature
 import fabric_sandbox/lua.{type Bounds}
 import fabric_sandbox/persistence.{
   type Files, type LoadError, type Persistence, type Saved, LoadUnavailable,
@@ -379,7 +380,16 @@ pub fn tool(sandbox: Sandbox) -> tool.Tool(context) {
     },
     tool.Explain,
   )
+  |> tool.describing_reads(fn(reads) {
+    description(sandbox) <> signature.describe(reads)
+  })
+  // A call that crashed or lost its runner runs again: the reads it made
+  // are answered from the run's record.
+  |> tool.with_replay(replay_attempts)
 }
+
+/// How many times in all one `lua` call's evaluation may start.
+pub const replay_attempts = 2
 
 fn input() -> codec.Codec(String) {
   use source <- codec.field("source", codec.string(), get: fn(source) { source })
@@ -402,6 +412,19 @@ fn description(sandbox: Sandbox) -> String {
   <> " bytes of output and keeps the output in "
   <> output_file
   <> ", up to the file limit, until a later call's output fits."
+}
+
+/// A read's failure as the Lua error its call raises.
+fn read_error(name: String, error: tool.ReadError) -> String {
+  name
+  <> ": "
+  <> case error {
+    tool.NotCallable(_) -> "no such tool may be called from Lua"
+    tool.InvalidArguments(detail) -> "invalid arguments: " <> detail
+    tool.Refused(reason) -> "refused: " <> reason
+    tool.ReadFailed(content) -> "failed: " <> content
+    tool.Unavailable(reason) -> "no result: " <> reason
+  }
 }
 
 fn call_lua(
@@ -437,7 +460,19 @@ fn call_lua(
     }
     Ok(Start(before:, turn:, notes:)) -> {
       process.send(subject, Began(owner:, action: call.action, before:, turn:))
-      let #(after, text) = execute(sandbox, asking, before, code, notes)
+      let reach =
+        lua.reach()
+        |> lua.with_tools(
+          list.map(tool.callable_reads(call), fn(read) { read.name }),
+          fn(calls) {
+            tool.call_reads(call, calls)
+            |> list.zip(calls, _)
+            |> list.map(fn(pair) {
+              result.map_error(pair.1, read_error(pair.0.0, _))
+            })
+          },
+        )
+      let #(after, text) = execute(sandbox, asking, before, code, notes, reach)
       process.send(
         subject,
         Return(owner:, caller:, action: call.action, workspace: Some(after)),
@@ -673,11 +708,12 @@ fn execute(
   before: Workspace,
   code: String,
   notes: List(String),
+  reach: lua.Reach,
 ) -> #(Workspace, String) {
   let bounds = sandbox.bounds
   let unchanged = "; the workspace is unchanged"
   let reach =
-    lua.reach()
+    reach
     |> lua.with_trees(fn(id) { tree_workspace(sandbox, asking.who, id) })
   let #(after, body) = case lua.evaluate_reaching(before, code, bounds, reach) {
     lua.Finished(workspace: after, output:, output_bytes:, error:) -> {

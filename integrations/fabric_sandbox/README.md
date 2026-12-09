@@ -116,6 +116,19 @@ that tree is no longer held (its save failed, or the persistence keeps nothing,
 and the node restarted), the rerun fails and leaves the workspace as it is; the
 model can call again as a new call.
 
+The code may also call the run's reads, the tools bound with Fabric's
+`tool.read` that the application lets code call (`tool.callable_from`, `Both`
+by default): `tools.<name>{...}` calls one and returns its output, and
+`tools.all{{name, args}, ...}` calls several at once and returns their outputs
+in order. Each call passes the agent's policy as a model's call does, and is
+recorded as an action nested under the `lua` call; an approval cannot be asked
+for from Lua, so a call that needs one is refused. Arguments and outputs cross
+as JSON: a table with keys 1..n is an array, any other table an object, an empty
+table `{}`, and JSON null is `tools.null`. A failure raises a Lua error, which
+`pcall` catches. The tool's description lists the reads as compact Lua
+signatures, rendered from their schemas. A `lua` call that crashed or lost its
+runner runs again, and its repeated reads are answered from the run's record.
+
 A refused operation (a missing file, a `..` path, a passed limit) raises a Lua
 error naming the reason. The result is what `print` wrote, then the values the
 code returned, then notes starting with `--`, and last a line naming the

@@ -26,6 +26,7 @@
 import fabric_sandbox/workspace.{type Workspace}
 import gleam/bit_array
 import gleam/int
+import gleam/list as glist
 import gleam/option.{type Option}
 import gleam/result
 import gleam/time/duration.{type Duration}
@@ -107,21 +108,52 @@ pub fn string_bytes(bounds: Bounds) -> Int {
 
 /// What an evaluation reaches beyond its own workspace and its output.
 pub opaque type Reach {
-  Reach(trees: fn(String) -> Result(Workspace, String))
+  Reach(
+    trees: fn(String) -> Result(Workspace, String),
+    tool_names: List(String),
+    call_tools: fn(List(#(String, String))) -> List(Result(String, String)),
+  )
 }
 
-/// Nothing beyond the workspace: `fs.read_tree` and `fs.list_tree` raise.
+/// Nothing beyond the workspace: `fs.read_tree` and `fs.list_tree` raise,
+/// and the `tools` table holds only `tools.all` and `tools.null`.
 pub fn reach() -> Reach {
-  Reach(trees: fn(_) { Error("no other tree is reachable here") })
+  Reach(
+    trees: fn(_) { Error("no other tree is reachable here") },
+    tool_names: [],
+    call_tools: fn(calls) {
+      glist.map(calls, fn(call: #(String, String)) {
+        Error("no tool " <> call.0 <> " here")
+      })
+    },
+  )
+}
+
+/// Lets the code call the tools `names` as `tools.<name>(arguments)`, and
+/// several at once with `tools.all{{name, arguments}, ...}`. `call` takes
+/// each call's name and arguments as JSON, and returns, in order, each
+/// output as JSON or the message of the Lua error its call raises.
+///
+/// Arguments go to JSON as tables do: a table with keys 1..n is an array,
+/// any other table an object, an empty one `{}`, and `nil` or `tools.null`
+/// `null`; no arguments are `{}`. An output comes back as a table for an
+/// object, a sequence from 1 for an array, a string, number or boolean, and
+/// `tools.null` for null.
+pub fn with_tools(
+  reach: Reach,
+  names: List(String),
+  call: fn(List(#(String, String))) -> List(Result(String, String)),
+) -> Reach {
+  Reach(..reach, tool_names: names, call_tools: call)
 }
 
 /// Lets `fs.read_tree` and `fs.list_tree` read the trees `find` returns,
 /// by the id text a tool result names; `find` answers why it has none.
 pub fn with_trees(
-  _reach: Reach,
+  reach: Reach,
   find: fn(String) -> Result(Workspace, String),
 ) -> Reach {
-  Reach(trees: find)
+  Reach(..reach, trees: find)
 }
 
 /// Runs `code` over `workspace`. Blocks the caller for at most the bound's
@@ -153,7 +185,17 @@ pub fn evaluate_reaching(
   ffi_evaluate(
     code,
     workspace,
-    Files(read:, write:, delete:, list:, exists:, tree_read:, tree_list:),
+    Files(
+      read:,
+      write:,
+      delete:,
+      list:,
+      exists:,
+      tree_read:,
+      tree_list:,
+      tool_names: reach.tool_names,
+      call_tools: reach.call_tools,
+    ),
     prelude(string_bytes(bounds)),
     bounds.timeout_ms,
     #(
@@ -177,6 +219,8 @@ type Files {
     exists: fn(Workspace, BitArray) -> Bool,
     tree_read: fn(BitArray, BitArray) -> Result(BitArray, String),
     tree_list: fn(BitArray, BitArray) -> Result(List(String), String),
+    tool_names: List(String),
+    call_tools: fn(List(#(String, String))) -> List(Result(String, String)),
   )
 }
 
