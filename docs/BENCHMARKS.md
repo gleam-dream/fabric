@@ -124,7 +124,20 @@ live runs below are explicit commands.
   provider's reports. Each run is one row of JSON Lines: success, outcome,
   turns, input and output tokens, the largest request (`max_view`), the whole
   transcript, view tool calls, model time and the answer.
-- Failures are kept, not retried. Billing is left unknown.
+- Each row also has the input read from and written to the provider's cache
+  (`cache_read_tokens`, `cache_write_tokens`, 0 where none was reported) and
+  `cost_usd`: what the run's tokens cost at the benchmark's dated price table
+  (`bench/src/fabric_bench/price.gleam`), cached input at its own rate, or
+  `null` for a model the table does not price. After the runs, each arm's
+  total cost is printed. Fabric itself has no prices. Only a model the table
+  prices gets a cost; any other, `gpt-5.1` and `claude-sonnet-5-5` included,
+  reports `cost_usd: null`. Each entry names the vendor page its figures come
+  from and the day they were read: `gemini-4-neon` is $3.00 input, $0.15
+  cached input (implicit caching only) and $15.00 output, thinking included,
+  per million tokens on the Standard paid tier, read from
+  [Google's pricing page](https://ai.google.dev/gemini-api/docs/pricing) on
+  9 December 2026.
+- Failures are kept, not retried.
 
 ### Run
 

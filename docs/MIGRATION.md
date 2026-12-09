@@ -21,10 +21,12 @@ Fabric 0.9.0 is a breaking release. Change the dependency to `fabric >= 0.9.0 an
 | [Graph callback failures read "timed out" and "crashed: …"](#graph-callback-failures-read-timed-out-and-crashed-) | Applications that read the text of a graph callback failure                                                     |
 | [`tool.Call` has `ancestors` and `source` fields](#toolcall-has-ancestors-and-source-fields)                      | Code that builds a `tool.Call`, such as tests of a tool's handler                                               |
 | [`run.ActionRecord` has a `caller` field](#runactionrecord-has-a-caller-field)                                    | Code that constructs a `run.ActionRecord` by position, and code that reads a run's actions as the model's calls |
+| [`model.Usage` and `run.TokenUsage` count cached input](#modelusage-and-runtokenusage-count-cached-input)         | Code that constructs either by position, and code that reads the default status line                            |
+| [Fabric moves to llm_wire 0.4](#fabric-moves-to-llm_wire-04)                                                      | Applications that depend on llm_wire themselves                                                                 |
 | [Records move to version 11 and histories to version 2](#records-move-to-version-11-and-histories-to-version-2)   | Applications that deploy node by node or keep `history.codec` output that older nodes read                      |
 | [The PostgreSQL adapter stays on Fabric 0.8](#the-postgresql-adapter-stays-on-fabric-08)                          | Applications that use `fabric_postgres`                                                                         |
 
-New in 0.9.0 and not breaking: `model.call`, which runs a model's function in the caller's process, so one model can wrap another to change its requests, observe its replies or route between models ([ADR 0037](https://github.com/gleam-dream/fabric/blob/main/docs/adr/0037-let-applications-call-a-model.md)); and the model-managed view: `agent.with_view(window)` gives the model a view of its transcript that it edits with four view tools (`fabric/view`), `agent.with_status_line` formats the status line that ends each request, and `agent.with_recall_scope` decides which earlier runs a recall may read ([ADR 0033](https://github.com/gleam-dream/fabric/blob/main/docs/adr/0033-let-the-model-manage-its-view.md), [ADR 0034](https://github.com/gleam-dream/fabric/blob/main/docs/adr/0034-continue-a-conversation-from-its-view.md)). An agent without a view runs as in 0.8. Fabric 0.9.0 depends on the same ranges of llm_wire, http_gun, json_blueprint and sinal as Fabric 0.8.1, so no sibling package moves.
+New in 0.9.0 and not breaking: `model.call`, which runs a model's function in the caller's process, so one model can wrap another to change its requests, observe its replies or route between models ([ADR 0037](https://github.com/gleam-dream/fabric/blob/main/docs/adr/0037-let-applications-call-a-model.md)); and the model-managed view: `agent.with_view(window)` gives the model a view of its transcript that it edits with four view tools (`fabric/view`), `agent.with_status_line` formats the status line that ends each request, and `agent.with_recall_scope` decides which earlier runs a recall may read ([ADR 0033](https://github.com/gleam-dream/fabric/blob/main/docs/adr/0033-let-the-model-manage-its-view.md), [ADR 0034](https://github.com/gleam-dream/fabric/blob/main/docs/adr/0034-continue-a-conversation-from-its-view.md)). An agent without a view runs as in 0.8. Fabric 0.9.0 depends on llm_wire 0.4, as [its section](#fabric-moves-to-llm_wire-04) describes, and on the same ranges of http_gun, json_blueprint and sinal as Fabric 0.8.1.
 
 ### `open` and `recover` refuse a sub-agent's own id
 
@@ -128,9 +130,37 @@ The policy sees each call as it sees a model's (`policy.ToolCall` with the neste
 
 **What to do.** Add `caller: None` where you construct a record, and skip actions with a `caller` where only the model's calls matter.
 
+### `model.Usage` and `run.TokenUsage` count cached input
+
+**What changed.** A reply's `model.Usage` has two more fields, `cache_read_tokens` and `cache_write_tokens`: the parts of its input the provider reports as read from or written to its prompt cache, `None` where it reports none. `input_tokens` still counts every input token, the cached ones included, so the token budget (`agent.with_token_budget`) counts them as before. `run.TokenUsage` sums them in two fields of the same names, each `None` while no reply has reported one; `run.no_tokens()` is the empty total. The default status line shows the cached share of the input after it, as in `total in 12k (75% cached) out 900`, when the provider reported cache reads. The record stores the counts from version 11.
+
+**Who is affected.** Code that constructs or matches a `model.Usage` or a `run.TokenUsage` by position, such as a scripted model; code that compares the default status line's text.
+
+**What to do.** Add the two fields, or construct by label:
+
+```gleam
+model.Usage(
+  input_tokens: 10,
+  output_tokens: 5,
+  thought_tokens: None,
+  cache_read_tokens: None,
+  cache_write_tokens: None,
+)
+```
+
+Write `run.no_tokens()` for an empty total, and match by label with `..` where only some counts matter.
+
+### Fabric moves to llm_wire 0.4
+
+**What changed.** Fabric 0.9 requires `llm_wire >= 0.4.0 and < 0.5.0`, whose `message.Usage` carries the cache counts above.
+
+**Who is affected.** Applications that name llm_wire in their own `gleam.toml`, and code that constructs an llm_wire `message.Usage`, such as a test that scripts a provider's usage.
+
+**What to do.** Raise the requirement to `llm_wire >= 0.4.0 and < 0.5.0` and run `gleam deps update llm_wire`. Add `cache_read_tokens` and `cache_write_tokens` to each `message.Usage` you build.
+
 ### Records move to version 11 and histories to version 2
 
-**What changed.** Fabric 0.9 writes run records as version 11 by default, and reads versions 1 through 11. Version 11 is needed to store original input that holds the stubs and condensations of an earlier run's view, or a run's source run (`input.with_source`); with an earlier writer such a start is refused with `fabric.HistoryUnsupported` before anything is stored. Fabric's own elisions for an agent with a view are kept under an optional key that any version may hold and an older reader ignores. `history.codec` writes `fabric.history.v2` only for a history that holds a stub or a condensation, and `fabric.history.v1` otherwise; it reads both.
+**What changed.** Fabric 0.9 writes run records as version 11 by default, and reads versions 1 through 11. Version 11 is needed to store original input that holds the stubs and condensations of an earlier run's view, or a run's source run (`input.with_source`); with an earlier writer such a start is refused with `fabric.HistoryUnsupported` before anything is stored. A read called from a tool body (`tool.call_reads`) is recorded from version 11; with an earlier writer the body's call gets `tool.Unavailable`. Cache token counts are stored from version 11; an earlier writer leaves them out, so a run it stored reads back without them. Fabric's own elisions for an agent with a view are kept under an optional key that any version may hold and an older reader ignores. `history.codec` writes `fabric.history.v2` only for a history that holds a stub or a condensation, and `fabric.history.v1` otherwise; it reads both.
 
 **Who is affected.** Applications that deploy node by node or may roll back: a 0.8 node cannot read a version 11 record, or a version 2 history. Applications that start runs from the history of an agent with a view.
 
