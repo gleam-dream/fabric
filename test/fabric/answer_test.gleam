@@ -184,6 +184,7 @@ pub fn an_approval_queues_the_action_and_records_the_reviewer_test() {
     None,
     0,
     None,
+    None,
   ))
   controller.needs_runner(state) |> should.be_true
 }

@@ -137,6 +137,10 @@
 //// provider delay as `"retry_after_ms"`; one stored without a kind reads
 //// as `other` (`overloaded` when it was retryable).
 ////
+//// An action called from a tool body (a read called from code) names its
+//// calling action as `"caller"`, from version 11; earlier writers refuse a
+//// record that holds one.
+////
 //// A run whose input named the run it carries on from
 //// (`input.with_source`) stores that run's id as `"source"`, from version
 //// 11; earlier writers refuse such a run before it is stored
@@ -235,6 +239,19 @@ pub fn encode_as(
       ))
     False -> Ok(Nil)
   })
+  use Nil <- result.try(
+    case
+      target != V11
+      && list.any(state_actions(state), fn(action) { action.caller != None })
+    {
+      True ->
+        Error(Unrepresentable(
+          writer_number(target),
+          "an action called from a tool body requires version 11",
+        ))
+      False -> Ok(Nil)
+    },
+  )
   use Nil <- result.try(case target != V11 && state.source != None {
     True ->
       Error(Unrepresentable(
@@ -679,10 +696,16 @@ fn action(action: ActionRecord) -> Json {
         0 -> []
         replays -> [#("replays", json.int(replays))]
       },
-      case action.recalled_from {
-        None -> []
-        Some(from) -> [#("recalled_from", action_id(from))]
-      },
+      list.append(
+        case action.recalled_from {
+          None -> []
+          Some(from) -> [#("recalled_from", action_id(from))]
+        },
+        case action.caller {
+          None -> []
+          Some(caller) -> [#("caller", action_id(caller))]
+        },
+      ),
     ),
   ))
 }
@@ -1670,6 +1693,16 @@ fn action_decoder(found: Int) -> Decoder(ActionRecord) {
     None,
     decode.map(action_id_decoder(), Some),
   )
+  use caller <- decode.then(case found >= 11 {
+    True ->
+      decode.optional_field(
+        "caller",
+        None,
+        decode.map(action_id_decoder(), Some),
+        decode.success,
+      )
+    False -> decode.success(None)
+  })
   decode.success(ActionRecord(
     id,
     call,
@@ -1678,6 +1711,7 @@ fn action_decoder(found: Int) -> Decoder(ActionRecord) {
     child,
     replays,
     recalled_from,
+    caller,
   ))
 }
 

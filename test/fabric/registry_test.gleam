@@ -275,5 +275,6 @@ fn call() -> tool.Call {
     correlation: correlation.from_key("registry"),
     ancestors: [],
     source: None,
+    reads: tool.no_reads(),
   )
 }

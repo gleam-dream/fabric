@@ -297,6 +297,10 @@ pub type Event {
   Settled(ActionId, invocation.Outcome)
   /// A stopped action's bound for its settlement has passed.
   SettlementDue(ActionId)
+  /// The body of the running action `caller` calls reads of the run
+  /// (`tool.call_reads`), with the ids `nested_ids` gave: each is gated as
+  /// a model's call is and becomes a nested action of the batch.
+  CodeCalls(caller: ActionId, calls: List(#(ActionId, ToolCall)))
 }
 
 /// What became of a delegation's child run.
@@ -461,7 +465,8 @@ pub fn reads_clock(event: Event) -> Bool {
     | FamilyBudgetReached(_)
     | ChildStarted(_)
     | Settled(..)
-    | SettlementDue(_) -> False
+    | SettlementDue(_)
+    | CodeCalls(..) -> False
   }
 }
 
@@ -661,6 +666,8 @@ fn step_phase(
       use actions <- result.try(child_started(actions, id))
       Ok(#(State(..state, phase: Acting(turn, actions)), []))
     }
+    Acting(turn, actions), CodeCalls(caller, calls) ->
+      code_calls(env, state, turn, actions, caller, calls)
     Acting(turn, actions), ChildEnded(id, ChildMissing) ->
       child_missing(env, state, turn, actions, id)
     Acting(turn, actions), ChildEnded(id, result) -> {
@@ -683,15 +690,19 @@ fn step_phase(
       Ok(#(State(..state, phase: Stopping(turn, actions, reason, halted)), []))
     }
     Stopping(turn, actions, reason, halted), ToolLost(id, why) -> {
-      use actions <- result.try(update(
+      use actions <- result.try(update_record(
         actions,
         id,
-        lose(id, lost_report <> why),
+        lose_record(id, lost_report <> why),
       ))
       Ok(#(State(..state, phase: Stopping(turn, actions, reason, halted)), []))
     }
     Stopping(turn, actions, reason, halted), ToolInterrupted(id, evidence) -> {
-      use actions <- result.try(update(actions, id, lose(id, evidence)))
+      use actions <- result.try(update_record(
+        actions,
+        id,
+        lose_record(id, evidence),
+      ))
       Ok(#(State(..state, phase: Stopping(turn, actions, reason, halted)), []))
     }
     Stopping(turn, actions, reason, _), ToolsStopped -> {
@@ -876,7 +887,7 @@ fn finish_stop(
         run.Running, None ->
           case list.contains(awaiting, action.id) {
             True -> action
-            False -> ActionRecord(..action, state: run.Uncertain(evidence))
+            False -> ActionRecord(..action, state: lost_state(action, evidence))
           }
         run.Running, Some(_) -> ActionRecord(..action, state: run.Delegated)
         run.Queued, _ -> ActionRecord(..action, state: run.NotStarted)
@@ -1309,7 +1320,10 @@ fn replay_running(env: Env(context), state: State) -> State {
         phase: Acting(
           turn,
           list.map(actions, fn(action) {
-            case action.state, replayable(env, action) {
+            case
+              action.state,
+              replayable(env, action) && action.caller == None
+            {
               run.Running, True ->
                 ActionRecord(
                   ..action,
@@ -1554,6 +1568,7 @@ fn tools_requested(
             None,
             0,
             None,
+            None,
           )
         })
       case continuation_blocked(state, usage) {
@@ -1604,6 +1619,154 @@ fn token_exhausted(state: State, budget: Int) -> Outcome(String) {
   run.BudgetExhausted(run.TokenLimit(budget, tokens_used(state.usage)))
 }
 
+/// The ids of `count` calls the body of `caller` makes next: its call id,
+/// `/`, and a number counting on from its earlier calls, skipping any id
+/// the batch already has.
+pub fn nested_ids(
+  state: State,
+  caller: ActionId,
+  count: Int,
+) -> List(ActionId) {
+  let taken = list.map(current(state), fn(action) { action.id })
+  nested_from(taken, caller, 1, count, [])
+}
+
+fn nested_from(
+  taken: List(ActionId),
+  caller: ActionId,
+  n: Int,
+  count: Int,
+  acc: List(ActionId),
+) -> List(ActionId) {
+  case count {
+    0 -> list.reverse(acc)
+    _ -> {
+      let id = ActionId(caller.turn, caller.call_id <> "/" <> int.to_string(n))
+      case list.contains(taken, id) {
+        True -> nested_from(taken, caller, n + 1, count, acc)
+        False -> nested_from(taken, caller, n + 1, count - 1, [id, ..acc])
+      }
+    }
+  }
+}
+
+/// Whether `id` names a nested action of the current batch (`CodeCalls`).
+pub fn is_nested(state: State, id: ActionId) -> Bool {
+  list.any(current(state), fn(action) {
+    action.id == id && action.caller != None
+  })
+}
+
+/// The results of the nested actions `ids` once none of them is still to
+/// run: `Ok` with each one's state, in order. `Error(Nil)` while one is
+/// queued or running. An id the batch does not hold (the run moved on) has
+/// no state.
+pub fn nested_states(
+  state: State,
+  ids: List(ActionId),
+) -> Result(List(Option(ActionState)), Nil) {
+  let actions = list.append(state.history, current(state))
+  list.try_map(ids, fn(id) {
+    case list.find(actions, fn(action) { action.id == id }) {
+      Ok(action) ->
+        case action.state {
+          run.Queued | run.Running | run.AwaitingApproval(..) ->
+            case state.phase {
+              Acting(..) | Stopping(..) -> Error(Nil)
+              _ -> Ok(Some(action.state))
+            }
+          other -> Ok(Some(other))
+        }
+      Error(Nil) -> Ok(None)
+    }
+  })
+}
+
+/// The reads the running action `caller` calls from its body: each passes
+/// the gate and the policy as a model's call does, as a nested action of
+/// the batch. An approval cannot be asked for from code, nor a handover
+/// made: both are refused. An allowed read is answered by an earlier
+/// identical read that succeeded or queued; `step` dispatches it.
+fn code_calls(
+  env: Env(context),
+  state: State,
+  turn: Int,
+  actions: List(ActionRecord),
+  caller: ActionId,
+  calls: List(#(ActionId, ToolCall)),
+) -> Transition(Rejection) {
+  use _ <- result.try(
+    list.find(actions, fn(action) {
+      action.id == caller
+      && action.caller == None
+      && action.child == None
+      && action.state == run.Running
+    })
+    |> result.replace_error(UnknownAction(caller)),
+  )
+  let admitted =
+    list.try_fold(calls, actions, fn(batch, entry) {
+      let #(id, call) = entry
+      let record = fn(action_state) {
+        ActionRecord(id, call, action_state, [], None, 0, None, Some(caller))
+      }
+      let others = list.append(state.history, batch)
+      use gated <- result.map(code_gate(env, state, id, call))
+      let nested = case gated {
+        Refused(action_state) -> record(action_state)
+        Decided(policy.Deny(reason)) -> record(run.Denied(reason))
+        Decided(policy.RequireApproval(_)) ->
+          record(run.Denied(
+            "the policy requires an approval, which a call from code cannot ask for",
+          ))
+        Decided(policy.HandOver(reason)) ->
+          record(run.Denied(
+            "the policy hands the call over, which a call from code cannot do: "
+            <> reason,
+          ))
+        Decided(policy.Allow) -> read_admitted(env, record(run.Queued), others)
+      }
+      list.append(batch, [nested])
+    })
+  case admitted {
+    Error(failure) ->
+      Ok(stop(
+        State(..state, phase: Acting(turn, actions)),
+        turn,
+        actions,
+        HostFault(failure),
+      ))
+    Ok(actions) -> Ok(settle(env, State(..state, phase: Acting(turn, actions))))
+  }
+}
+
+/// The gate for a read called from a tool body: a tool code may not call
+/// is unknown to it.
+fn code_gate(
+  env: Env(context),
+  state: State,
+  id: ActionId,
+  call: ToolCall,
+) -> Result(Gated, HostFailure) {
+  case registry.admit(env.registry, call.name, call.arguments_json) {
+    Error(registry.NotRegistered) -> Ok(Refused(run.UnknownTool))
+    Error(registry.MalformedArguments(detail)) ->
+      Ok(Refused(run.InvalidArguments(detail)))
+    Ok(Nil) ->
+      case registry.callable_from_code(env.registry, call.name) {
+        False -> Ok(Refused(run.UnknownTool))
+        True ->
+          decide_policy(
+            env,
+            state.run,
+            id,
+            call,
+            registry.target(env.registry, call.name),
+          )
+      }
+  }
+}
+
 fn admit_batch(
   env: Env(context),
   state: State,
@@ -1619,7 +1782,8 @@ fn admit_batch(
         // A call after a handover is never admitted, so the policy does
         // not see it.
         Some(_) -> {
-          let record = ActionRecord(id, call, run.NotStarted, [], None, 0, None)
+          let record =
+            ActionRecord(id, call, run.NotStarted, [], None, 0, None, None)
           Ok(#(issued, list.append(records, [record])))
         }
         None -> {
@@ -1733,7 +1897,12 @@ fn gate(
 ) -> Result(Gated, HostFailure) {
   let target = registry.target(env.registry, call.name)
   let limits = state.limits
-  case registry.admit(env.registry, call.name, call.arguments_json), target {
+  let admission = case registry.direct(env.registry, call.name) {
+    True -> registry.admit(env.registry, call.name, call.arguments_json)
+    // A tool only code may call is not declared to the model.
+    False -> Error(registry.NotRegistered)
+  }
+  case admission, target {
     Error(registry.NotRegistered), _ -> Ok(Refused(run.UnknownTool))
     Error(registry.MalformedArguments(detail)), _ ->
       Ok(Refused(run.InvalidArguments(detail)))
@@ -1794,7 +1963,7 @@ fn admitted(
   others: List(ActionRecord),
 ) -> ActionRecord {
   let record = fn(action_state) {
-    ActionRecord(id, call, action_state, [], None, 0, None)
+    ActionRecord(id, call, action_state, [], None, 0, None, None)
   }
   case gated {
     Refused(action_state) -> record(action_state)
@@ -2011,6 +2180,34 @@ fn lose(
   }
 }
 
+/// `lose` for a whole record: a read called from a tool body that lost its
+/// result failed, since it changed nothing (`lost_state`).
+fn lose_record(
+  id: ActionId,
+  evidence: String,
+) -> fn(ActionRecord) -> Result(ActionRecord, Rejection) {
+  fn(action: ActionRecord) {
+    lose(id, evidence)(action.state)
+    |> result.map(fn(next) {
+      case next {
+        run.Uncertain(_) ->
+          ActionRecord(..action, state: lost_state(action, evidence))
+        _ -> ActionRecord(..action, state: next)
+      }
+    })
+  }
+}
+
+/// What a tool action whose body ended without a result becomes: an
+/// uncertain effect, or for a read called from a tool body, a failure its
+/// caller reads, since a read changes nothing.
+fn lost_state(action: ActionRecord, evidence: String) -> ActionState {
+  case action.caller {
+    Some(_) -> run.ToolFailed(invocation.error_content(evidence))
+    None -> run.Uncertain(evidence)
+  }
+}
+
 /// A tool body that stopped without a result of its own: it crashed, ran
 /// past its timeout, or its task exited. A replayable tool with attempts
 /// left is queued and started again; a view tool without attempts left
@@ -2045,13 +2242,9 @@ fn interrupted(
                   state: run.ToolFailed(invocation.error_content(evidence)),
                 ),
               )
-            False ->
-              lose(id, evidence)(action.state)
-              |> result.map(fn(next) { ActionRecord(..action, state: next) })
+            False -> lose_record(id, evidence)(action)
           }
-        _, _ ->
-          lose(id, evidence)(action.state)
-          |> result.map(fn(next) { ActionRecord(..action, state: next) })
+        _, _ -> lose_record(id, evidence)(action)
       }
     }),
   )
@@ -2124,11 +2317,23 @@ fn settle(env: Env(context), state: State) -> #(State, List(Effect)) {
     Acting(turn, actions) -> {
       let actions = follow(env, actions)
       let state = State(..state, phase: Acting(turn, actions))
-      case list.try_map(actions, fn(action) { model_content(action.state) }) {
-        Error(Nil) -> #(state, [])
-        Ok(contents) -> {
+      // The model's calls each need a result it can see; a nested call
+      // (made from a tool body) needs only to have stopped, and its result
+      // went to its caller.
+      let #(nested, called) =
+        list.partition(actions, fn(action) { action.caller != None })
+      let nested_active =
+        list.any(nested, fn(action) {
+          action.state == run.Queued || action.state == run.Running
+        })
+      case
+        nested_active,
+        list.try_map(called, fn(action) { model_content(action.state) })
+      {
+        True, _ | _, Error(Nil) -> #(state, [])
+        False, Ok(contents) -> {
           let results =
-            list.map2(actions, contents, fn(action, content) {
+            list.map2(called, contents, fn(action, content) {
               model.ToolResultMessage(action.call.id, content)
             })
           State(
@@ -2478,7 +2683,11 @@ pub fn abandon(state: State) -> State {
           list.map(actions, fn(action) {
             case action.state, action.child {
               run.Running, None ->
-                ActionRecord(..action, state: run.Uncertain(lost_evidence))
+                ActionRecord(..action, state: lost_state(action, lost_evidence))
+              // A read called from a body that is lost is withdrawn: the
+              // body, run again, calls it again.
+              run.Queued, None if action.caller != None ->
+                ActionRecord(..action, state: run.NotStarted)
               // The child run is durable: it exists, or recovery starts it.
               run.Running, Some(_) ->
                 ActionRecord(..action, state: run.Delegated)

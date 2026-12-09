@@ -7,6 +7,7 @@ import fabric/model
 import fabric/policy
 import fabric/run
 import fabric/tool as fabric_tool
+import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -24,6 +25,8 @@ pub type RegistryError {
   InvalidName(String)
   /// The input codec has no JSON Schema to declare.
   SchemaUnavailable(String)
+  /// The tool is callable only from code, and is not a read.
+  CodeOnlyNotRead(String)
   /// A tool's own bound is outside `minimum..maximum`.
   InvalidToolLimit(
     name: String,
@@ -73,6 +76,12 @@ pub fn new(
           let errors = case tool.input_schema(tool) {
             Ok(_) -> errors
             Error(_) -> [SchemaUnavailable(name), ..errors]
+          }
+          let errors = case
+            tool.code_only(tool) && !tool.callable_from_code(tool)
+          {
+            True -> [CodeOnlyNotRead(name), ..errors]
+            False -> errors
           }
           let bounded = fn(errors, value, limit, minimum, maximum) {
             case value {
@@ -126,14 +135,41 @@ fn valid_name(name: String) -> Bool {
   wire_tool.check_name(name) |> result.is_ok
 }
 
+/// The tools the model may call, each described as its run's tool bodies
+/// may call reads (`code_reads`).
 pub fn declarations(registry: Registry(context)) -> List(model.ToolSpec) {
+  let reads = code_reads(registry)
   list.filter_map(registry.order, fn(name) {
     use tool <- result.try(dict.get(registry.tools, name))
+    use <- bool.guard(!tool.direct(tool), Error(Nil))
     use schema <- result.map(
       tool.input_schema(tool) |> result.replace_error(Nil),
     )
-    model.ToolSpec(name, tool.description(tool), schema)
+    model.ToolSpec(name, tool.described(tool, reads), schema)
   })
+}
+
+/// The reads a tool body may call, in tool order.
+pub fn code_reads(registry: Registry(context)) -> List(tool.CodeRead) {
+  list.filter_map(registry.order, fn(name) {
+    dict.get(registry.tools, name) |> result.try(tool.code_read)
+  })
+}
+
+/// Whether the model may call `name` (it is declared to it).
+pub fn direct(registry: Registry(context), name: String) -> Bool {
+  case dict.get(registry.tools, name) {
+    Ok(tool) -> tool.direct(tool)
+    Error(Nil) -> False
+  }
+}
+
+/// Whether a tool body may call `name`: a registered read that allows it.
+pub fn callable_from_code(registry: Registry(context), name: String) -> Bool {
+  case dict.get(registry.tools, name) {
+    Ok(tool) -> tool.callable_from_code(tool)
+    Error(Nil) -> False
+  }
 }
 
 /// Checks that `name` is registered and its arguments decode with the

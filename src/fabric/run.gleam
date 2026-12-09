@@ -559,6 +559,13 @@ pub fn describe_action_state(state: ActionState) -> String {
 /// that ran, success or typed failure. Only a `Succeeded` or `ToolFailed`
 /// action carries it; every other action has `None`. A record written
 /// before Fabric 0.8 reads as `None`.
+///
+/// `caller` names the action whose tool body made this call: a read called
+/// from code (`tool.call_reads`), such as from the Lua of `fabric_sandbox`,
+/// is a nested action of the batch, with an id that extends its caller's
+/// (`c1/1`, `c1/2`, ...). Its result goes back to its caller, never to the
+/// model. `None` for a call the model made, and in a record written before
+/// version 11.
 pub type ActionRecord {
   ActionRecord(
     id: ActionId,
@@ -568,6 +575,7 @@ pub type ActionRecord {
     child: Option(RunId),
     replays: Int,
     recalled_from: Option(ActionId),
+    caller: Option(ActionId),
   )
 }
 

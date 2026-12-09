@@ -170,14 +170,8 @@ pub fn requests_and_tool_calls_carry_the_run_and_its_correlation_test() {
   #(second.run, second.turn, second.correlation)
   |> should.equal(#(id, 2, ticket))
   let assert Ok(call) = process.receive(calls, 30_000)
-  call
-  |> should.equal(tool.Call(
-    run: id,
-    action: run.ActionId(1, "c1"),
-    correlation: ticket,
-    ancestors: [],
-    source: None,
-  ))
+  #(call.run, call.action, call.correlation, call.ancestors, call.source)
+  |> should.equal(#(id, run.ActionId(1, "c1"), ticket, [], None))
 }
 
 /// Without a caller correlation, the run's is derived from its id.

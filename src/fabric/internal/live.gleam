@@ -7,6 +7,7 @@ import fabric/internal/executor
 import fabric/internal/invocation
 import fabric/model.{type ModelError, type Reply, type ToolCall}
 import fabric/run.{type ActionId}
+import fabric/tool
 import gleam/erlang/process.{type Pid, type Subject}
 import gleam/option.{type Option}
 import gleam/time/duration.{type Duration}
@@ -20,7 +21,10 @@ import gleam/time/duration.{type Duration}
 /// call) is started, returning the event that reports the start.
 pub type Work {
   Work(
-    invoke: fn(State, ActionId, ToolCall) -> fn() -> invocation.Outcome,
+    /// The last argument is the runner, which a body's calls of the
+    /// run's reads go to (`Nested`).
+    invoke: fn(State, ActionId, ToolCall, Subject(Message)) ->
+      fn() -> invocation.Outcome,
     start_child: fn(State, ActionId, String, ToolCall) ->
       Result(controller.Event, String),
   )
@@ -56,6 +60,14 @@ pub type Message {
   PollChildren
   ChildrenRead(List(#(ActionId, controller.ChildResult)))
   StoreDown
+  /// The body of the running action `caller` calls reads of the run
+  /// (`tool.call_reads`); `reply` gets their results once every one has
+  /// one.
+  Nested(
+    caller: ActionId,
+    calls: List(#(String, String)),
+    reply: Subject(List(Result(String, tool.ReadError))),
+  )
 }
 
 pub type CommandReply {

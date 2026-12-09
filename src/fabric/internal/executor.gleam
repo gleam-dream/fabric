@@ -61,6 +61,11 @@ type Message(identity, outcome) {
   Expired(Pid)
   Done(identity, Result(outcome, String))
   Exited(Pid, process.ExitReason)
+  /// A running body waits for work it started (its calls of reads): its
+  /// slot is lent to other jobs until it is resumed.
+  Suspend(identity)
+  /// The body may go on once a slot is free: `go` is called then.
+  Resume(identity, go: fn() -> Nil)
 }
 
 type Loop(identity, outcome) {
@@ -73,6 +78,10 @@ type Loop(identity, outcome) {
     /// The timeout of each running task that has one.
     timeouts: Dict(Pid, Int),
     reported: List(identity),
+    /// Running tasks whose bodies wait and lend their slot.
+    suspended: List(Pid),
+    /// Suspended tasks to go on as slots free, first come first.
+    resuming: List(#(Pid, fn() -> Nil)),
   )
 }
 
@@ -85,7 +94,7 @@ pub fn start(hooks: Hooks(identity, outcome)) -> Executor(identity, outcome) {
       process.trap_exits(True)
       let self = process.new_subject()
       process.send(ready, self)
-      serve(Loop(hooks, parent, self, [], dict.new(), dict.new(), []))
+      serve(Loop(hooks, parent, self, [], dict.new(), dict.new(), [], [], []))
     })
   Executor(pid, process.receive_forever(ready))
 }
@@ -99,6 +108,22 @@ pub fn submit(
   jobs: List(Job(identity, outcome)),
 ) -> Nil {
   process.send(executor.subject, Submit(jobs))
+}
+
+/// Lends the slot of the running body `id` while it waits for work it
+/// started. Its timeout still runs.
+pub fn suspend(executor: Executor(identity, outcome), id: identity) -> Nil {
+  process.send(executor.subject, Suspend(id))
+}
+
+/// Gives the suspended body `id` a slot back, ahead of queued jobs, and
+/// calls `go` once it has one; at once if `id` is not suspended.
+pub fn resume(
+  executor: Executor(identity, outcome),
+  id: identity,
+  go: fn() -> Nil,
+) -> Nil {
+  process.send(executor.subject, Resume(id, go))
 }
 
 /// Kills every task, reports whatever finished first, then `Stopped`.
@@ -139,6 +164,32 @@ fn serve(state: Loop(identity, outcome)) -> Nil {
       serve(state)
     }
     Expired(pid) -> serve(expire(state, pid))
+    Suspend(id) ->
+      case running_pid(state, id) {
+        Ok(pid) -> serve(Loop(..state, suspended: [pid, ..state.suspended]))
+        Error(Nil) -> serve(state)
+      }
+    Resume(id, go) ->
+      case running_pid(state, id) {
+        Ok(pid) ->
+          case list.contains(state.suspended, pid) {
+            True ->
+              serve(
+                Loop(
+                  ..state,
+                  resuming: list.append(state.resuming, [#(pid, go)]),
+                ),
+              )
+            False -> {
+              go()
+              serve(state)
+            }
+          }
+        Error(Nil) -> {
+          go()
+          serve(state)
+        }
+      }
     Exited(pid, _) if pid == state.parent -> kill_all(state)
     Exited(pid, reason) -> serve(task_exited(state, pid, reason))
     Stop -> {
@@ -182,6 +233,8 @@ fn task_exited(
         running: dict.delete(state.running, pid),
         timeouts: dict.delete(state.timeouts, pid),
         reported: list.filter(state.reported, fn(r) { r != id }),
+        suspended: list.filter(state.suspended, fn(p) { p != pid }),
+        resuming: list.filter(state.resuming, fn(r) { r.0 != pid }),
       )
     }
   }
@@ -209,13 +262,49 @@ fn drain(state: Loop(identity, outcome)) -> Nil {
         Exited(pid, _) if pid == state.parent -> Nil
         Exited(pid, _) ->
           drain(Loop(..state, running: dict.delete(state.running, pid)))
-        Submit(_) | Stop | Began(_) | Expired(_) -> drain(state)
+        Submit(_) | Stop | Began(_) | Expired(_) | Suspend(_) | Resume(..) ->
+          drain(state)
       }
   }
 }
 
+fn running_pid(
+  state: Loop(identity, outcome),
+  id: identity,
+) -> Result(Pid, Nil) {
+  dict.to_list(state.running)
+  |> list.find_map(fn(entry) {
+    case entry.1 == id {
+      True -> Ok(entry.0)
+      False -> Error(Nil)
+    }
+  })
+}
+
+/// Bodies that hold a slot: running and not suspended.
+fn active(state: Loop(identity, outcome)) -> Int {
+  dict.size(state.running) - list.length(state.suspended)
+}
+
+/// Fills the free slots: resumed bodies first, then queued jobs.
 fn fill(state: Loop(identity, outcome)) -> Loop(identity, outcome) {
-  case state.queue, dict.size(state.running) < state.hooks.max_in_flight {
+  case state.resuming, active(state) < state.hooks.max_in_flight {
+    [#(pid, go), ..rest], True -> {
+      go()
+      fill(
+        Loop(
+          ..state,
+          resuming: rest,
+          suspended: list.filter(state.suspended, fn(p) { p != pid }),
+        ),
+      )
+    }
+    _, _ -> fill_queue(state)
+  }
+}
+
+fn fill_queue(state: Loop(identity, outcome)) -> Loop(identity, outcome) {
+  case state.queue, active(state) < state.hooks.max_in_flight {
     [Job(id, body, timeout), ..rest], True -> {
       let hooks = state.hooks
       let self = state.self
@@ -233,7 +322,7 @@ fn fill(state: Loop(identity, outcome)) -> Loop(identity, outcome) {
         Some(ms) -> dict.insert(state.timeouts, pid, ms)
         None -> state.timeouts
       }
-      fill(
+      fill_queue(
         Loop(
           ..state,
           queue: rest,

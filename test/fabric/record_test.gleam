@@ -31,6 +31,7 @@ fn action(id: String, state: run.ActionState) -> run.ActionRecord {
     None,
     0,
     None,
+    None,
   )
 }
 
@@ -91,6 +92,7 @@ fn every_action() -> List(run.ActionRecord) {
       ],
       None,
       0,
+      None,
       None,
     ),
   ]
@@ -426,6 +428,7 @@ pub fn a_version_1_record_is_read_as_a_root_run_without_sub_agents_test() {
           None,
           0,
           None,
+          None,
         ),
       ]),
       family_budget: None,
@@ -498,6 +501,7 @@ pub fn a_record_continues_only_under_its_agent_and_tools_test() {
           None,
           0,
           None,
+          None,
         ),
         run.ActionRecord(
           ActionId(2, "old"),
@@ -506,6 +510,7 @@ pub fn a_record_continues_only_under_its_agent_and_tools_test() {
           [],
           None,
           0,
+          None,
           None,
         ),
       ]),

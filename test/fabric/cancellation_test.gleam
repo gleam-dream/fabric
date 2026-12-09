@@ -442,6 +442,7 @@ fn store_stopping_root(store: store.Store, id: String) -> Nil {
             Some(support.id(id <> "-1")),
             0,
             None,
+            None,
           ),
         ],
         controller.CancelRequested,
@@ -514,7 +515,16 @@ pub fn a_tool_under_a_stopping_ancestor_never_starts_test() {
         model.AssistantMessage(model.AssistantTurn("", [t1], None)),
       ],
       controller.Acting(1, [
-        run.ActionRecord(ActionId(1, "t1"), t1, run.Queued, [], None, 0, None),
+        run.ActionRecord(
+          ActionId(1, "t1"),
+          t1,
+          run.Queued,
+          [],
+          None,
+          0,
+          None,
+          None,
+        ),
       ]),
     )
 
@@ -691,6 +701,7 @@ pub fn a_reattached_sub_agent_under_a_stopping_ancestor_never_starts_test() {
           [],
           Some(support.id("run-elders-1-1")),
           0,
+          None,
           None,
         ),
       ]),
