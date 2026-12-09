@@ -2,7 +2,7 @@
 
 ## About this repo
 
-`fabric` — A bounded, typed LLM agent and agentic graph runtime for Gleam: typed application operations, an explicit policy gate, pure controllers, and supervised OTP runners with cancellation. It consumes llm_wire for providers and json_blueprint for codecs. Neither Saga nor Grind is a core dependency. The design layer under `docs/` owns the contracts, the vocabulary and the rationale; the PostgreSQL adapter has its own nested design layer.
+`fabric` — A bounded, typed LLM agent and agentic graph runtime for Gleam: typed application operations, an explicit policy gate, pure controllers, and supervised OTP runners with cancellation. It consumes llm_wire for providers and json_blueprint for codecs. Neither Saga nor Grind is a core dependency. The design layer under `docs/` owns the contracts, the vocabulary and the rationale; the PostgreSQL adapter and the sandbox package each have their own nested design layer.
 
 ## Tooling
 
@@ -20,7 +20,7 @@ Use the shared tools directly, then run application tests:
 
 ```sh
 nix flake check
-nix run .#design-gate-check -- docs/design . --nested-project integrations/fabric_postgres
+nix run .#design-gate-check -- docs/design . --nested-project integrations/fabric_postgres --nested-project integrations/fabric_sandbox
 nix develop --command bash scripts/test.sh
 ```
 
@@ -71,7 +71,7 @@ verbatim): states `needs-triage`, `needs-info`, `ready-for-agent`,
 **AI disclaimer** — AI-authored tracker comments start with
 `AI-assisted contribution.`
 
-**Shared design validation** — `nix run .#design-gate-check -- docs/design . --nested-project integrations/fabric_postgres`
+**Shared design validation** — `nix run .#design-gate-check -- docs/design . --nested-project integrations/fabric_postgres --nested-project integrations/fabric_sandbox`
 uses the pinned design-layer implementation for render freshness, vocabulary and
 layer integrity. `nix run .#design-gate-render -- docs/design docs/design/design-layer.pdf`
 updates the rendered document; `nix run .#design-gate-context -- docs/design` exports
@@ -84,8 +84,8 @@ context. Run these tools sequentially because they share `.render`.
 Keep README Gleam examples in compiled example or consumer source. Use named
 `snips-start` / `snips-end` regions (or include a whole example module), and retain
 Prettier ignore ranges around generated README blocks. Format the source first,
-then run `nix run .#snips -- --commands deny README.md integrations/fabric_postgres/README.md`. CI runs
-`nix run .#snips -- --check --commands deny README.md integrations/fabric_postgres/README.md` using the shared pinned
+then run `nix run .#snips -- --commands deny README.md integrations/fabric_postgres/README.md integrations/fabric_sandbox/README.md`. CI runs
+`nix run .#snips -- --check --commands deny README.md integrations/fabric_postgres/README.md integrations/fabric_sandbox/README.md` using the shared pinned
 package. Snips checks synchronization; existing example tests check behavior.
 
 ## Commit messages

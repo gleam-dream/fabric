@@ -1,0 +1,26 @@
+# Fabric's sandbox: a bounded in-memory workspace of files and a Luerl
+# evaluator over it, offered to an agent as one `lua` tool. A separate
+# package, so that Fabric itself does not depend on Luerl.
+name = "fabric_sandbox"
+version = "0.1.0"
+target = "erlang"
+gleam = ">= 1.18.0"
+licenses = ["Apache-2.0"]
+description = "A Lua sandbox over a virtual file system for Fabric agents."
+
+[dependencies]
+gleam_stdlib = ">= 0.70.0 and < 2.0.0"
+gleam_erlang = ">= 1.0.0 and < 2.0.0"
+gleam_otp = ">= 1.0.0 and < 2.0.0"
+gleam_crypto = ">= 1.6.0 and < 2.0.0"
+gleam_time = ">= 1.11.0 and < 2.0.0"
+fabric = ">= 0.8.0 and < 0.9.0"
+json_blueprint = ">= 3.0.0 and < 4.0.0"
+# Luerl 1.5.1 leaves string.gmatch a stub; the package installs a Lua
+# polyfill (src/fabric_sandbox/lua.gleam). Raise this requirement and drop the
+# polyfill once a release implements gmatch.
+luerl = ">= 1.5.0 and < 2.0.0"
+
+[dev-dependencies]
+gleeunit = ">= 1.0.0 and < 2.0.0"
+gleam_json = ">= 3.0.0 and < 4.0.0"

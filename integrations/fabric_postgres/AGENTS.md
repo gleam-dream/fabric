@@ -21,10 +21,10 @@
 - No separate flake, issue tracker, pool or universal durability abstraction is
   introduced here. Never inspect or copy `.env.local` or credential values.
 
-The parent CI runs the imported design checker for both layers:
+The parent CI runs the imported design checker for every layer:
 
 ```sh
-nix run .#design-gate-check -- docs/design . --nested-project integrations/fabric_postgres
+nix run .#design-gate-check -- docs/design . --nested-project integrations/fabric_postgres --nested-project integrations/fabric_sandbox
 ```
 
 ## Commit messages

@@ -25,11 +25,28 @@ its view and a safe place to compute.
   held, because it was never persisted or its storage deleted it, is answered
   as no longer retained, as recall answers for a pruned run.
 
-- The model receives one tool, `lua(code)`, that lists, reads, writes and
+- The model receives one tool, `lua(source)`, that lists, reads, writes and
   computes over the workspace. Its default bounds, each settable by the
   application: 16 KiB of printed output, beyond which the output is truncated
   with a note naming the file that holds all of it; 10 seconds; about 400 MB of
   process heap.
+- The BEAM checks a process's heap limit only when it collects garbage, so
+  the heap bound is enforced at collection, not at each allocation. Most Lua
+  code allocates in small steps and is killed near the bound. One call that
+  builds a large string in one allocation would pass it first, by as much as
+  it asks for: `string.rep` of a 1 MB string 1,500 times reached 1.65 GB
+  under a 400 MB bound. So every library call that can build a string many
+  times longer than its arguments bounds its result before building it and
+  raises a Lua error past a cap of a quarter of the heap bound: `string.rep`,
+  `table.concat` (counting the table raw, as Luerl's concat reads it),
+  `string.gsub` (counting each replacement a function or table answers, and
+  the matches times a string replacement), `string.format` (counting each
+  string argument) and `os.date`. `print` builds only the output it keeps.
+  Operations whose result is at most about as long as their input, such as
+  `string.upper` or `string.reverse`, or that build lists the heap bound
+  sees, rely on collection, as does `..`: it builds a string as long as its
+  two operands in one allocation, so repeated doubling can end near twice
+  the bound before it is killed.
 - Luerl 1.5.1, the latest release, leaves `string.gmatch` a stub that always
   fails, though its main branch implements it. The package installs a Lua
   `gmatch` before the model's code runs and tests it, with the standard
@@ -52,3 +69,11 @@ the other.
   would have; its record, which holds every tool result, is unaffected, and
   files carry no execution authority.
 - Neither the workspace nor the evaluator is usable without Fabric.
+- The sandbox's memory is sized by a rule, not a single bound. Each
+  evaluation may hold up to its heap bound, up to twice it when it doubles a
+  string, and calls of one run take turns, so evaluations take up to the
+  number of runs calling `lua` at once times the heap bound. Each live
+  workspace holds up to its total-bytes limit until the application releases
+  its run. The in-memory persistence keeps every tree it saved until its
+  process stops. Under the defaults, ten runs evaluating at once can take
+  4 GB, and a hundred unreleased runs 3.2 GB of files.

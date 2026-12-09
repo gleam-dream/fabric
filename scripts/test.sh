@@ -6,7 +6,7 @@ native_output="$(mktemp -d)"
 trap 'rm -rf "$native_output"' EXIT
 unset OPENAI_API_KEY TYPESAFE_API_KEY FABRIC_DECISION_MODEL FABRIC_CLASSIFIER_MODEL
 export PYTHONDONTWRITEBYTECODE=1
-for package in . consumers/saga_tool integrations/fabric_postgres consumers/relay_tools \
+for package in . consumers/saga_tool integrations/fabric_postgres integrations/fabric_sandbox consumers/relay_tools \
   consumers/app consumers/graph consumers/decision consumers/jobs consumers/writing \
   consumers/approvers_hellhound examples/usage experiments/workflow_composition; do (
     cd "$package"

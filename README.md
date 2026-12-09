@@ -8,6 +8,9 @@
 > - Stored records need no migration. One run reads one world only for a run that Fabric 0.8 alone has started and continued: a run that a 0.7 node wrote can hold two results for one read.
 > - Fabric 0.8.0 depends on the same ranges as 0.7.0: `llm_wire >= 0.3.0 and < 0.4.0`, `http_gun >= 0.4.0 and < 0.5.0`, `json_blueprint >= 3.0.0 and < 4.0.0` and `sinal >= 0.2.0 and < 0.4.0`.
 > - The PostgreSQL adapter for Fabric 0.8 is `fabric_postgres-v0.7.0`: it requires `fabric >= 0.8.0 and < 0.9.0` and changes no adapter API and no table. `fabric_postgres-v0.6.0` remains the adapter for Fabric 0.7.
+>   The optional [sandbox](https://github.com/gleam-dream/fabric/blob/main/integrations/fabric_sandbox/README.md)
+>   gives an agent a workspace of files and a `lua` tool over it; it also installs
+>   from a Git subdirectory.
 > - Depend on `fabric >= 0.8.0 and < 0.9.0`.
 
 [![CI](https://github.com/gleam-dream/fabric/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/gleam-dream/fabric/actions/workflows/ci.yml)

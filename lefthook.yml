@@ -13,4 +13,4 @@ pre-commit:
       run: nix fmt -- {staged_files}
       stage_fixed: true
     design:
-      run: nix run .#design-gate-check -- docs/design . --nested-project integrations/fabric_postgres
+      run: nix run .#design-gate-check -- docs/design . --nested-project integrations/fabric_postgres --nested-project integrations/fabric_sandbox
