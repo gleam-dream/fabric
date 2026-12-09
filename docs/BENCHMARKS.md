@@ -182,6 +182,37 @@ One round per task: these runs confirm that the ported benchmark reproduces
 the prototype's view results, and that Gemini accepts the status line as a
 user message of its own after a turn's function responses, and nothing more.
 
+### Comparison of the three arms
+
+Taken on 9 December 2026 with `bench/` at the top of the 0.9 stack, after the
+second review's fixes, by
+`dev/bench-live --model gemini-4-neon --rounds 3 --gap-ms 4000`: four tasks,
+three arms, three rounds, a 24k-token window. Raw data:
+[`bench/results/2026-12-09-gemini-4-neon-comparison.jsonl`](../bench/results/2026-12-09-gemini-4-neon-comparison.jsonl).
+Input tokens are the mean over the three rounds, with the range for the long
+tasks.
+
+| Task   | Full                         | Compact                  | View                     |
+| ------ | ---------------------------- | ------------------------ | ------------------------ |
+| lookup | 3/3, 636 in                  | 3/3, 628 in              | 3/3, 2,176 in            |
+| ledger | 0/3 (window)                 | 3/3, 180k in (114k–273k) | 3/3, 101k in (100k–101k) |
+| logs   | 0/3 (window 2, output limit) | 3/3, 459k in (307k–586k) | 3/3, 129k in (116k–140k) |
+| sales  | 3/3, 2,166 in                | 3/3, 2,854 in            | 3/3, 4,208 in            |
+
+- Under pressure the view finished every run, with 7 to 10 edits per run and
+  its largest request at 11k to 13k tokens. The full transcript passed the
+  window on every long-task run but one, which reached its output limit.
+- Against application compaction the view used 44% fewer input tokens on
+  `ledger` and 72% fewer on `logs`, in fewer turns and with a much narrower
+  spread. Freehand measured 7 to 19 percent in cost for its own compaction
+  preset; this compaction arm is cruder (it clears results, it does not
+  summarise) and these are input tokens, not cost, so the two are not
+  comparable.
+- Without pressure the view costs about 1,500 more input tokens a run, its
+  tool declarations and status line.
+- Cached input was not counted, so billing, where a stable prefix matters, is
+  unmeasured. No harness outside Fabric was run.
+
 ### Limits
 
 - One model and one provider; other models may manage their view differently
