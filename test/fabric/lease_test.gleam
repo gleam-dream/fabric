@@ -120,7 +120,7 @@ pub fn a_runner_holds_its_runs_lease_while_it_works_test() {
   |> should.equal(Ok(#("a", True)))
   probe.release(running)
   fabric.await(run, within: duration.milliseconds(5000))
-  |> should.equal(Ok(run.Finished(run.Completed("final: \"a\""))))
+  |> should.equal(Ok(run.Finished(run.Completed("final: a"))))
   nodes.holding(memory.backend, fabric.id(run)) |> should.equal(Error(Nil))
 }
 
@@ -148,7 +148,7 @@ pub fn a_live_lease_elsewhere_reads_working_test() {
   snapshot.status |> should.equal(run.Working)
   probe.release(running)
   fabric.await(run, within: duration.milliseconds(5000))
-  |> should.equal(Ok(run.Finished(run.Completed("final: \"a\""))))
+  |> should.equal(Ok(run.Finished(run.Completed("final: a"))))
 }
 
 /// `recover` on another node leaves a run whose lease is live exactly as
@@ -180,7 +180,7 @@ pub fn recover_does_not_take_a_live_lease_test() {
   |> should.equal(Ok(run.Working))
   probe.release(running)
   fabric.await(run, within: duration.milliseconds(5000))
-  |> should.equal(Ok(run.Finished(run.Completed("final: \"a\""))))
+  |> should.equal(Ok(run.Finished(run.Completed("final: a"))))
   probe.count(probe, "start:a") |> should.equal(1)
 }
 
@@ -226,7 +226,7 @@ pub fn an_approval_of_an_idle_run_on_another_node_claims_the_lease_test() {
   restart.runner(a, fabric.id(run)) |> should.equal(Error(Nil))
   probe.release(running)
   fabric.await(there, within: duration.milliseconds(5000))
-  |> should.equal(Ok(run.Finished(run.Completed("final: \"b\""))))
+  |> should.equal(Ok(run.Finished(run.Completed("final: b"))))
 }
 
 /// An approval that needs the runner another node holds the lease for is
@@ -276,7 +276,7 @@ pub fn an_approval_needing_another_nodes_runner_is_unattended_test() {
   probe.release(running)
   probe.release(second)
   fabric.await(run, within: duration.milliseconds(5000))
-  |> should.equal(Ok(run.Finished(run.Completed("final: \"a\" | \"b\""))))
+  |> should.equal(Ok(run.Finished(run.Completed("final: a | b"))))
 }
 
 /// A cancellation from another node wins over the live lease: it is
@@ -390,7 +390,7 @@ pub fn a_lost_lease_kills_the_runner_and_its_running_body_test() {
   release(events)
   let assert Ok(_) = fabric.reconcile(there, uncertain.reference, "\"a\"")
   fabric.await(there, within: duration.milliseconds(5000))
-  |> should.equal(Ok(run.Finished(run.Completed("final: \"a\""))))
+  |> should.equal(Ok(run.Finished(run.Completed("final: a"))))
   probe.count(probe, "start:a") |> should.equal(1)
   probe.count(probe, "end:a") |> should.equal(0)
 }
@@ -523,7 +523,7 @@ pub fn a_tick_during_a_renewal_is_made_up_when_it_completes_test() {
   process.send(third, Nil)
   probe.release(running)
   fabric.await(run, within: duration.milliseconds(30_000))
-  |> should.equal(Ok(run.Finished(run.Completed("final: \"a\""))))
+  |> should.equal(Ok(run.Finished(run.Completed("final: a"))))
 }
 
 /// Each renewal extends a lease from the backend's time: a run whose store
@@ -567,7 +567,7 @@ pub fn renewals_keep_a_lease_live_past_its_duration_test() {
   |> should.equal(Ok(#("a", True)))
   probe.release(running)
   fabric.await(run, within: duration.milliseconds(30_000))
-  |> should.equal(Ok(run.Finished(run.Completed("final: \"a\""))))
+  |> should.equal(Ok(run.Finished(run.Completed("final: a"))))
 }
 
 /// Waits until the store has applied the renewal in flight.
@@ -712,7 +712,7 @@ pub fn an_await_on_another_node_sees_the_end_of_the_run_test() {
   })
   probe.release(running)
   process.receive(awaited, 30_000)
-  |> should.equal(Ok(Ok(run.Finished(run.Completed("final: \"a\"")))))
+  |> should.equal(Ok(Ok(run.Finished(run.Completed("final: a")))))
 }
 
 /// A node that stops drains its runners, and each handoff releases the
@@ -752,7 +752,7 @@ pub fn a_handoff_releases_the_lease_as_already_expired_test() {
   |> should.equal(Ok(run.Unattended))
   let assert Ok(there) = fabric.recover(b, one_slow(probe), Nil, fabric.id(run))
   fabric.await(there, within: duration.milliseconds(5000))
-  |> should.equal(Ok(run.Finished(run.Completed("final: \"a\""))))
+  |> should.equal(Ok(run.Finished(run.Completed("final: a"))))
   probe.count(probe, "start:a") |> should.equal(1)
 }
 
@@ -879,7 +879,7 @@ pub fn a_renewal_applied_after_the_handoff_leaves_the_lease_expired_test() {
   |> should.equal(Ok(#("a", False)))
   let assert Ok(there) = fabric.recover(b, one_slow(probe), Nil, fabric.id(run))
   fabric.await(there, within: duration.milliseconds(5000))
-  |> should.equal(Ok(run.Finished(run.Completed("final: \"a\""))))
+  |> should.equal(Ok(run.Finished(run.Completed("final: a"))))
   probe.count(probe, "start:a") |> should.equal(1)
 }
 

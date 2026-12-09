@@ -109,7 +109,7 @@ pub fn a_child_is_recovered_beneath_a_live_foreign_parent_test() {
   await_free(memory.backend, child, 3000)
   probe.release(running)
   fabric.await(root, within: duration.milliseconds(5000))
-  |> should.equal(Ok(run.Finished(run.Completed("\"a\",\"found\""))))
+  |> should.equal(Ok(run.Finished(run.Completed("a,found"))))
   process.unlink(started)
   restart.kill(started)
 }

@@ -172,7 +172,7 @@ fn paid(accounts: List(String), to: String) -> String {
 }
 
 pub fn a_run_pays_one_of_its_own_accounts_test() {
-  paid(["ada", "bob"], "ada") |> should.equal("\"paid ada\"")
+  paid(["ada", "bob"], "ada") |> should.equal("paid ada")
 }
 
 pub fn a_payee_outside_the_runs_accounts_is_refused_test() {

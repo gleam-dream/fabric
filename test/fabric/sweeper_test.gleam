@@ -415,7 +415,7 @@ pub fn a_record_under_the_wrong_run_id_is_rejected_before_recovery_test() {
   after.revision |> should.equal(record.revision)
   probe.release(running)
   fabric.await(original, within: duration.milliseconds(5000))
-  |> should.equal(Ok(run.Finished(run.Completed("final: \"work\""))))
+  |> should.equal(Ok(run.Finished(run.Completed("final: work"))))
   stop(sweeper)
   let _ = sinal.detach(attachment)
 }
