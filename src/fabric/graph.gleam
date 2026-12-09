@@ -2711,10 +2711,7 @@ fn public_problem(problem: control.Problem) -> Problem {
 }
 
 fn callback_failed(failure: bounded.Failure) -> Error {
-  case failure {
-    bounded.TimedOut -> CallbackFailed("timed out")
-    bounded.Crashed(reason) -> CallbackFailed("crashed: " <> reason)
-  }
+  CallbackFailed(bounded.describe(failure))
 }
 
 fn store_failed(error: backend.StoreError) -> Error {

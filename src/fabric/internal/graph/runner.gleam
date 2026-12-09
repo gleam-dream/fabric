@@ -136,10 +136,14 @@ pub fn load(
   use #(entry, state) <- result.try(load_raw(runs, id))
   use checked <- result.try(
     bounded.call(options.callback_timeout, fn() { work().validate(state) })
-    |> result.map_error(fn(error) { CallbackFailed(string.inspect(error)) }),
+    |> result.map_error(callback_failed),
   )
   use _ <- result.try(checked |> result.map_error(Incompatible))
   Ok(#(entry, state))
+}
+
+fn callback_failed(failure: bounded.Failure) -> Error {
+  CallbackFailed(bounded.describe(failure))
 }
 
 pub fn load_raw(
@@ -219,7 +223,7 @@ pub fn admit(
       })
       work().admit(state, activation)
     })
-    |> result.map_error(string.inspect)
+    |> result.map_error(bounded.describe)
     |> result.flatten
     |> result.map_error(PolicyRejected),
   )
@@ -577,7 +581,7 @@ fn perform(runner: Runner, effects: List(g.Effect)) -> Result(Runner, Error) {
             use driver <- result.try(checked_fork(runner.runs, runner.work, a))
             driver.prepare(a.prepared.input)
           })
-          |> result.map_error(string.inspect)
+          |> result.map_error(bounded.describe)
           |> result.flatten
         use <- with_wait_deadline(runner, a, False)
         apply(runner, g.ForkPrepared(g.reference(runner.state, a), prepared))
@@ -668,9 +672,7 @@ fn perform(runner: Runner, effects: List(g.Effect)) -> Result(Runner, Error) {
             use _ <- result.try(runner.work().validate(runner.state))
             Ok(runner.work().cancel_job(runner.state, activation))
           })
-          |> result.map_error(fn(error) {
-            CallbackFailed(string.inspect(error))
-          })
+          |> result.map_error(callback_failed)
           |> result.try(fn(reply) { reply |> result.map_error(Incompatible) }),
         )
         perform(Runner(..runner, body: Some(body)), [g.Dispatch(activation)])
@@ -761,9 +763,7 @@ fn receive(runner: Runner) -> Nil {
             bounded.call(runner.options.callback_timeout, fn() {
               runner.work().validate(runner.state)
             })
-            |> result.map_error(fn(error) {
-              CallbackFailed(string.inspect(error))
-            })
+            |> result.map_error(callback_failed)
             |> result.try(fn(reply) { reply |> result.map_error(Incompatible) })
           _ -> check_ancestry(runner.runs, runner.state)
         })
@@ -856,7 +856,7 @@ fn poll_child(runner: Runner) -> Result(Runner, Error) {
         False -> child_driver.Observe
       })
     })
-    |> result.map_error(string.inspect)
+    |> result.map_error(bounded.describe)
     |> result.flatten
   use <- with_wait_deadline(runner, a, stopping)
   let ref = g.reference(state, a)
@@ -1003,7 +1003,7 @@ fn poll_fork(runner: Runner) -> Result(Runner, Error) {
         bounded.call(runner.options.callback_timeout, fn() {
           fork_driver.encode_join(scope.snapshot(members), driver.output)
         })
-        |> result.map_error(string.inspect)
+        |> result.map_error(bounded.describe)
         |> result.flatten
       use <- with_wait_deadline(runner, a, False)
       case encoded {
@@ -1157,7 +1157,7 @@ fn observe_fork_member(
         False -> child_driver.Observe
       })
     })
-    |> result.map_error(string.inspect)
+    |> result.map_error(bounded.describe)
     |> result.flatten
     |> result.map_error(CallbackFailed),
   )
@@ -1262,7 +1262,7 @@ fn wake_fork(
         bounded.call(options.callback_timeout, fn() {
           fork_has_activity(runs, work, state, a)
         })
-        |> result.map_error(string.inspect)
+        |> result.map_error(bounded.describe)
         |> result.flatten
         |> result.map_error(CallbackFailed),
       )
@@ -1449,7 +1449,7 @@ pub fn discover(
                 child_driver.Observe,
               )
             })
-            |> result.map_error(string.inspect)
+            |> result.map_error(bounded.describe)
             |> result.flatten
             |> result.map_error(CallbackFailed),
           )
@@ -1547,7 +1547,7 @@ fn discover_fork(
         False -> fork_has_activity(runs, work, state, a)
       }
     })
-    |> result.map_error(string.inspect)
+    |> result.map_error(bounded.describe)
     |> result.flatten
     |> result.map_error(CallbackFailed),
   )
@@ -1802,7 +1802,7 @@ fn read_job(
 ) -> Result(g.State, Error) {
   let observed =
     bounded.call(options.callback_timeout, fn() { work().observe_job(state, a) })
-    |> result.map_error(string.inspect)
+    |> result.map_error(bounded.describe)
     |> result.try(fn(reply) { reply |> result.map_error(string.inspect) })
     |> result.map_error(CallbackFailed)
   use due <- result.try(case stopping {
@@ -1867,7 +1867,7 @@ fn checked_job_output(
   output: String,
 ) -> Result(Nil, Error) {
   bounded.call(options.callback_timeout, fn() { work().check_output(a, output) })
-  |> result.map_error(string.inspect)
+  |> result.map_error(bounded.describe)
   |> result.try(fn(reply) { reply |> result.map_error(string.inspect) })
   |> result.map_error(CallbackFailed)
 }
@@ -1893,7 +1893,7 @@ fn job_event(
         bounded.call(options.callback_timeout, fn() {
           work().accept(state, a, output)
         })
-        |> result.map_error(string.inspect)
+        |> result.map_error(bounded.describe)
         |> result.try(fn(reply) { reply |> result.map_error(string.inspect) })
         |> result.map_error(CallbackFailed),
       )
@@ -1994,7 +1994,7 @@ fn recover_driven_child(
                 mode,
               )
             })
-            |> result.map_error(string.inspect)
+            |> result.map_error(bounded.describe)
             |> result.flatten
             |> result.map_error(CallbackFailed),
           )
@@ -2086,7 +2086,7 @@ fn recover_abandoned(
                 child_driver.Start,
               )
             })
-            |> result.map_error(string.inspect)
+            |> result.map_error(bounded.describe)
             |> result.flatten
             |> result.map_error(CallbackFailed),
           )
@@ -2227,7 +2227,7 @@ fn wake_parent(
             child_driver.Observe,
           )
         })
-        |> result.map_error(string.inspect)
+        |> result.map_error(bounded.describe)
         |> result.flatten
         |> result.map_error(CallbackFailed),
       )
@@ -2284,7 +2284,7 @@ fn settle_child(
         child_driver.Settle,
       )
     })
-    |> result.map_error(string.inspect)
+    |> result.map_error(bounded.describe)
     |> result.flatten
     |> result.map_error(CallbackFailed),
   )
