@@ -17,6 +17,7 @@ import usage/failures
 import usage/family_budget
 import usage/handover
 import usage/limits
+import usage/managed_view
 import usage/reads
 import usage/reconcile
 import usage/recovery
@@ -223,4 +224,18 @@ pub fn a_wrapped_model_sends_the_changed_request_test() {
   let #(answer, prompt) = usage_wrapping.answer_and_prompt()
   assert answer == "done"
   assert prompt == "You help.\nAnswer in one word."
+}
+
+pub fn a_model_with_a_view_sees_its_edits_while_the_record_keeps_all_test() {
+  let seen = managed_view.read_note_and_elide()
+  seen.recorded |> should.equal([managed_view.page(), "", ""])
+  let assert [page, note, elided] = seen.last_request
+  string.ends_with(
+    page,
+    "elided; view_recall {\"handle\": \"x1.1\"} brings it back",
+  )
+  |> should.be_true
+  string.ends_with(note, "\nThe page repeats itself.") |> should.be_true
+  string.contains(elided, "\nelided x1\n\n[status] turn 4 · view ≈")
+  |> should.be_true
 }
