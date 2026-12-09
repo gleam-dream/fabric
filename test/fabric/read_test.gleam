@@ -52,8 +52,7 @@ fn balance_definition() -> tool.Definition(Query, String) {
 /// number) fail.
 fn balance(probe: Probe, failing: List(Int)) -> tool.Tool(Nil) {
   tool.read(balance_definition(), fn(_, _call, query: Query) {
-    probe.record(probe, "read")
-    let n = probe.count(probe, "read")
+    let n = probe.tick(probe, "read")
     case list.contains(failing, n) {
       True -> Error("the ledger is down")
       False -> Ok(query.account <> "@" <> int.to_string(n))
@@ -72,8 +71,7 @@ fn transfer(probe: Probe) -> tool.Tool(Nil) {
   )
   |> tool.bind(
     fn(_, _call, query: Query) -> Result(String, Nil) {
-      probe.record(probe, "read")
-      Ok(query.account <> "@" <> int.to_string(probe.count(probe, "read")))
+      Ok(query.account <> "@" <> int.to_string(probe.tick(probe, "read")))
     },
     fn(_) { tool.Explain("failed") },
   )
