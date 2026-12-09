@@ -41,6 +41,7 @@ fn state(phase: agent.Phase) -> agent.State {
     "stats-agent",
     True,
     [],
+    None,
   )
 }
 

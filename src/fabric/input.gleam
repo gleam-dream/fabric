@@ -10,14 +10,21 @@
 //// from those results, as it would have in the run that made the calls,
 //// and no user message is invented. A continuation needs a store that
 //// writes agent records of version 10 or later.
+////
+//// Either input may name the run it carries on from (`with_source`), so
+//// that tools that keep state beside the transcript, such as
+//// `fabric_sandbox`'s workspace, start from what that run left. The run
+//// stores the name; a tool reads it as `tool.Call.source`.
 
+import fabric/internal/run_id.{type RunId}
 import fabric/model.{type Message}
 import gleam/list
+import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/set
 
 pub opaque type Input {
-  Input(messages: List(Message))
+  Input(messages: List(Message), source: Option(RunId))
 }
 
 pub type InputError {
@@ -49,7 +56,7 @@ pub fn new(
     _ -> Error(HistoryMustStartWithUser)
   })
   use Nil <- result.try(validate(history, []))
-  Ok(Input(list.append(history, [model.UserMessage(prompt)])))
+  Ok(Input(list.append(history, [model.UserMessage(prompt)]), None))
 }
 
 /// Validate a history that ends with the results of its last assistant
@@ -73,14 +80,32 @@ pub fn continuation(history: List(Message)) -> Result(Input, InputError) {
   })
   use Nil <- result.try(validate(history, []))
   case list.last(history) {
-    Ok(model.ToolResultMessage(..)) -> Ok(Input(history))
+    Ok(model.ToolResultMessage(..)) -> Ok(Input(history, None))
     _ -> Error(NotEndingInToolResults)
   }
 }
 
 /// The existing single-prompt input, with no imported history.
 pub fn prompt(text: String) -> Input {
-  Input([model.UserMessage(text)])
+  Input([model.UserMessage(text)], None)
+}
+
+/// `input` naming `source`, the run whose conversation it carries on: the
+/// run that made the history's calls, or whose final view the history is
+/// (`fabric.generated_messages`). The run stores it, and every tool call
+/// of the run receives it as `tool.Call.source`, so a tool that keeps state
+/// of its own beside the transcript can start from what `source` left
+/// (`fabric_sandbox` starts the run's workspace from `source`'s last
+/// tree). It changes nothing the model receives. A source needs a store
+/// that writes agent records of version 11 (`fabric.HistoryUnsupported`
+/// otherwise).
+pub fn with_source(input: Input, source: RunId) -> Input {
+  Input(..input, source: Some(source))
+}
+
+/// The run `input` carries on from (`with_source`), if it names one.
+pub fn source(input: Input) -> Option(RunId) {
+  input.source
 }
 
 /// The complete original input, including its current prompt.

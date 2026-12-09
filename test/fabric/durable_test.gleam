@@ -943,6 +943,7 @@ pub fn cancelling_a_record_a_lost_runner_left_stopping_ends_it_test() {
       root: "run-stopping",
       root_exact: True,
       view_elided: [],
+      source: None,
     )
   let assert Ok(1) =
     store_core.insert(

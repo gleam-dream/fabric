@@ -153,8 +153,8 @@ pub type Error {
   FamilyBudgetUnsupported
   /// Imported history requires record writer version 8, a continuation
   /// (`input.continuation`) version 10, and history that holds the stubs
-  /// or condensations of an earlier run's view version 11. Nothing was
-  /// stored.
+  /// or condensations of an earlier run's view, or that names its source
+  /// run (`input.with_source`), version 11. Nothing was stored.
   HistoryUnsupported
   RunNotFound
   /// The store failed. A write it reported unavailable has an unknown
@@ -399,7 +399,8 @@ pub fn start_with_input(
     case
       list.length(messages) > 1 && !store_core.supports_history(store),
       continues && !store_core.supports_continuation(store),
-      of_view && !store_core.supports_view_history(store)
+      { of_view || input.source(input) != None }
+      && !store_core.supports_view_history(store)
     {
       False, False, False -> Ok(Nil)
       _, _, _ -> Error(HistoryUnsupported)

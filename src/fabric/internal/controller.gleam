@@ -251,6 +251,10 @@ pub type State {
     /// in the order Fabric elided them: Fabric's view edits, which stay applied as the model's
     /// do. Empty for an agent without a view.
     view_elided: List(String),
+    /// The run this run carries on from, as its input named it
+    /// (`input.with_source`). Every tool call receives it
+    /// (`tool.Call.source`).
+    source: Option(String),
   )
 }
 
@@ -436,6 +440,7 @@ pub fn start_with_input(
       root:,
       root_exact: True,
       view_elided: [],
+      source: option.map(input.source(input), run_id.to_string),
     )
   call_model(env, state)
 }
@@ -2728,6 +2733,7 @@ pub fn never_started(
     root: parent.root,
     root_exact: parent.root_exact,
     view_elided: [],
+    source: None,
   )
 }
 

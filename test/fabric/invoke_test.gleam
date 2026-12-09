@@ -247,12 +247,16 @@ pub fn logical_action_keys_frame_parts_and_ignore_retry_context_test() {
       support.id("r-1"),
       run.ActionId(2, "c"),
       correlation.from_key("first"),
+      None,
+      None,
     )
   let alias =
     tool.Call(
       support.id("r"),
       run.ActionId(1, "2-c"),
       correlation.from_key("first"),
+      None,
+      None,
     )
   tool.idempotency_key(call) |> should.not_equal(tool.idempotency_key(alias))
   tool.idempotency_key(call)

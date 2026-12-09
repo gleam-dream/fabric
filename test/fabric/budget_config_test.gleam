@@ -42,6 +42,7 @@ fn agent_root() {
     "root",
     True,
     [],
+    None,
   )
 }
 

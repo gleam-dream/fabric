@@ -133,8 +133,23 @@ pub type Failure {
 /// so it can key an idempotent request), and `correlation` is the run's
 /// (see `fabric.start`): pass it to the packages the handler calls, such as
 /// `http_gun.with_correlation` or Saga's `execution.with_correlation`.
+///
+/// `parent` is the run that started this one, for a sub-agent run (the run
+/// whose delegation started it, or the graph run whose node did), and
+/// `source` the run this one carries on from, when its input named one
+/// (`input.with_source`). A tool that keeps state beside the transcript
+/// starts a run's state from them: `fabric_sandbox` starts a sub-agent's
+/// workspace from its parent's latest tree, and a continuation's from its
+/// source's last tree. Both are stored with the run, so a recovered run's
+/// calls carry them too.
 pub type Call {
-  Call(run: run.RunId, action: run.ActionId, correlation: Correlation)
+  Call(
+    run: run.RunId,
+    action: run.ActionId,
+    correlation: Correlation,
+    parent: Option(run.RunId),
+    source: Option(run.RunId),
+  )
 }
 
 /// A tool bound to its handler, for an agent's tool list. Build one with
