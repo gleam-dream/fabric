@@ -25,10 +25,24 @@ its view and a safe place to compute.
   held, because it was never persisted or its storage deleted it, is answered
   as no longer retained, as recall answers for a pruned run.
 
+- The model receives one tool, `lua(code)`, that lists, reads, writes and
+  computes over the workspace. Its default bounds, each settable by the
+  application: 16 KiB of printed output, beyond which the output is truncated
+  with a note naming the file that holds all of it; 10 seconds; about 400 MB of
+  process heap.
+- Luerl 1.5.1, the latest release, leaves `string.gmatch` a stub that always
+  fails, though its main branch implements it. The package installs a Lua
+  `gmatch` before the model's code runs and tests it, with the standard
+  functions models commonly use; it raises its Luerl requirement and drops the
+  polyfill once a release implements `gmatch`.
+
 Rejected: files in Fabric's store, retained with the records that name them.
 That keeps every named tree available, but it refuses a scratch workspace
 under a durable record store, cannot govern deletion rules of external storage
-such as S3, and grows every backend's contract. Also rejected: a workspace and
+such as S3, and grows every backend's contract. Also rejected for the tool surface: direct file tools beside `lua`, which cost
+their declarations on every model call for what one line of Lua does; an
+application adds such tools as ordinary Fabric tools when its model needs them.
+Also rejected: a workspace and
 an evaluator as separate packages, because no one has asked for one without
 the other.
 
@@ -38,5 +52,3 @@ the other.
   would have; its record, which holds every tool result, is unaffected, and
   files carry no execution authority.
 - Neither the workspace nor the evaluator is usable without Fabric.
-- The tools the model receives over the workspace and the evaluator still need
-  a ruling.
