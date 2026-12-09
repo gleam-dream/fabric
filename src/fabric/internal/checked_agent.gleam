@@ -7,6 +7,7 @@ import fabric/budget
 import fabric/internal/answer.{type Answer}
 import fabric/internal/answerer.{type Answerer}
 import fabric/internal/registry.{type Registry}
+import fabric/internal/view
 import fabric/model.{type Model}
 import fabric/policy.{type Policy}
 import fabric/run.{type DefinitionId}
@@ -182,5 +183,7 @@ pub type Admitted(context) {
     children: Dict(String, Admitted(context)),
     max_children: Int,
     max_depth: Int,
+    /// The model-managed view (`agent.with_view`), if any.
+    view: Option(view.Setting),
   )
 }

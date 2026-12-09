@@ -60,6 +60,7 @@ fn env_with(policy: policy.Policy(Nil)) -> controller.Env(Nil) {
     answer_attempts: 1,
     child_ids: controller.DerivedChildIds,
     handovers: True,
+    view: None,
   )
 }
 
@@ -87,7 +88,7 @@ fn begin(env: controller.Env(Nil), limits: controller.Limits) -> State {
       None,
       0,
     )
-  let assert [CallModel(1, _)] = effects
+  let assert [CallModel(1, _, _)] = effects
   state
 }
 
@@ -163,7 +164,7 @@ pub fn start_requests_the_first_turn_with_declarations_test() {
       None,
       0,
     )
-  let assert [CallModel(1, request)] = effects
+  let assert [CallModel(1, request, _)] = effects
   request.messages |> should.equal([UserMessage("hello")])
   request.tools
   |> list.map(fn(spec) { spec.name })
@@ -203,7 +204,7 @@ pub fn two_calls_are_correlated_and_fed_back_in_call_order_test() {
     run_tool(env, state, c2, invocation.Returned("{\"receipt\":\"r-bob\"}"))
   let #(state, effects) =
     run_tool(env, state, c1, invocation.Returned("{\"summary\":\"sunny\"}"))
-  let assert [CallModel(2, request)] = effects
+  let assert [CallModel(2, request, _)] = effects
   request.messages
   |> should.equal([
     UserMessage("hello"),
@@ -223,7 +224,7 @@ pub fn unknown_tools_and_malformed_arguments_never_reach_policy_test() {
       call("g", "ghost", "{}"),
       call("m", "lookup_weather", "{\"town\":1}"),
     ])
-  let assert [CallModel(2, request)] = effects
+  let assert [CallModel(2, request, _)] = effects
   let assert [_, _, ToolResultMessage("g", ghost), ToolResultMessage("m", bad)] =
     request.messages
   ghost |> should.equal("{\"error\":\"unknown_tool\"}")
@@ -348,7 +349,7 @@ pub fn uncertain_effect_blocks_until_reconciled_test() {
   |> should.equal(Error(controller.NotReconcilable(ActionId(1, "w"))))
   let #(state, effects) =
     step(env, state, controller.Reconcile(t, "{\"receipt\":\"checked\"}"))
-  let assert [CallModel(2, request)] = effects
+  let assert [CallModel(2, request, _)] = effects
   let assert [_, _, ToolResultMessage("t", "{\"receipt\":\"checked\"}"), _] =
     request.messages
   // Reconciliation itself does not consume a model turn.
@@ -393,7 +394,7 @@ pub fn every_model_attempt_counts_against_the_turn_limit_test() {
     )
   let flaky = model.error(model.Overloaded, "connection reset")
   let #(state, effects) = step(env, state, controller.ModelFailed(1, flaky))
-  let assert [CallModel(2, _)] = effects
+  let assert [CallModel(2, _, _)] = effects
   let #(state, effects) = step(env, state, controller.ModelFailed(2, flaky))
   effects |> should.equal([])
   controller.status(state)
@@ -642,7 +643,7 @@ pub fn a_handoff_before_the_model_call_gives_the_turn_back_test() {
   let assert Ok(read) = record.decode(record.encode(handed))
   read |> should.equal(handed)
   let #(recovered, effects) = controller.recover(env, read)
-  let assert [CallModel(2, _)] = effects
+  let assert [CallModel(2, _, _)] = effects
   recovered.phase |> should.equal(controller.AwaitingModel(2))
   recovered.turns_used |> should.equal(2)
 }
@@ -840,7 +841,7 @@ pub fn handoff_and_recovery_keep_the_recorded_replies_test() {
 
   // A lost call is issued again as a new attempt; the lost one has no reply.
   let #(lost, effects) = controller.recover(env, state)
-  let assert [CallModel(3, _)] = effects
+  let assert [CallModel(3, _, _)] = effects
   controller.snapshot(lost).replies |> should.equal(recorded)
 }
 

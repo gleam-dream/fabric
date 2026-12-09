@@ -74,6 +74,7 @@ import fabric/internal/ids
 import fabric/internal/invocation
 import fabric/internal/registry.{type Registry}
 import fabric/internal/run_id
+import fabric/internal/view as view_core
 import fabric/model.{
   type Message, type ModelError, type Reply, type Request, type ToolCall,
 }
@@ -84,6 +85,7 @@ import fabric/run.{
   type ApprovalRef, type DefinitionId, type HostFailure, type Outcome,
   type Status, type TokenUsage, ActionId, ActionRecord,
 }
+import fabric/view
 import gleam/dynamic/decode
 import gleam/int
 import gleam/json
@@ -112,6 +114,9 @@ import sinal/correlation.{type Correlation}
 /// `handovers` says whether the run's records can hold a handover (record
 /// version 10): when they cannot, a policy that hands an action over fails
 /// the run instead (`PolicyFailed`), so the action still never runs.
+/// `view` is the agent's model-managed view (`agent.with_view`): with one,
+/// each request carries the view derived from the transcript, and its
+/// `CallModel` the meter the status line is formatted from.
 pub type Env(context) {
   Env(
     registry: Registry(context),
@@ -125,6 +130,7 @@ pub type Env(context) {
     answer_attempts: Int,
     child_ids: ChildIds,
     handovers: Bool,
+    view: Option(view_core.Setting),
   )
 }
 
@@ -300,7 +306,11 @@ pub type ChildResult {
 }
 
 pub type Effect {
-  CallModel(turn: Int, request: Request)
+  /// Call the model with `request`. `status` is the meter of an agent with
+  /// a view: the runner appends the status line it formats to the request's
+  /// last message, in the model call's task, so that a formatter that
+  /// crashes fails that call.
+  CallModel(turn: Int, request: Request, status: Option(view.Meter))
   Dispatch(List(#(ActionId, ToolCall)))
   StopTools
   AbortModel
@@ -2108,6 +2118,7 @@ fn call_model(env: Env(context), state: State) -> #(State, List(Effect)) {
     )
     False -> {
       let turn = state.turns_used + 1
+      let tools = offered_tools(env, state)
       let request =
         model.Request(
           run: run_id.from_string(state.run),
@@ -2115,14 +2126,83 @@ fn call_model(env: Env(context), state: State) -> #(State, List(Effect)) {
           correlation: state.correlation,
           system: env.system,
           messages: state.transcript,
-          tools: offered_tools(env, state),
+          tools:,
           answer: env.answer,
         )
-      #(State(..state, turns_used: turn, phase: AwaitingModel(turn)), [
-        CallModel(turn, request),
-      ])
+      case env.view {
+        None -> #(State(..state, turns_used: turn, phase: AwaitingModel(turn)), [
+          CallModel(turn, request, None),
+        ])
+        Some(setting) ->
+          case
+            view_core.build(
+              state.transcript,
+              view_core.applied(
+                state.transcript,
+                state.initial_message_count,
+                state.history,
+              ),
+              reserved: reserved(env, tools),
+              window: setting.window,
+            )
+          {
+            Ok(built) -> {
+              let meter =
+                view.Meter(
+                  turn:,
+                  view_tokens: built.tokens,
+                  window: setting.window,
+                  usage: state.usage,
+                  replies: state.replies,
+                )
+              #(State(..state, turns_used: turn, phase: AwaitingModel(turn)), [
+                CallModel(
+                  turn,
+                  model.Request(..request, messages: built.messages),
+                  Some(meter),
+                ),
+              ])
+            }
+            // Eliding every result is not enough: the run ends as the
+            // provider's refusal of an oversized request would end it,
+            // without the call.
+            Error(tokens) -> #(
+              State(
+                ..state,
+                phase: Ended(
+                  run.Failed(
+                    run.ModelFailed(model.error(
+                      model.Rejected,
+                      "the view needs about "
+                        <> int.to_string(tokens)
+                        <> " tokens with every result elided, beyond the window of "
+                        <> int.to_string(setting.window)
+                        <> " tokens (agent.with_view)",
+                    )),
+                  ),
+                ),
+              ),
+              [],
+            )
+          }
+      }
     }
   }
+}
+
+/// The approximate tokens a request takes besides its messages: the system
+/// prompt and the tool declarations.
+fn reserved(env: Env(context), tools: List(model.ToolSpec)) -> Int {
+  let system = case env.system {
+    Some(text) -> view_core.tokens_of(text)
+    None -> 0
+  }
+  list.fold(tools, system, fn(total, spec) {
+    total
+    + view_core.tokens_of(spec.name)
+    + view_core.tokens_of(spec.description)
+    + view_core.tokens_of(value.to_string(codec.schema_value(spec.schema)))
+  })
 }
 
 /// The tools declared to the model. Delegations are left out when this

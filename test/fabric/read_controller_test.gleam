@@ -42,6 +42,7 @@ fn env(policy: policy.Policy(Nil)) -> controller.Env(Nil) {
     answer_attempts: 1,
     child_ids: controller.DerivedChildIds,
     handovers: True,
+    view: None,
   )
 }
 
@@ -114,7 +115,7 @@ pub fn the_first_of_identical_reads_runs_for_both_test() {
       state,
       controller.ToolReported(ActionId(1, "r1"), invocation.Returned("\"a\"")),
     )
-  let assert [CallModel(2, _)] = effects
+  let assert [CallModel(2, _, _)] = effects
   actions(state)
   |> should.equal([
     #("r1", run.Succeeded("\"a\""), None),
@@ -149,7 +150,7 @@ pub fn a_read_runs_itself_beside_an_uncertain_identical_read_test() {
     )
   let #(state, effects) =
     step(env, state, controller.Reconcile(ActionId(1, "r1"), "\"b\""))
-  let assert [CallModel(2, _)] = effects
+  let assert [CallModel(2, _, _)] = effects
   actions(state)
   |> should.equal([
     #("r1", run.Reconciled("\"b\""), None),
@@ -220,7 +221,7 @@ pub fn a_read_waits_for_a_running_identical_read_test() {
       state,
       controller.ToolReported(ActionId(1, "r2"), invocation.Returned("\"a\"")),
     )
-  let assert [CallModel(2, _)] = effects
+  let assert [CallModel(2, _, _)] = effects
   actions(state)
   |> should.equal([
     #("r1", run.Succeeded("\"a\""), Some(ActionId(1, "r2"))),
@@ -269,7 +270,7 @@ pub fn identical_queued_calls_recovered_as_reads_run_once_test() {
       state,
       controller.ToolReported(ActionId(1, "r1"), invocation.Returned("\"a\"")),
     )
-  let assert [CallModel(2, _)] = effects
+  let assert [CallModel(2, _, _)] = effects
   actions(state)
   |> should.equal([
     #("r1", run.Succeeded("\"a\""), None),
@@ -374,7 +375,7 @@ pub fn after_identical_reads_ran_twice_a_later_call_recalls_the_first_test() {
         duration.milliseconds(0),
       ),
     )
-  let assert [CallModel(3, _)] = effects
+  let assert [CallModel(3, _, _)] = effects
   actions(state)
   |> should.equal([
     #("r1", run.Succeeded("\"a\""), None),
