@@ -67,7 +67,7 @@ fn executions(connection, table) {
 }
 
 pub fn migration_and_refresh_preserve_execution_data_and_refuse_stale_indexes_test() {
-  let connection = support.pool(4)
+  use connection <- support.using_pool(4)
   let schema = support.schema()
   let assert Ok(settings) =
     fabric_postgres.settings(connection, "refresh")
@@ -133,7 +133,7 @@ pub fn migration_and_refresh_preserve_execution_data_and_refuse_stale_indexes_te
 }
 
 pub fn concurrent_refresh_batches_examine_each_stale_row_once_test() {
-  let connection = support.pool(8)
+  use connection <- support.using_pool(8)
   let schema = support.schema()
   let settings = support.migrated(connection, "refresh", schema)
   let backend = fabric_postgres.backend(settings)
@@ -163,7 +163,7 @@ pub fn concurrent_refresh_batches_examine_each_stale_row_once_test() {
 }
 
 pub fn refreshing_a_scheduled_wait_preserves_its_last_claim_time_test() {
-  let connection = support.pool(4)
+  use connection <- support.using_pool(4)
   let schema = support.schema()
   let settings = support.migrated(connection, "poll-refresh", schema)
   let assert Ok(runs) =
@@ -200,7 +200,7 @@ pub fn refreshing_a_scheduled_wait_preserves_its_last_claim_time_test() {
 }
 
 pub fn upgrading_schema_five_preserves_execution_and_scheduled_observation_test() {
-  let connection = support.pool(4)
+  use connection <- support.using_pool(4)
   let schema = support.schema()
   let assert Ok(settings) =
     fabric_postgres.settings(connection, "upgrade")

@@ -15,6 +15,15 @@ fn getenv(name: String) -> Result(String, Nil)
 @external(erlang, "fabric_postgres_test_ffi", "unique")
 pub fn unique() -> Int
 
+/// The contents of the file at `path`, relative to the package root.
+@external(erlang, "fabric_postgres_test_ffi", "read_file")
+pub fn read_file(path: String) -> Result(String, Nil)
+
+/// The names of the entries in the directory at `path`, relative to the
+/// package root, in no particular order.
+@external(erlang, "fabric_postgres_test_ffi", "list_directory")
+pub fn list_directory(path: String) -> Result(List(String), Nil)
+
 /// The throwaway cluster's URL. These tests run only through
 /// `scripts/test-postgres.sh`, which sets it; without it they fail rather
 /// than pass untested.
@@ -27,6 +36,10 @@ pub fn url() -> String {
 }
 
 /// A new pool of `size` connections to the cluster, linked to the caller.
+/// EUnit runs a module's tests in one process, so the pool keeps its
+/// connections until the suite ends: a test that can scope its pool uses
+/// `using_pool`, which keeps the suite well under the cluster's
+/// `max_connections`.
 pub fn pool(size: Int) -> pog.Connection {
   pool_with(size, fn(config) { config })
 }

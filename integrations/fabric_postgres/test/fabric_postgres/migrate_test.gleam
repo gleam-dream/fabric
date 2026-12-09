@@ -1,9 +1,10 @@
 //// `migrate` creates the schema and brings it up to date once, however
 //// often and from however many nodes it is called; `with_schema` keeps
-//// stores apart.
+//// stores apart; the cigogne files hold the same statements.
 
 import fabric/store/backend
 import fabric_postgres
+import fabric_postgres/internal/migrations
 import fabric_postgres/support
 import gleam/dynamic/decode
 import gleam/erlang/process
@@ -25,7 +26,7 @@ fn versions(connection: pog.Connection, schema: String) -> List(Int) {
 }
 
 pub fn migrate_creates_the_schema_once_and_again_changes_nothing_test() {
-  let connection = support.pool(2)
+  use connection <- support.using_pool(2)
   let schema = support.schema()
   let assert Ok(settings) =
     fabric_postgres.settings(connection, node: "a")
@@ -43,7 +44,7 @@ pub fn migrate_creates_the_schema_once_and_again_changes_nothing_test() {
 /// Nodes starting together all migrate: one applies the migrations, the
 /// others wait for its lock and find nothing left to do.
 pub fn concurrent_migrations_all_succeed_and_apply_once_test() {
-  let connection = support.pool(12)
+  use connection <- support.using_pool(12)
   let schema = support.schema()
   let assert Ok(settings) =
     fabric_postgres.settings(connection, node: "a")
@@ -66,7 +67,7 @@ pub fn concurrent_migrations_all_succeed_and_apply_once_test() {
 /// A database a newer version of this package migrated further is left
 /// as it is.
 pub fn migrate_leaves_a_newer_schema_alone_test() {
-  let connection = support.pool(2)
+  use connection <- support.using_pool(2)
   let schema = support.schema()
   let settings = support.migrated(connection, "a", schema)
   let assert Ok(_) =
@@ -93,7 +94,7 @@ pub fn migrate_reports_an_unreachable_database_test() {
 
 /// Two schemas in one database hold separate runs.
 pub fn stores_in_separate_schemas_are_apart_test() {
-  let connection = support.pool(2)
+  use connection <- support.using_pool(2)
   let one = support.migrated(connection, "a", support.schema())
   let other = support.migrated(connection, "a", support.schema())
   fabric_postgres.backend(one).insert("run-a1", "one", backend.Release)
@@ -121,4 +122,28 @@ pub fn a_schema_name_is_a_plain_lowercase_identifier_test() {
   let assert Ok(_) = fabric_postgres.with_schema(settings, "_runs_2")
   let assert Ok(_) =
     fabric_postgres.with_schema(settings, string.repeat("a", 63))
+}
+
+/// The cigogne files are exactly the migrations, and each file's up
+/// section is its migration's statements, in order.
+pub fn the_cigogne_files_hold_the_same_statements_test() {
+  let assert Ok(files) = support.list_directory("priv/migrations")
+  list.sort(files, string.compare)
+  |> should.equal(
+    list.map(migrations.all(), fn(migration) { migration.file })
+    |> list.sort(string.compare),
+  )
+  list.each(migrations.all(), fn(migration) {
+    let assert Ok(text) =
+      support.read_file("priv/migrations/" <> migration.file)
+    let assert Ok(#(_, rest)) = string.split_once(text, "--- migration:up")
+    let assert Ok(#(up, _)) = string.split_once(rest, "--- migration:down")
+    // Splitting on ";\n" assumes each statement ends its own line and no
+    // statement holds ";\n" inside it.
+    up
+    |> string.split(";\n")
+    |> list.map(string.trim)
+    |> list.filter(fn(statement) { statement != "" })
+    |> should.equal(migration.statements)
+  })
 }

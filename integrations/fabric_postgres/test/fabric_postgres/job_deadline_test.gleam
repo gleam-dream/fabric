@@ -99,7 +99,7 @@ fn expired(handle, left) {
 }
 
 pub fn the_database_expires_before_the_next_poll_and_retains_cleanup_across_restart_test() {
-  let connection = support.pool(4)
+  use connection <- support.using_pool(4)
   let settings = support.migrated(connection, "job-deadline", support.schema())
   let backend = fabric_postgres.backend(settings)
   let observed = process.new_subject()

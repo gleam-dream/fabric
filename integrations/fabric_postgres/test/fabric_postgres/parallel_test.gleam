@@ -130,7 +130,8 @@ fn await_done(
 }
 
 pub fn all_branch_revisions_are_claimed_once_and_swept_after_store_loss_test() {
-  let settings = support.migrated(support.pool(8), "parallel", support.schema())
+  use connection <- support.using_pool(8)
+  let settings = support.migrated(connection, "parallel", support.schema())
   let backend = fabric_postgres.backend(settings)
   let assert Ok(id) = run.parse_id("pg-parallel")
   let #(owner, _) =

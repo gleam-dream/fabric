@@ -11,7 +11,7 @@ import gleeunit/should
 import pog
 
 pub fn readiness_requires_a_migrated_store_and_leaves_records_untouched_test() {
-  let connection = support.pool(4)
+  use connection <- support.using_pool(4)
   let schema = support.schema()
   let assert Ok(settings) =
     fabric_postgres.settings(connection, node: "ready")

@@ -65,7 +65,8 @@ pub fn a_graph_survives_store_restart_and_completes_on_postgres_test() {
       )
       |> definition.with_max_activations(1),
     )
-  let settings = support.migrated(support.pool(4), "graph", support.schema())
+  use connection <- support.using_pool(4)
+  let settings = support.migrated(connection, "graph", support.schema())
   let assert Ok(id) = run.parse_id("postgres-graph-run")
   let #(owner, approval) =
     agents.owned(fn() {
@@ -137,8 +138,8 @@ pub fn a_signal_wait_releases_its_lease_and_another_store_consumes_it_once_test(
       )
       |> definition.with_max_activations(1),
     )
-  let settings =
-    support.migrated(support.pool(4), "graph-signal", support.schema())
+  use connection <- support.using_pool(4)
+  let settings = support.migrated(connection, "graph-signal", support.schema())
   let assert Ok(id) = run.parse_id("postgres-signal-run")
   let #(owner, reference) =
     agents.owned(fn() {
@@ -211,8 +212,8 @@ pub fn a_job_wait_survives_store_loss_without_holding_a_lease_test() {
       )
       |> definition.with_max_activations(1),
     )
-  let settings =
-    support.migrated(support.pool(4), "graph-job", support.schema())
+  use connection <- support.using_pool(4)
+  let settings = support.migrated(connection, "graph-job", support.schema())
   let assert Ok(id) = run.parse_id("postgres-job-run")
   let #(owner, reference) =
     agents.owned(fn() {
@@ -344,8 +345,8 @@ fn owned_job(runs, read, request) {
 }
 
 pub fn owned_job_cancellation_survives_postgres_restart_and_sweeps_before_pruning_test() {
-  let settings =
-    support.migrated(support.pool(4), "owned-job", support.schema())
+  use connection <- support.using_pool(4)
+  let settings = support.migrated(connection, "owned-job", support.schema())
   let assert Ok(id) = run.parse_id("pg-owned-stop")
   let #(owner, reference) =
     agents.owned(fn() {
@@ -436,8 +437,8 @@ fn await_owned_settlement(handle, left) {
 }
 
 pub fn a_postgres_sweeper_retains_the_next_poll_across_store_loss_test() {
-  let settings =
-    support.migrated(support.pool(4), "scheduled-job", support.schema())
+  use connection <- support.using_pool(4)
+  let settings = support.migrated(connection, "scheduled-job", support.schema())
   let observed = process.new_subject()
   let assert Ok(id) = run.parse_id("pg-scheduled")
   let #(owner, #(_runs, reference)) =
@@ -513,8 +514,9 @@ pub fn managed_pair(
 }
 
 pub fn an_idle_parent_discovers_a_completed_child_after_losing_its_wakeup_test() {
+  use connection <- support.using_pool(4)
   let settings =
-    support.migrated(support.pool(4), "idle-discovery", support.schema())
+    support.migrated(connection, "idle-discovery", support.schema())
   let assert Ok(id) = run.parse_id("postgres-idle-parent")
   let #(owner, #(reference, approval)) =
     agents.owned(fn() {
@@ -647,8 +649,9 @@ fn managed_pair_with(
 }
 
 pub fn a_managed_subgraph_adopts_its_approved_child_after_postgres_restart_test() {
+  use connection <- support.using_pool(4)
   let settings =
-    support.migrated(support.pool(4), "managed-graph", support.schema())
+    support.migrated(connection, "managed-graph", support.schema())
     |> fabric_postgres.with_lease(duration.milliseconds(600))
   let assert Ok(id) = run.parse_id("postgres-managed-graph")
   let #(owner, #(reference, approval)) =
@@ -697,8 +700,8 @@ pub fn a_managed_subgraph_adopts_its_approved_child_after_postgres_restart_test(
 }
 
 pub fn child_cancellation_settlement_survives_postgres_restart_test() {
-  let settings =
-    support.migrated(support.pool(4), "cancel-settle", support.schema())
+  use connection <- support.using_pool(4)
+  let settings = support.migrated(connection, "cancel-settle", support.schema())
   let effects = process.new_subject()
   let perform = fn(_, _, _) {
     process.send(effects, Nil)
@@ -834,8 +837,9 @@ fn managed_agent(runs: store.Store, gate: agents.Gate) {
 }
 
 pub fn a_managed_agent_keeps_its_approval_and_identity_after_postgres_restart_test() {
+  use connection <- support.using_pool(4)
   let settings =
-    support.migrated(support.pool(4), "graph-agent", support.schema())
+    support.migrated(connection, "graph-agent", support.schema())
     |> fabric_postgres.with_lease(duration.milliseconds(600))
   let gate = agents.gate()
   let assert Ok(id) = run.parse_id("postgres-managed-agent")
@@ -897,8 +901,9 @@ pub fn a_managed_agent_keeps_its_approval_and_identity_after_postgres_restart_te
 }
 
 pub fn a_restarted_managed_agent_cannot_reset_its_family_work_budget_test() {
+  use connection <- support.using_pool(4)
   let settings =
-    support.migrated(support.pool(4), "agent-budget", support.schema())
+    support.migrated(connection, "agent-budget", support.schema())
     |> fabric_postgres.with_lease(duration.milliseconds(600))
   let gate = agents.gate()
   let assert Ok(id) = run.parse_id("postgres-agent-budget")
@@ -959,8 +964,9 @@ pub fn a_restarted_managed_agent_cannot_reset_its_family_work_budget_test() {
 }
 
 pub fn a_registered_graph_recovers_its_agent_after_postgres_store_loss_test() {
+  use connection <- support.using_pool(4)
   let settings =
-    support.migrated(support.pool(4), "graph-sweep", support.schema())
+    support.migrated(connection, "graph-sweep", support.schema())
     |> fabric_postgres.with_lease(duration.milliseconds(600))
   let gate = agents.gate()
   let assert Ok(id) = run.parse_id("postgres-swept-graph")
@@ -1038,8 +1044,9 @@ fn swept_uncertainty(handle, tries) {
 }
 
 pub fn canceled_agent_evidence_settles_after_postgres_restart_test() {
+  use connection <- support.using_pool(4)
   let settings =
-    support.migrated(support.pool(4), "agent-settlement", support.schema())
+    support.migrated(connection, "agent-settlement", support.schema())
     |> fabric_postgres.with_lease(duration.milliseconds(600))
   let gate = agents.gate()
   let assert Ok(id) = run.parse_id("postgres-canceled-agent")

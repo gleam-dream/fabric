@@ -36,7 +36,7 @@ fn phase(
 }
 
 pub fn records_come_back_byte_for_byte_test() {
-  let connection = support.pool(2)
+  use connection <- support.using_pool(2)
   let schema = support.schema()
   let backend =
     fabric_postgres.backend(support.migrated(connection, "a", schema))
@@ -85,7 +85,7 @@ const stored_with_replies =
 /// A record with replies goes through the table untouched, so the release
 /// that wrote it reads its replies back, and the core decodes what comes out.
 pub fn a_record_with_replies_round_trips_test() {
-  let connection = support.pool(1)
+  use connection <- support.using_pool(1)
   let schema = support.schema()
   let backend =
     fabric_postgres.backend(support.migrated(connection, "a", schema))
@@ -134,7 +134,7 @@ fn with_fixed_write_token(encoded: String) -> String {
 /// the core decodes what comes out: the recalled action names the action it
 /// took its result from and holds that action's content.
 pub fn a_record_with_a_recall_round_trips_test() {
-  let connection = support.pool(1)
+  use connection <- support.using_pool(1)
   let schema = support.schema()
   let backend =
     fabric_postgres.backend(support.migrated(connection, "a", schema))
@@ -175,7 +175,7 @@ pub fn a_record_with_a_recall_round_trips_test() {
 /// A run id outside what the table accepts is refused by its CHECK, as an
 /// `Unavailable` write that changed nothing.
 pub fn a_malformed_run_id_is_refused_test() {
-  let connection = support.pool(1)
+  use connection <- support.using_pool(1)
   let backend =
     fabric_postgres.backend(support.migrated(connection, "a", support.schema()))
   let assert Error(backend.Unavailable(_)) =
