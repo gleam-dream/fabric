@@ -1,0 +1,267 @@
+import fabric_sandbox/lua
+import fabric_sandbox/workspace
+import gleam/option.{None, Some}
+import gleam/string
+import gleam/time/duration
+
+fn evaluate(code: String) -> lua.Evaluation {
+  lua.evaluate(workspace.new(workspace.limits()), code, lua.bounds())
+}
+
+/// What the chunk printed, with `error: ...` appended when it stopped at
+/// a Lua error.
+fn output(code: String) -> String {
+  case evaluate(code) {
+    lua.Finished(output:, error: None, ..) -> lua.lossy_text(output)
+    lua.Finished(output:, error: Some(message), ..) ->
+      lua.lossy_text(output) <> "error: " <> message
+    other -> string.inspect(other)
+  }
+}
+
+// string.gmatch, the polyfill ------------------------------------------------
+
+pub fn gmatch_words_test() {
+  assert output(
+      "for w in string.gmatch('one two  three', '%a+') do print(w) end",
+    )
+    == "one\ntwo\nthree\n"
+}
+
+pub fn gmatch_as_a_method_test() {
+  assert output("for w in ('a b'):gmatch('%S+') do print(w) end") == "a\nb\n"
+}
+
+pub fn gmatch_key_value_pairs_test() {
+  assert output(
+      "for k, v in ('a=1, b = 2,c=x'):gmatch('(%w+)%s*=%s*(%w+)') do print(k, v) end",
+    )
+    == "a\t1\nb\t2\nc\tx\n"
+}
+
+pub fn gmatch_lines_test() {
+  assert output("for l in ('x\\ny\\n\\nz'):gmatch('[^\\n]+') do print(l) end")
+    == "x\ny\nz\n"
+  // An empty line is an empty match, as in Lua 5.4.
+  assert output(
+      "for l in ('x\\ny\\n\\nz'):gmatch('([^\\n]*)\\n?') do print('[' .. l .. ']') end",
+    )
+    == "[x]\n[y]\n[]\n[z]\n"
+}
+
+pub fn gmatch_position_captures_test() {
+  assert output("for p in ('hello'):gmatch('()l') do print(p) end") == "3\n4\n"
+}
+
+pub fn gmatch_skips_an_empty_match_after_a_match_test() {
+  assert output("for a in ('abc'):gmatch('%a*') do print('[' .. a .. ']') end")
+    == "[abc]\n"
+  assert output("for a in ('a,b'):gmatch('%a*') do print('[' .. a .. ']') end")
+    == "[a]\n[b]\n"
+}
+
+pub fn gmatch_leading_caret_is_not_an_anchor_test() {
+  assert output("for w in ('^a ^b c'):gmatch('^%a') do print(w) end")
+    == "^a\n^b\n"
+}
+
+pub fn gmatch_numbers_and_init_test() {
+  assert output(
+      "local s = 0 for n in ('1, 22, 333'):gmatch('%d+') do s = s + tonumber(n) end print(math.tointeger(s))",
+    )
+    == "356\n"
+  assert output("for w in ('ab cd ef'):gmatch('%a+', 4) do print(w) end")
+    == "cd\nef\n"
+}
+
+pub fn gmatch_without_match_test() {
+  assert output(
+      "local n = 0 for w in ('abc'):gmatch('%d') do n = n + 1 end print(n)",
+    )
+    == "0\n"
+}
+
+// Standard functions models commonly use -------------------------------------
+
+pub fn string_functions_test() {
+  assert output(
+      "print(('abc'):rep(2, ','), ('Hi'):upper(), ('Hi'):lower(), ('hello'):sub(2, -2), ('abc'):reverse(), #'abc', ('abc'):len())",
+    )
+    == "abc,abc\tHI\thi\tell\tcba\t3\t3\n"
+  assert output(
+      "print(string.format('%5.2f|%d|%s|%x|%-3s|%q', 3.14159, 42, 'hi', 255, 'x', 'a'))",
+    )
+    == " 3.14|42|hi|ff|x  |\"a\"\n"
+  assert output("print(('a.b'):find('.', 1, true))") == "2\t2\n"
+  assert output("print(('key = val'):match('^(%w+)%s*=%s*(%w+)$'))")
+    == "key\tval\n"
+  assert output("print(('  trim  '):match('^%s*(.-)%s*$') .. '|')") == "trim|\n"
+  assert output("print(('hello world'):gsub('o', '0'))") == "hell0 w0rld\t2\n"
+  assert output("print((('ab'):gsub('%w', function(c) return c:upper() end)))")
+    == "AB\n"
+  assert output("print((('hello'):gsub('l', {l = 'L'})))") == "heLLo\n"
+  assert output("print(('abc'):byte(1, -1))") == "97\t98\t99\n"
+  assert output("print(string.char(72, 105))") == "Hi\n"
+  assert output("print(('%d items'):format(3))") == "3 items\n"
+}
+
+pub fn table_functions_test() {
+  assert output(
+      "local t = {3, 1, 2} table.sort(t) print(table.concat(t, ',')) table.sort(t, function(a, b) return a > b end) print(table.concat(t, ','))",
+    )
+    == "1,2,3\n3,2,1\n"
+  assert output(
+      "local t = {} table.insert(t, 'a') table.insert(t, 1, 'b') print(table.remove(t), table.remove(t, 1), #t)",
+    )
+    == "a\tb\t0\n"
+  assert output("print(table.unpack({1, 2, 3}))") == "1\t2\t3\n"
+  assert output("print(table.pack(1, 2, nil).n)") == "3\n"
+}
+
+pub fn math_functions_test() {
+  assert output(
+      "print(math.floor(3.7), math.ceil(3.2), math.max(1, 5, 3), math.min(2, 0), math.abs(-3), math.sqrt(16), math.fmod(7, 3), math.tointeger(3.0))",
+    )
+    == "3\t4\t5\t0\t3\t4.0\t1\t3\n"
+  assert output("print(7 // 2, 7 % 3, 2 ^ 10, 3 & 5, 1 << 4)")
+    == "3\t1\t1024.0\t1\t16\n"
+  assert output("print(math.type(1), math.type(1.0), math.huge > 0)")
+    == "integer\tfloat\ttrue\n"
+  assert output("local r = math.random(1, 10) print(r >= 1 and r <= 10)")
+    == "true\n"
+}
+
+pub fn basic_functions_test() {
+  assert output("print(tonumber('ff', 16) == 255, tonumber('x'), type({}))")
+    == "true\tnil\ttable\n"
+  assert output("print(select(2, 'a', 'b', 'c'))") == "b\tc\n"
+  assert output(
+      "local n = 0 for _, v in pairs({a = 1, b = 2}) do n = n + v end for _, v in ipairs({10, 20}) do n = n + v end print(n)",
+    )
+    == "33\n"
+  assert output("print(pcall(error, 'boom'))") == "false\tboom\n"
+  assert output(
+      "local t = setmetatable({}, {__index = function(_, k) return k .. '!' end}) print(t.hi, rawget(t, 'hi'))",
+    )
+    == "hi!\tnil\n"
+  assert output("print(os.time() > 0, os.date('%Y') ~= nil)") == "true\ttrue\n"
+  assert output("print(utf8.char(72, 228), utf8.len('h\\u{e4}'))") == "Hä\t2\n"
+}
+
+/// Functions Luerl 1.5.1 lacks or answers unlike Lua 5.3. A failure here
+/// means a release changed one: update the README's list.
+pub fn known_gaps_test() {
+  assert output("print(table.move, coroutine, string.pack)")
+    == "nil\tnil\tnil\n"
+  // Lua 5.3 answers integers here.
+  assert output("print(tonumber('42'), select('#', 1, 2))") == "42.0\t2.0\n"
+  // goto stops the evaluator rather than raising a Lua error.
+  let assert lua.Failed(_) = evaluate("goto done ::done::")
+}
+
+// The sandbox -----------------------------------------------------------------
+
+pub fn system_reach_is_removed_test() {
+  assert output(
+      "for _, f in ipairs({'io', 'file', 'require', 'load', 'dofile', 'loadstring', 'package'}) do print(type(_G[f]) == 'function') end print(type(os.execute), type(os.getenv), type(os.remove))",
+    )
+    == "false\nfalse\nfalse\nfalse\nfalse\nfalse\nfalse\nstring\tstring\tstring\n"
+}
+
+pub fn returned_values_follow_printed_output_test() {
+  assert output("print('first') return 1, 'two'") == "first\n1\ttwo\n"
+}
+
+pub fn lua_errors_are_text_test() {
+  assert output("print('before') error('custom failure')")
+    == "before\nerror: custom failure"
+  assert output("local x = nil return x.y")
+    == "error: invalid index in nil: 'y'"
+  let assert lua.Finished(error: Some(message), ..) = evaluate("local x = ")
+  assert string.starts_with(message, "line 1:")
+}
+
+// The fs table -----------------------------------------------------------------
+
+pub fn fs_functions_test() {
+  let assert lua.Finished(workspace: after, output:, error: None, ..) =
+    evaluate(
+      "fs.write('a/b.txt', 'hello') fs.write('/a/c.txt', 42) fs.write('d', 'x') fs.delete('d')
+       print(fs.read('a/b.txt'), fs.read('a/c.txt'), fs.exists('a/b.txt'), fs.exists('d'))
+       print(table.concat(fs.list(), ','), #fs.list('a/c'))",
+    )
+  assert lua.lossy_text(output)
+    == "hello\t42\ttrue\tfalse\na/b.txt,a/c.txt\t1\n"
+  assert workspace.list(after, "") == ["a/b.txt", "a/c.txt"]
+}
+
+pub fn fs_refusals_are_lua_errors_test() {
+  assert output("fs.read('missing')") == "error: no such file: missing"
+  assert output("print(pcall(fs.read, 'missing'))")
+    == "false\tno such file: missing\n"
+  assert output("fs.write('../up', 'x')")
+    == "error: invalid path \"../up\": use a relative path of at most 512 bytes without .. segments"
+  assert output("fs.write('t', {})")
+    == "error: fs.write expects a path and a string"
+}
+
+pub fn writes_before_an_error_are_kept_test() {
+  let assert lua.Finished(workspace: after, error: Some(_), ..) =
+    evaluate("fs.write('kept', 'yes') error('later')")
+  assert workspace.read(after, "kept") == Ok(<<"yes">>)
+}
+
+pub fn workspace_limits_apply_test() {
+  let limits =
+    workspace.limits()
+    |> workspace.with_max_file_bytes(4)
+    |> workspace.with_max_files(2)
+  let assert lua.Finished(error: Some(message), ..) =
+    lua.evaluate(workspace.new(limits), "fs.write('a', '12345')", lua.bounds())
+  assert message == "a would be 5 bytes; a file holds at most 4"
+  let assert lua.Finished(workspace: after, error: Some(message), ..) =
+    lua.evaluate(
+      workspace.new(limits),
+      "fs.write('a', '1') fs.write('b', '2') fs.write('c', '3')",
+      lua.bounds(),
+    )
+  assert message == "the workspace holds at most 2 files"
+  assert workspace.list(after, "") == ["a", "b"]
+}
+
+// Bounds -----------------------------------------------------------------------
+
+pub fn timeout_kills_and_keeps_nothing_test() {
+  let bounds = lua.bounds() |> lua.with_timeout(duration.milliseconds(200))
+  assert lua.evaluate(
+      workspace.new(workspace.limits()),
+      "fs.write('a', 'b') while true do end",
+      bounds,
+    )
+    == lua.TimedOut
+}
+
+pub fn heap_bound_kills_test() {
+  let bounds =
+    lua.bounds()
+    |> lua.with_heap_bytes(20_000_000)
+    |> lua.with_timeout(duration.seconds(20))
+  assert lua.evaluate(
+      workspace.new(workspace.limits()),
+      "local t = {} for i = 1, 10000000 do t[i] = i end",
+      bounds,
+    )
+    == lua.HeapExceeded
+}
+
+pub fn output_is_kept_up_to_the_file_limit_test() {
+  let limits = workspace.limits() |> workspace.with_max_file_bytes(10)
+  let assert lua.Finished(output:, output_bytes:, ..) =
+    lua.evaluate(
+      workspace.new(limits),
+      "for i = 1, 10 do print('line') end",
+      lua.bounds(),
+    )
+  assert output == <<"line\nline\n">>
+  assert output_bytes == 50
+}

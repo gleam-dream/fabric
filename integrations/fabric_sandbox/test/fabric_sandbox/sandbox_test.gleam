@@ -1,0 +1,217 @@
+import fabric/run
+import fabric/store
+import fabric_sandbox
+import fabric_sandbox/lua
+import fabric_sandbox/persistence.{LoadUnavailable, NotRetained, Persistence}
+import fabric_sandbox/support
+import fabric_sandbox/workspace
+import gleam/erlang/process
+import gleam/list
+import gleam/option.{None, Some}
+import gleam/string
+import gleam/time/duration
+
+pub fn a_run_keeps_its_workspace_between_calls_test() {
+  let runs = support.store()
+  let sandbox = support.sandbox()
+  let assert [written, read] =
+    support.run(runs, sandbox, run.new_id(), [
+      "fs.write('a.txt', 'hello')",
+      "print(fs.read('a.txt'))",
+    ])
+  let assert Ok(tree) = fabric_sandbox.result_tree(written)
+  assert written
+    == "-- workspace tree "
+    <> workspace.tree_to_string(tree)
+    <> ": 1 files, 5 bytes"
+  assert read
+    == "hello\n-- workspace tree "
+    <> workspace.tree_to_string(tree)
+    <> ": 1 files, 5 bytes"
+  assert fabric_sandbox.tree(sandbox, tree) == Ok([#("a.txt", <<"hello">>)])
+  // Another run has a workspace of its own.
+  let assert [other] =
+    support.run(runs, sandbox, run.new_id(), ["print(fs.exists('a.txt'))"])
+  assert string.starts_with(other, "false\n-- workspace tree ")
+  let assert Ok(Nil) = store.stop(runs)
+}
+
+pub fn calls_of_one_turn_take_turns_test() {
+  let runs = support.store()
+  let sandbox = support.sandbox()
+  let increment =
+    "local n = fs.exists('n') and tonumber(fs.read('n')) or 0 fs.write('n', math.tointeger(n + 1))"
+  let assert [_, _, _, last] =
+    support.run_turns(runs, sandbox, run.new_id(), [
+      [increment, increment, increment],
+      ["print(fs.read('n'))"],
+    ])
+  assert string.starts_with(last, "3\n")
+  let assert Ok(Nil) = store.stop(runs)
+}
+
+pub fn long_output_is_kept_in_a_file_test() {
+  let runs = support.store()
+  let sandbox =
+    fabric_sandbox.new(process.new_name("sandbox-test"))
+    |> fabric_sandbox.with_bounds(lua.bounds() |> lua.with_output_bytes(10))
+  let assert Ok(Nil) = fabric_sandbox.start(sandbox)
+  let assert [long, back] =
+    support.run(runs, sandbox, run.new_id(), [
+      "for i = 1, 5 do print('line ' .. i) end",
+      "print(#fs.read('.sandbox/output.txt'))",
+    ])
+  let assert [shown_1, shown_2, note, _tree] = string.split(long, "\n")
+  assert shown_1 == "line 1"
+  assert shown_2 == "lin"
+  assert note
+    == "-- output truncated: the first 10 of 35 bytes are shown; all of it is in .sandbox/output.txt"
+  assert string.starts_with(back, "35\n")
+  let assert Ok(Nil) = store.stop(runs)
+}
+
+pub fn errors_and_stops_are_results_test() {
+  let runs = support.store()
+  let sandbox =
+    fabric_sandbox.new(process.new_name("sandbox-test"))
+    |> fabric_sandbox.with_bounds(
+      lua.bounds() |> lua.with_timeout(duration.milliseconds(300)),
+    )
+  let assert Ok(Nil) = fabric_sandbox.start(sandbox)
+  let assert [failed, stopped, after] =
+    support.run(runs, sandbox, run.new_id(), [
+      "fs.write('a', 'kept') error('boom')",
+      "fs.write('b', 'lost') while true do end",
+      "print(table.concat(fs.list(), ','))",
+    ])
+  let assert [error, _] = string.split(failed, "\n")
+  assert error == "-- error: boom"
+  let assert [stop, _] = string.split(stopped, "\n")
+  assert stop
+    == "-- stopped: the code ran past 300 ms; the workspace is unchanged"
+  assert string.starts_with(after, "a\n")
+  let assert Ok(Nil) = store.stop(runs)
+}
+
+pub fn a_stopped_sandbox_fails_the_call_test() {
+  let runs = support.store()
+  let sandbox = fabric_sandbox.new(process.new_name("sandbox-test"))
+  let assert [result] = support.run(runs, sandbox, run.new_id(), ["print(1)"])
+  assert string.starts_with(result, "failed: ")
+  assert string.contains(result, "the sandbox is not running")
+  let assert Ok(Nil) = store.stop(runs)
+}
+
+pub fn without_persistence_a_released_tree_is_not_retained_test() {
+  let runs = support.store()
+  let sandbox = support.sandbox()
+  let id = run.new_id()
+  let assert [first, again] =
+    support.run_with(
+      runs,
+      sandbox,
+      id,
+      [["fs.write('a', 'x')"], ["print(#fs.list())"]],
+      fn(seen) {
+        case seen {
+          1 -> fabric_sandbox.release(sandbox, id)
+          _ -> Nil
+        }
+      },
+    )
+  assert string.starts_with(again, "0\n")
+  let assert Ok(tree) = fabric_sandbox.result_tree(first)
+  assert fabric_sandbox.tree(sandbox, tree) == Error(NotRetained)
+  let assert Ok(Nil) = store.stop(runs)
+}
+
+pub fn a_released_run_continues_from_its_saved_tree_test() {
+  let runs = support.store()
+  let memory = process.new_name("sandbox-test-trees")
+  let assert Ok(Nil) = persistence.start_in_memory(memory)
+  let sandbox =
+    fabric_sandbox.new(process.new_name("sandbox-test"))
+    |> fabric_sandbox.with_persistence(persistence.in_memory(memory))
+  let assert Ok(Nil) = fabric_sandbox.start(sandbox)
+  let id = run.new_id()
+  // The model releases the run's live workspace before its third call, as
+  // a recovery elsewhere would find it gone.
+  let assert [first, second, continued] =
+    support.run_with(
+      runs,
+      sandbox,
+      id,
+      [["fs.write('a', '1')"], ["fs.write('a', '2')"], ["print(fs.read('a'))"]],
+      fn(seen) {
+        case seen {
+          2 -> fabric_sandbox.release(sandbox, id)
+          _ -> Nil
+        }
+      },
+    )
+  assert string.starts_with(continued, "2\n")
+  let assert Ok(first) = fabric_sandbox.result_tree(first)
+  let assert Ok(second) = fabric_sandbox.result_tree(second)
+  fabric_sandbox.release(sandbox, id)
+  // Each saved tree stays readable after its workspace was released.
+  assert fabric_sandbox.tree(sandbox, first) == Ok([#("a", <<"1">>)])
+  assert fabric_sandbox.tree(sandbox, second) == Ok([#("a", <<"2">>)])
+  let assert Ok(Nil) = store.stop(runs)
+}
+
+pub fn a_latest_tree_no_longer_held_starts_empty_test() {
+  let runs = support.store()
+  let gone = workspace.tree(workspace.new(workspace.limits()))
+  let forgetful =
+    Persistence(
+      save: fn(_, _, _) { Ok(Nil) },
+      latest: fn(_) { Ok(Some(gone)) },
+      load: fn(_) { Error(NotRetained) },
+    )
+  let sandbox =
+    fabric_sandbox.new(process.new_name("sandbox-test"))
+    |> fabric_sandbox.with_persistence(forgetful)
+  let assert Ok(Nil) = fabric_sandbox.start(sandbox)
+  let assert [result] = support.run(runs, sandbox, run.new_id(), ["print(1)"])
+  let assert [note, ..] = string.split(result, "\n")
+  assert note
+    == "-- workspace tree "
+    <> workspace.tree_to_string(gone)
+    <> " is no longer retained; this workspace started empty"
+  let assert Ok(Nil) = store.stop(runs)
+}
+
+pub fn unavailable_storage_fails_the_call_and_a_failed_save_is_noted_test() {
+  let runs = support.store()
+  let broken =
+    Persistence(
+      save: fn(_, _, _) { Error("disk full") },
+      latest: fn(_) { Ok(None) },
+      load: fn(_) { Error(LoadUnavailable("down")) },
+    )
+  let sandbox =
+    fabric_sandbox.new(process.new_name("sandbox-test"))
+    |> fabric_sandbox.with_persistence(broken)
+  let assert Ok(Nil) = fabric_sandbox.start(sandbox)
+  let assert [result] =
+    support.run(runs, sandbox, run.new_id(), ["fs.write('a', 'x')"])
+  assert list.contains(
+    string.split(result, "\n"),
+    "-- the workspace tree was not saved (disk full)",
+  )
+  let unreadable = Persistence(..broken, latest: fn(_) { Error("timeout") })
+  let sandbox =
+    fabric_sandbox.new(process.new_name("sandbox-test"))
+    |> fabric_sandbox.with_persistence(unreadable)
+  let assert Ok(Nil) = fabric_sandbox.start(sandbox)
+  let assert [failed] = support.run(runs, sandbox, run.new_id(), ["print(1)"])
+  assert string.starts_with(failed, "failed: ")
+  assert string.contains(failed, "the workspace could not be read: timeout")
+  let assert Ok(Nil) = store.stop(runs)
+}
+
+pub fn result_tree_reads_only_the_last_line_test() {
+  assert fabric_sandbox.result_tree("-- workspace tree zz: 1 files")
+    == Error(Nil)
+  assert fabric_sandbox.result_tree("no tree") == Error(Nil)
+}
