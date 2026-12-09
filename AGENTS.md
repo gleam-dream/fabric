@@ -31,6 +31,7 @@ it does not wrap formatting or design validation.
 - `nix develop -c integrations/fabric_postgres/scripts/test-postgres.sh`: the adapter's tests against a private disposable cluster. Never select a production database.
 - `nix develop -c consumers/jobs/test-service.sh`: the jobs consumer against its own HTTP service.
 - Live-provider commands in `consumers/decision` and `consumers/writing` are explicit, make real requests and are never part of the gate. The gate removes provider credentials from child environments and never loads `.env.local`.
+- `bench/` is the model-managed view benchmark ([ADR 0039](docs/adr/0039-keep-the-benchmark-beside-the-code.md)). The gate runs its scripted runs and replays its recorded cassettes offline. `dev/bench-live` (inside `nix develop`) makes live runs and `--record` re-records the cassettes; it reads keys from the environment only, so load them yourself (`set -a; . ~/.env; set +a`). A change to the requests Fabric sends fails the replays until they are recorded again.
 - Oracle fixtures under `test/oracle/fixtures` are recaptured with the committed capture script and never hand-edited. The pin, rules and limits are in [docs/ORACLE.md](docs/ORACLE.md).
 - Published sibling packages, including Hellhound in the authentication consumer and Fabric in its PostgreSQL adapter, use Hex version requirements; each `manifest.toml` is the lock. Update dependencies with `gleam deps update <package>` when needed. No gate or job updates them.
 
@@ -44,7 +45,7 @@ it does not wrap formatting or design validation.
 ## References
 
 - [docs/ORACLE.md](docs/ORACLE.md): the BeamWeaver oracle pin, fixture rules, comparison tables, recapture steps and limits, plus the frozen version-2 reader and the classifier protocol fixture. Read it before touching `test/oracle`.
-- [docs/BENCHMARKS.md](docs/BENCHMARKS.md): the dated live-provider measurements with their method, rerun commands and limits. Fabric has no runtime benchmark harness. The two documents link each other.
+- [docs/BENCHMARKS.md](docs/BENCHMARKS.md): the dated live-provider measurements with their method, rerun commands and limits. Fabric has no runtime benchmark harness; the view comparison runs from `bench/`. The two documents link each other.
 
 <!-- agent-skills:begin -->
 <!-- framework-commit: cab7c0590036edaa66d8430cc5016399a9fd2c71 origin: git@github.com:lostbean/skills.git -->
