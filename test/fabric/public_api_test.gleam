@@ -306,6 +306,7 @@ pub fn every_error_has_a_kind_and_a_description_test() {
     #(fabric.UnsupportedVersion(99), fabric.Incompatible),
     #(fabric.CorruptRecord("bad"), fabric.Incompatible),
     #(fabric.IncompatibleAgent([]), fabric.Incompatible),
+    #(fabric.SubAgentRun(id), fabric.Refused),
     #(fabric.RunEnded, fabric.Refused),
     #(fabric.RunNotFinished, fabric.Refused),
     #(fabric.WrongReference, fabric.NotFound),

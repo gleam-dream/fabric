@@ -2439,7 +2439,15 @@ pub fn load_checked(
   setup: Setup(context),
   id: String,
 ) -> Result(#(store.Entry, State), ReadError) {
-  use #(entry, state) <- result.try(load(setup.store, id))
+  result.try(load(setup.store, id), check(setup, _))
+}
+
+/// A loaded record, which must be able to continue under `setup`'s agent.
+pub fn check(
+  setup: Setup(context),
+  loaded: #(store.Entry, State),
+) -> Result(#(store.Entry, State), ReadError) {
+  let #(entry, state) = loaded
   record.check(state, setup.identity, setup.env.registry)
   |> result.map(fn(state) { #(entry, state) })
   |> result.map_error(Incompatible)
