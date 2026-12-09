@@ -14,7 +14,10 @@ gleam_erlang = ">= 1.0.0 and < 2.0.0"
 gleam_otp = ">= 1.0.0 and < 2.0.0"
 gleam_crypto = ">= 1.6.0 and < 2.0.0"
 gleam_time = ">= 1.11.0 and < 2.0.0"
-fabric = ">= 0.8.0 and < 0.9.0"
+# The in-repository Fabric core, for its unreleased 0.9 API (tool.Call's
+# parent and source, and calls of the run's reads from code). The package
+# is released with a Hex requirement on Fabric 0.9 once Fabric 0.9.0 is out.
+fabric = { path = "../.." }
 json_blueprint = ">= 3.0.0 and < 4.0.0"
 # Luerl 1.5.1 leaves string.gmatch a stub; the package installs a Lua
 # polyfill (src/fabric_sandbox/lua.gleam). Raise this requirement and drop the

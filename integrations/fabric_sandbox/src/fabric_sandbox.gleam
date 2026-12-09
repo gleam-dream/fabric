@@ -6,6 +6,17 @@
 //// run in the tool's own task. A tool result ends with a line naming the
 //// workspace tree the call produced (`result_tree` reads it), and `tree`
 //// returns a named tree while it is held, live or persisted.
+////
+//// A run's first call starts from the run's own latest persisted tree. A
+//// run that has none starts from the tree of the run it came from: a
+//// sub-agent run from its parent's latest tree (`tool.Call.parent`), a
+//// continuation from its source run's last tree (`tool.Call.source`),
+//// else empty. Each run then writes only its own copy, so sub-agents
+//// working at once never see each other's writes. The parent reads a
+//// sub-agent's files by the tree its result names, with
+//// `fs.read_tree(tree, path)` and `fs.list_tree(tree, prefix)` in Lua, and
+//// a released sub-agent's final tree stays held for its parent until the
+//// parent is released.
 
 import fabric/run
 import fabric/tool
@@ -44,7 +55,12 @@ pub opaque type Sandbox {
 
 /// A message to the sandbox process.
 pub opaque type Message {
-  Checkout(owner: String, caller: Pid, reply: Subject(Lease))
+  Checkout(
+    owner: String,
+    origin: Option(String),
+    caller: Pid,
+    reply: Subject(Lease),
+  )
   Return(owner: String, caller: Pid, workspace: Option(Workspace))
   Release(owner: String)
   Find(tree: TreeId, reply: Subject(Option(Workspace)))
@@ -53,7 +69,9 @@ pub opaque type Message {
 
 type Lease {
   Live(Workspace)
-  Unloaded
+  /// The run's workspace is not live. `origin` is the live workspace of the
+  /// run it came from, if that one is live.
+  Unloaded(origin: Option(Workspace))
 }
 
 type Owner {
@@ -62,7 +80,17 @@ type Owner {
     holder: Option(#(Pid, Monitor)),
     waiting: List(#(Pid, Monitor, Subject(Lease))),
     drop: Bool,
+    /// The run this run came from (its parent, else its source), as its
+    /// calls named it.
+    origin: Option(String),
+    /// The final trees of released runs that came from this one, held
+    /// until this run is released.
+    kept: List(#(TreeId, Workspace)),
   )
+}
+
+fn new_owner(origin: Option(String)) -> Owner {
+  Owner(None, None, [], False, origin, [])
 }
 
 /// A sandbox registered under `name`, with `persistence.none()`, the
@@ -105,7 +133,11 @@ pub fn supervised(sandbox: Sandbox) -> ChildSpecification(Nil) {
 }
 
 /// Drops a run's live workspace, once no call is using it. Its persisted
-/// trees stay; a later call of the run starts from the latest of them.
+/// trees stay; a later call of the run starts from the latest of them. The
+/// final tree of a run that came from another (a sub-agent run, or a
+/// continuation) stays held for that run, which reads it with
+/// `fs.read_tree`, until that run is released in turn; releasing a run
+/// drops the trees held for it.
 pub fn release(sandbox: Sandbox, run: run.RunId) -> Nil {
   process.send(
     process.named_subject(sandbox.name),
@@ -126,6 +158,20 @@ pub fn tree(sandbox: Sandbox, tree: TreeId) -> Result(Files, LoadError) {
     Ok(Some(found)) -> Ok(workspace.files(found))
     Ok(None) -> sandbox.persistence.load(tree)
     Error(Nil) -> Error(LoadUnavailable("the sandbox did not answer"))
+  }
+}
+
+/// The tree with the id text `id`, as a Lua call reads it.
+fn tree_workspace(sandbox: Sandbox, id: String) -> Result(Workspace, String) {
+  case workspace.parse_tree(id) {
+    Error(Nil) -> Error("no tree has the id " <> id)
+    Ok(tree_id) ->
+      case tree(sandbox, tree_id) {
+        Ok(files) -> Ok(workspace.restore(sandbox.limits, files))
+        Error(NotRetained) -> Error("the tree " <> id <> " is no longer held")
+        Error(LoadUnavailable(reason)) ->
+          Error("the tree " <> id <> " could not be read: " <> reason)
+      }
   }
 }
 
@@ -166,6 +212,7 @@ fn description(sandbox: Sandbox) -> String {
   <> "The Lua is Luerl's Lua 5.3, without coroutines, goto, table.move or string.pack. "
   <> "fs.read(path) returns a file's text; fs.write(path, text) creates or replaces it; "
   <> "fs.delete(path); fs.exists(path); fs.list([prefix]) returns the sorted paths. "
+  <> "fs.read_tree(tree, path) and fs.list_tree(tree, [prefix]) read another tree, read only, by the id a result names, such as a sub-agent's; a sub-agent's workspace starts as a copy of yours. "
   <> "Paths are relative, like notes/todo.md. The result is what print() writes, then the "
   <> "values the code returns. No network, OS or real files. Each call has "
   <> int.to_string(lua.timeout_ms(bounds) / 1000)
@@ -188,50 +235,116 @@ fn call_lua(
   )
   let subject = process.named_subject(sandbox.name)
   let caller = process.self()
+  let origin = case call.parent, call.source {
+    Some(parent), _ -> Some(Origin(run.id_to_string(parent), "parent"))
+    None, Some(source) -> Some(Origin(run.id_to_string(source), "source"))
+    None, None -> None
+  }
   let lease =
     process.call_forever(subject, fn(reply) {
-      Checkout(owner:, caller:, reply:)
+      Checkout(
+        owner:,
+        origin: option.map(origin, fn(origin) { origin.run }),
+        caller:,
+        reply:,
+      )
     })
   let loaded = case lease {
-    Live(found) -> Ok(#(found, []))
-    Unloaded -> restore(sandbox, owner)
+    Live(found) -> Ok(#(found, [], False))
+    Unloaded(live) -> restore(sandbox, owner, origin, live)
   }
   case loaded {
     Error(reason) -> {
       process.send(subject, Return(owner:, caller:, workspace: None))
       Error(reason)
     }
-    Ok(#(before, notes)) -> {
-      let #(after, text) = execute(sandbox, owner, before, code, notes)
+    Ok(#(before, notes, seeded)) -> {
+      let #(after, text) = execute(sandbox, owner, before, code, notes, seeded)
       process.send(subject, Return(owner:, caller:, workspace: Some(after)))
       Ok(text)
     }
   }
 }
 
-/// The run's latest persisted tree, or an empty workspace.
+/// The run a run came from: its parent or its source (`kind`).
+type Origin {
+  Origin(run: String, kind: String)
+}
+
+/// The run's latest persisted tree; for a run that has none, the tree of
+/// the run it came from (`origin`: its live workspace `live`, or else its
+/// latest persisted tree); or an empty workspace. The third element says
+/// whether the workspace was seeded from the origin, so the first call
+/// saves it as the run's own even when it changes nothing.
 fn restore(
   sandbox: Sandbox,
   owner: String,
-) -> Result(#(Workspace, List(String)), String) {
+  origin: Option(Origin),
+  live: Option(Workspace),
+) -> Result(#(Workspace, List(String), Bool), String) {
   let empty = workspace.new(sandbox.limits)
   case sandbox.persistence.latest(owner) {
     Error(reason) -> Error("the workspace could not be read: " <> reason)
-    Ok(None) -> Ok(#(empty, []))
     Ok(Some(tree)) ->
-      case sandbox.persistence.load(tree) {
-        Ok(files) -> Ok(#(workspace.restore(sandbox.limits, files), []))
-        Error(NotRetained) ->
-          Ok(
-            #(empty, [
-              "-- workspace tree "
-              <> workspace.tree_to_string(tree)
-              <> " is no longer retained; this workspace started empty",
-            ]),
-          )
-        Error(LoadUnavailable(reason)) ->
-          Error("the workspace could not be read: " <> reason)
+      load(sandbox, tree, "this workspace started empty")
+      |> result.map(fn(loaded) { #(loaded.0, loaded.1, False) })
+    Ok(None) ->
+      case origin, live {
+        None, _ -> Ok(#(empty, [], False))
+        Some(origin), Some(found) ->
+          Ok(#(found, [seeded_note(origin, workspace.tree(found))], True))
+        Some(origin), None ->
+          case sandbox.persistence.latest(origin.run) {
+            Error(reason) ->
+              Error(
+                "the workspace of the "
+                <> origin.kind
+                <> " run could not be read: "
+                <> reason,
+              )
+            Ok(None) -> Ok(#(empty, [], False))
+            Ok(Some(tree)) ->
+              load(sandbox, tree, "this workspace started empty")
+              |> result.map(fn(loaded) {
+                case loaded.1 {
+                  [] -> #(loaded.0, [seeded_note(origin, tree)], True)
+                  notes -> #(loaded.0, notes, False)
+                }
+              })
+          }
       }
+  }
+}
+
+fn seeded_note(origin: Origin, tree: TreeId) -> String {
+  "-- this workspace starts from tree "
+  <> workspace.tree_to_string(tree)
+  <> " of the "
+  <> origin.kind
+  <> " run "
+  <> origin.run
+}
+
+/// The persisted tree `tree`, or an empty workspace with a note that it is
+/// no longer retained.
+fn load(
+  sandbox: Sandbox,
+  tree: TreeId,
+  otherwise: String,
+) -> Result(#(Workspace, List(String)), String) {
+  case sandbox.persistence.load(tree) {
+    Ok(files) -> Ok(#(workspace.restore(sandbox.limits, files), []))
+    Error(NotRetained) ->
+      Ok(
+        #(workspace.new(sandbox.limits), [
+          "-- workspace tree "
+          <> workspace.tree_to_string(tree)
+          <> " is no longer retained; "
+          <> otherwise,
+        ]),
+      )
+    Error(LoadUnavailable(reason)) ->
+      Error("the workspace could not be read: " <> reason)
   }
 }
 
@@ -241,10 +354,14 @@ fn execute(
   before: Workspace,
   code: String,
   notes: List(String),
+  seeded: Bool,
 ) -> #(Workspace, String) {
   let bounds = sandbox.bounds
   let unchanged = "; the workspace is unchanged"
-  let #(after, body) = case lua.evaluate(before, code, bounds) {
+  let reach =
+    lua.reach()
+    |> lua.with_trees(fn(id) { tree_workspace(sandbox, id) })
+  let #(after, body) = case lua.evaluate_reaching(before, code, bounds, reach) {
     lua.Finished(workspace: after, output:, output_bytes:, error:) -> {
       let #(after, output) = shown(after, output, output_bytes, bounds)
       let error = case error {
@@ -270,7 +387,7 @@ fn execute(
     ])
   }
   let tree = workspace.tree(after)
-  let saved = case tree == workspace.tree(before) {
+  let saved = case tree == workspace.tree(before) && !seeded {
     True -> []
     False ->
       case sandbox.persistence.save(owner, tree, workspace.files(after)) {
@@ -379,14 +496,15 @@ fn handle(
   message: Message,
 ) -> actor.Next(Dict(String, Owner), Message) {
   actor.continue(case message {
-    Checkout(owner:, caller:, reply:) -> {
+    Checkout(owner:, origin:, caller:, reply:) -> {
       let monitor = process.monitor(caller)
       let state =
         dict.get(owners, owner)
-        |> result.unwrap(Owner(None, None, [], False))
+        |> result.unwrap(new_owner(origin))
+      let state = Owner(..state, origin: option.or(state.origin, origin))
       case state.holder {
         None -> {
-          process.send(reply, lease(state))
+          process.send(reply, lease(owners, state))
           dict.insert(
             owners,
             owner,
@@ -421,7 +539,8 @@ fn handle(
       }
     Release(owner:) ->
       case dict.get(owners, owner) {
-        Ok(Owner(holder: None, waiting: [], ..)) -> dict.delete(owners, owner)
+        Ok(Owner(holder: None, waiting: [], ..) as state) ->
+          dropped(owners, owner, state)
         Ok(state) -> dict.insert(owners, owner, Owner(..state, drop: True))
         Error(Nil) -> owners
       }
@@ -431,7 +550,9 @@ fn handle(
         |> list.find_map(fn(state) {
           case state.workspace {
             Some(#(found, id)) if id == tree -> Ok(found)
-            _ -> Error(Nil)
+            _ ->
+              list.key_find(state.kept, tree)
+              |> result.replace_error(Nil)
           }
         })
       process.send(reply, option.from_result(found))
@@ -459,10 +580,35 @@ fn handle(
   })
 }
 
-fn lease(state: Owner) -> Lease {
+fn lease(owners: Dict(String, Owner), state: Owner) -> Lease {
   case state.workspace {
     Some(#(found, _)) -> Live(found)
-    None -> Unloaded
+    None ->
+      Unloaded(case option.map(state.origin, dict.get(owners, _)) {
+        Some(Ok(Owner(workspace: Some(#(found, _)), ..))) -> Some(found)
+        _ -> None
+      })
+  }
+}
+
+/// Drops a released owner. Its final tree is kept for the run it came
+/// from, which the sandbox holds from then on, until that run is released.
+fn dropped(
+  owners: Dict(String, Owner),
+  owner: String,
+  state: Owner,
+) -> Dict(String, Owner) {
+  let owners = dict.delete(owners, owner)
+  case state.origin, state.workspace {
+    Some(origin), Some(#(found, tree)) -> {
+      let held = dict.get(owners, origin) |> result.unwrap(new_owner(None))
+      dict.insert(
+        owners,
+        origin,
+        Owner(..held, kept: [#(tree, found), ..held.kept]),
+      )
+    }
+    _, _ -> owners
   }
 }
 
@@ -474,14 +620,14 @@ fn next(
 ) -> Dict(String, Owner) {
   case state.waiting, state.drop {
     [#(caller, monitor, reply), ..rest], _ -> {
-      process.send(reply, lease(state))
+      process.send(reply, lease(owners, state))
       dict.insert(
         owners,
         owner,
         Owner(..state, holder: Some(#(caller, monitor)), waiting: rest),
       )
     }
-    [], True -> dict.delete(owners, owner)
+    [], True -> dropped(owners, owner, state)
     [], False -> dict.insert(owners, owner, state)
   }
 }

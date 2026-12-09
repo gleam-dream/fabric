@@ -79,7 +79,7 @@ run(Code, Workspace, Files, Prelude, OutputCap) ->
         Class:Reason -> {failed, describe({Class, Reason})}
     end.
 
-bind(St0, {files, Read, Write, Delete, List, Exists}) ->
+bind(St0, {files, Read, Write, Delete, List, Exists, TreeRead, TreeList}) ->
     Print = fun(Args, St) -> {Line, St1} = line(Args, St), emit([Line, $\n]), {[], St1} end,
     Functions = [
         {<<"read">>, fun([P | _], St) when is_binary(P) ->
@@ -106,7 +106,19 @@ bind(St0, {files, Read, Write, Delete, List, Exists}) ->
                      end},
         {<<"exists">>, fun([P | _], St) when is_binary(P) -> {[Exists(get(?WORKSPACE), P)], St};
                           (_, St) -> raise(<<"fs.exists expects a path">>, St)
-                       end}
+                       end},
+        {<<"read_tree">>, fun([T, P | _], St) when is_binary(T), is_binary(P) ->
+                                  case TreeRead(T, P) of
+                                      {ok, Bytes} -> {[Bytes], St};
+                                      {error, Message} -> raise(Message, St)
+                                  end;
+                             (_, St) -> raise(<<"fs.read_tree expects a tree id and a path">>, St)
+                          end},
+        {<<"list_tree">>, fun([T, P | _], St) when is_binary(T), is_binary(P) -> tree_paths(TreeList(T, P), St);
+                             ([T, nil | _], St) when is_binary(T) -> tree_paths(TreeList(T, <<>>), St);
+                             ([T], St) when is_binary(T) -> tree_paths(TreeList(T, <<>>), St);
+                             (_, St) -> raise(<<"fs.list_tree expects a tree id and an optional prefix">>, St)
+                          end}
     ],
     {ok, St1} = luerl:set_table_keys_dec([<<"print">>], Print, St0),
     {ok, St2} = luerl:set_table_keys_dec([<<"eprint">>], Print, St1),
@@ -118,6 +130,9 @@ bind(St0, {files, Read, Write, Delete, List, Exists}) ->
 
 update({ok, Workspace}, St) -> put(?WORKSPACE, Workspace), {[true], St};
 update({error, Message}, St) -> raise(Message, St).
+
+tree_paths({ok, Paths}, St) -> paths(Paths, St);
+tree_paths({error, Message}, St) -> raise(Message, St).
 
 paths(Paths, St) ->
     {Table, St1} = luerl:encode(Paths, St),
