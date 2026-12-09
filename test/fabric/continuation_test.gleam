@@ -501,6 +501,87 @@ pub fn without_a_scope_a_run_recalls_only_from_its_family_test() {
   recalled(store, family_only, absent) |> should.equal(not_available(absent))
 }
 
+/// Without a scope a run still recalls from another run of its family: a
+/// parent whose history names its own sub-agent's result reads it from the
+/// sub-agent's record once that run exists.
+pub fn without_a_scope_a_run_recalls_from_another_run_of_its_family_test() {
+  let store = support.store()
+  let parent = run.new_id()
+  let child = support.child_id(parent, 1, "s1")
+  let research =
+    tool.define("research", "Researches.", codec.string(), codec.string())
+  let researcher =
+    agent.new(
+      "researcher",
+      model.new(fn(request: model.Request) {
+        Ok(case request.turn {
+          1 -> calling("c1", "fetch", "{\"path\":\"a\"}")
+          _ -> FinalAnswer("researched", None)
+        })
+      }),
+      [fetch_tool()],
+      policy.always_allow(),
+    )
+    |> support.agent
+  let seen = process.new_subject()
+  let delegating =
+    model.new(fn(request: model.Request) {
+      process.send(seen, request.messages)
+      Ok(case request.turn {
+        1 -> calling("s1", "research", "\"a\"")
+        2 -> calling("d1", view.recall_tool, "{\"handle\":\"x1.1\"}")
+        _ -> FinalAnswer("done", None)
+      })
+    })
+  let family_only =
+    agent.new("talker", delegating, [fetch_tool()], policy.always_allow())
+    |> quiet
+    |> agent.with_sub_agent(research, to: researcher, prompt: fn(x) { x })
+    |> support.agent
+  let assert Ok(run) =
+    fabric.start_with_input(
+      store,
+      family_only,
+      id: parent,
+      context: Nil,
+      input: forged(child),
+      correlation: None,
+    )
+  finish(run) |> should.equal(run.Finished(run.Completed("done")))
+  let _ = receive(seen)
+  let _ = receive(seen)
+  content_of(receive(seen), "d1") |> body |> should.equal(alpha)
+}
+
+/// A record the store holds but cannot read, corrupt or of a version this
+/// release does not read, answers as a missing run does: a forged stub
+/// learns nothing of a run outside its family.
+pub fn an_unreadable_run_outside_the_family_is_not_available_test() {
+  let family_only = fn(model) {
+    agent.new("talker", model, [fetch_tool(), pay_tool()], hand_over_pay)
+    |> quiet
+    |> support.agent
+  }
+  list.each(
+    [
+      "{\"format\":\"fabric.run\",\"version\":1,\"run\":",
+      "{\"format\":\"fabric.run\",\"version\":99}",
+    ],
+    fn(unreadable) {
+      let dir = restart.temp_dir()
+      let store = support.directory(dir)
+      let #(first, _) = first_run(store)
+      let assert Ok(Nil) =
+        restart.write_file(
+          dir <> "/" <> run.id_to_string(first) <> "/99999999999999999999.json",
+          unreadable,
+        )
+      recalled(store, family_only, first) |> should.equal(not_available(first))
+      restart.remove_dir(dir)
+    },
+  )
+}
+
 pub fn a_scope_decides_which_runs_a_recall_reads_test() {
   let store = support.store()
   let #(first, _) = first_run(store)

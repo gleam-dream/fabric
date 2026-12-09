@@ -344,11 +344,15 @@ fn recall_retained(
         True -> Ok(load(runs, other))
         False -> Error(Nil)
       }
+    // Without a scope only the run's family is in it. A record that is
+    // missing, of another family or unreadable answers alike, so the answer
+    // says nothing of a run outside the family (ADR 0034); only a store
+    // that failed to answer is reported.
     None ->
       case load(runs, other) {
         Ok(#(_, state)) as loaded if state.root == root -> Ok(loaded)
-        Ok(_) | Error(NotFound) -> Error(Nil)
-        Error(_) as failed -> Ok(failed)
+        Error(StoreFailed(_)) as failed -> Ok(failed)
+        Ok(_) | Error(_) -> Error(Nil)
       }
   }
   case loaded {
