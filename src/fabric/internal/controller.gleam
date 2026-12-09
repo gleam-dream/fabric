@@ -432,7 +432,7 @@ pub fn start_with_input(
       depth:,
       limits:,
       turns_used: 0,
-      usage: run.TokenUsage(0, 0, 0, None),
+      usage: run.no_tokens(),
       replies: run.EveryReply([]),
       transcript: messages,
       initial_message_count: list.length(messages),
@@ -2574,19 +2574,25 @@ fn update(
 /// this sum over every reply, which a stored record is checked against.
 pub fn add_usage(total: TokenUsage, usage: Option(model.Usage)) -> TokenUsage {
   case usage {
-    Some(model.Usage(input, output, thought)) ->
+    Some(model.Usage(input, output, thought, cache_read, cache_write)) ->
       run.TokenUsage(
         ..total,
         input_tokens: total.input_tokens + input,
         output_tokens: total.output_tokens + output,
-        thought_tokens: case total.thought_tokens, thought {
-          Some(sum), Some(count) -> Some(sum + count)
-          sum, None -> sum
-          None, count -> count
-        },
+        thought_tokens: add_count(total.thought_tokens, thought),
+        cache_read_tokens: add_count(total.cache_read_tokens, cache_read),
+        cache_write_tokens: add_count(total.cache_write_tokens, cache_write),
       )
     None ->
       run.TokenUsage(..total, unreported_replies: total.unreported_replies + 1)
+  }
+}
+
+fn add_count(sum: Option(Int), count: Option(Int)) -> Option(Int) {
+  case sum, count {
+    Some(sum), Some(count) -> Some(sum + count)
+    sum, None -> sum
+    None, count -> count
   }
 }
 
@@ -2596,11 +2602,7 @@ pub fn add_usage(total: TokenUsage, usage: Option(model.Usage)) -> TokenUsage {
 /// This is the one place a reply enters the controller.
 fn usage_reported(reply: Reply) -> Result(Nil, ModelError) {
   let counts = case reply_usage(reply) {
-    Some(model.Usage(input, output, thought)) -> [
-      input,
-      output,
-      option.unwrap(thought, 0),
-    ]
+    Some(usage) -> model_usage_counts(usage)
     None -> []
   }
   case list.any(counts, fn(count) { count < 0 }) {
@@ -2611,6 +2613,17 @@ fn usage_reported(reply: Reply) -> Result(Nil, ModelError) {
         "the model reported a negative token count",
       ))
   }
+}
+
+/// Every count of a reply's usage, the unreported ones as zero.
+pub fn model_usage_counts(usage: model.Usage) -> List(Int) {
+  [
+    usage.input_tokens,
+    usage.output_tokens,
+    option.unwrap(usage.thought_tokens, 0),
+    option.unwrap(usage.cache_read_tokens, 0),
+    option.unwrap(usage.cache_write_tokens, 0),
+  ]
 }
 
 /// Appends a reply. A record that lost replies stays one that lost them.
@@ -2952,7 +2965,7 @@ pub fn never_started(
     depth: parent.depth + 1,
     limits: parent.limits,
     turns_used: 0,
-    usage: run.TokenUsage(0, 0, 0, None),
+    usage: run.no_tokens(),
     replies: run.EveryReply([]),
     transcript: [],
     initial_message_count: 0,

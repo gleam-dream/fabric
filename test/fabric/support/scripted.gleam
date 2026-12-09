@@ -38,12 +38,12 @@ pub fn plan(calls: List(ToolCall)) -> Model {
       [] ->
         ToolRequest(
           model.AssistantTurn("", calls, None),
-          Some(Usage(10, 5, None)),
+          Some(Usage(10, 5, None, None, None)),
         )
       seen ->
         FinalAnswer(
           "final: " <> string.join(seen, " | "),
-          Some(Usage(20, 5, None)),
+          Some(Usage(20, 5, None, None, None)),
         )
     }
   })

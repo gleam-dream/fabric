@@ -39,7 +39,7 @@ import fabric/run
 import gleam/float
 import gleam/int
 import gleam/list
-import gleam/option.{None, Some}
+import gleam/option.{type Option, None, Some}
 import gleam/string
 import gleam/time/duration.{type Duration}
 
@@ -64,8 +64,7 @@ pub fn is_view_tool(name: String) -> Bool {
 }
 
 /// A run's standing when its next request is sent, derived from the record
-/// and the agent's window. Read it by label: Fabric may add fields. Cached
-/// token counts are not reported yet.
+/// and the agent's window. Read it by label: Fabric may add fields.
 pub type Meter {
   Meter(
     /// The model attempt the request is, counting every retry.
@@ -87,7 +86,9 @@ pub type Meter {
 /// line of facts and no instructions, for example
 /// `[status] turn 4 · view ≈2.1k of 8k tokens · total in 12k out 900 · last reply in 3.1k out 300, 2.4 s · model time 9.8 s`.
 /// Usage a provider did not report shows as unknown, and a total that
-/// misses some shows as at least its sum.
+/// misses some shows as at least its sum. Where the provider reported cache
+/// reads, the share of the input read from its cache follows the input, as
+/// in `in 12k (75% cached)`.
 pub fn default_status_line(meter: Meter) -> String {
   let Meter(turn:, view_tokens:, window:, usage:, replies:) = meter
   let kept = case replies {
@@ -124,6 +125,7 @@ fn totals(usage: run.TokenUsage, kept: List(run.ReplyRecord)) -> String {
     _, 0 ->
       "total in "
       <> tokens(usage.input_tokens)
+      <> cached(usage.cache_read_tokens, usage.input_tokens)
       <> " out "
       <> tokens(usage.output_tokens)
     _, unreported ->
@@ -132,6 +134,7 @@ fn totals(usage: run.TokenUsage, kept: List(run.ReplyRecord)) -> String {
         _ ->
           "total in ≥"
           <> tokens(usage.input_tokens)
+          <> cached(usage.cache_read_tokens, usage.input_tokens)
           <> " out ≥"
           <> tokens(usage.output_tokens)
           <> " ("
@@ -150,9 +153,20 @@ fn reply_usage(reply: run.ReplyRecord) -> String {
     Some(usage) ->
       "in "
       <> tokens(usage.input_tokens)
+      <> cached(usage.cache_read_tokens, usage.input_tokens)
       <> " out "
       <> tokens(usage.output_tokens)
     None -> "usage unknown"
+  }
+}
+
+/// The share of `input` read from the provider's cache, when it reported
+/// one.
+fn cached(read: Option(Int), input: Int) -> String {
+  case read {
+    Some(read) if input > 0 ->
+      " (" <> int.to_string(read * 100 / input) <> "% cached)"
+    _ -> ""
   }
 }
 

@@ -267,7 +267,13 @@ fn prompt(messages: List(Message)) -> String {
 /// transcript.
 pub fn scripted_librarian(messages: List(Message)) -> Reply {
   let usage =
-    Some(Usage(input_tokens: 10, output_tokens: 5, thought_tokens: None))
+    Some(Usage(
+      input_tokens: 10,
+      output_tokens: 5,
+      thought_tokens: None,
+      cache_read_tokens: None,
+      cache_write_tokens: None,
+    ))
   case prompt(messages), results(messages) {
     "scan the inventory", [] ->
       ToolRequest(
@@ -441,7 +447,13 @@ pub fn purchaser() -> Agent(Member, Order) {
         "purchaser",
         model.new(fn(request: model.Request) {
           let usage =
-            Some(Usage(input_tokens: 4, output_tokens: 2, thought_tokens: None))
+            Some(Usage(
+              input_tokens: 4,
+              output_tokens: 2,
+              thought_tokens: None,
+              cache_read_tokens: None,
+              cache_write_tokens: None,
+            ))
           Ok(case prompt(request.messages), results(request.messages) {
             "buy " <> title, [] ->
               ToolRequest(
@@ -548,7 +560,13 @@ pub fn front_desk(staff: Approvers(Badge)) -> Agent(Member, String) {
         "front-desk",
         model.new(fn(request: model.Request) {
           let usage =
-            Some(Usage(input_tokens: 10, output_tokens: 5, thought_tokens: None))
+            Some(Usage(
+              input_tokens: 10,
+              output_tokens: 5,
+              thought_tokens: None,
+              cache_read_tokens: None,
+              cache_write_tokens: None,
+            ))
           Ok(case prompt(request.messages), results(request.messages) {
             "acquire " <> title, [] ->
               ToolRequest(

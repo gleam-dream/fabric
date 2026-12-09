@@ -8,7 +8,7 @@ import fabric/model.{type Message, type ModelError, type ToolCall}
 import fabric/reviewer.{type Reviewer}
 import gleam/int
 import gleam/list
-import gleam/option.{type Option}
+import gleam/option.{type Option, None}
 import gleam/result
 import gleam/string
 import gleam/time/calendar
@@ -580,16 +580,24 @@ pub type ActionRecord {
 }
 
 /// Token totals over every reply. `unreported_replies` counts replies that
-/// arrived without usage; they are not counted as zero. `output_tokens`
-/// includes thoughts. `thought_tokens` sums the thought counts the replies
-/// reported and is `None` while no reply has reported one.
+/// arrived without usage; they are not counted as zero. `input_tokens`
+/// includes cached input and `output_tokens` includes thoughts.
+/// `thought_tokens`, `cache_read_tokens` and `cache_write_tokens` sum the
+/// counts the replies reported, each `None` while no reply has reported one.
 pub type TokenUsage {
   TokenUsage(
     input_tokens: Int,
     output_tokens: Int,
     unreported_replies: Int,
     thought_tokens: Option(Int),
+    cache_read_tokens: Option(Int),
+    cache_write_tokens: Option(Int),
   )
+}
+
+/// No tokens: the totals of a run before its first reply.
+pub fn no_tokens() -> TokenUsage {
+  TokenUsage(0, 0, 0, None, None, None)
 }
 
 /// One model reply of a run: the model attempt `turn` it answered (the

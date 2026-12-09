@@ -292,8 +292,8 @@ fn encode_answer(
   }
 }
 
-/// The three counts a `fabric.graph.llm.v2` receipt holds. A provider's thought
-/// count is not stored, so a decoded usage has no `thought_tokens`.
+/// The three counts a `fabric.graph.llm.v2` receipt holds. A provider's
+/// thought and cache counts are not stored, so a decoded usage has none.
 fn usage_codec() -> codec.Codec(message.Usage) {
   use input_tokens <- codec.field("input_tokens", codec.int(), get: fn(usage) {
     usage.input_tokens
@@ -304,7 +304,14 @@ fn usage_codec() -> codec.Codec(message.Usage) {
   use total_tokens <- codec.field("total_tokens", codec.int(), get: fn(usage) {
     usage.total_tokens
   })
-  codec.success(message.Usage(input_tokens, output_tokens, total_tokens, None))
+  codec.success(message.Usage(
+    input_tokens:,
+    output_tokens:,
+    total_tokens:,
+    thought_tokens: None,
+    cache_read_tokens: None,
+    cache_write_tokens: None,
+  ))
 }
 
 /// The `fabric.graph.llm.v1` receipt, read only:
@@ -340,7 +347,14 @@ fn legacy_receipt_fields(
       let usage =
         option.map(usage, fn(counts) {
           let #(input, #(generated, total)) = counts
-          message.Usage(input, generated, total, None)
+          message.Usage(
+            input_tokens: input,
+            output_tokens: generated,
+            total_tokens: total,
+            thought_tokens: None,
+            cache_read_tokens: None,
+            cache_write_tokens: None,
+          )
         })
       checked_receipt(Receipt(model, outcome, usage))
     },
@@ -356,7 +370,12 @@ fn check_receipt(receipt: Receipt(output)) -> Result(Nil, String) {
     _ -> Error("noncanonical requested model")
   })
   case receipt.usage {
-    Some(message.Usage(input, output, total, _))
+    Some(message.Usage(
+      input_tokens: input,
+      output_tokens: output,
+      total_tokens: total,
+      ..,
+    ))
       if input < 0 || output < 0 || total < 0
     -> Error("negative provider usage")
     Some(_) | None -> Ok(Nil)

@@ -100,6 +100,14 @@
 //// without the key is a run whose thoughts were never reported. A reader
 //// that ignores the key loses only that total.
 ////
+//// From version 11, the run's cache totals are stored as
+//// `"cache_read_tokens"` and `"cache_write_tokens"` inside `"usage"`, and
+//// each reply's as the same keys inside its `"usage"`, once a reply has
+//// reported such a count; a key is absent while none has. A record of an
+//// earlier version has none, and its keys of those names are not read. A
+//// writer before version 11 leaves them out, so a run it stored reads
+//// back without cache counts, its other totals whole.
+////
 //// The model's replies (`run.Replies`) are stored as `"replies"`, in any
 //// version and in every write: `{"tag": "every", "replies": [...]}` when
 //// the record holds every reply, `{"tag": "missing", "kept": [...]}` when
@@ -486,10 +494,14 @@ fn encode_version(state: State, version: Int, phase: Phase) -> String {
         #("input_tokens", json.int(state.usage.input_tokens)),
         #("output_tokens", json.int(state.usage.output_tokens)),
         #("unreported_replies", json.int(state.usage.unreported_replies)),
-        ..case state.usage.thought_tokens {
-          Some(thought) -> [#("thought_tokens", json.int(thought))]
-          None -> []
-        }
+        ..list.flatten([
+          count_field("thought_tokens", state.usage.thought_tokens),
+          cache_fields(
+            state.usage.cache_read_tokens,
+            state.usage.cache_write_tokens,
+            version,
+          ),
+        ])
       ]),
     ),
     #(
@@ -550,16 +562,16 @@ fn encode_version(state: State, version: Int, phase: Phase) -> String {
     list.append(fields, [
       #("replies", case state.replies {
         run.EveryReply(replies) ->
-          tag("every", [#("replies", json.array(replies, reply))])
+          tag("every", [#("replies", json.array(replies, reply(_, version)))])
         run.RepliesMissing(kept) ->
-          tag("missing", [#("kept", json.array(kept, reply))])
+          tag("missing", [#("kept", json.array(kept, reply(_, version)))])
       }),
     ])
   json.object(fields)
   |> json.to_string
 }
 
-fn reply(record: run.ReplyRecord) -> Json {
+fn reply(record: run.ReplyRecord, version: Int) -> Json {
   json.object([
     #("turn", json.int(record.turn)),
     #(
@@ -569,11 +581,41 @@ fn reply(record: run.ReplyRecord) -> Json {
           #("input_tokens", json.int(usage.input_tokens)),
           #("output_tokens", json.int(usage.output_tokens)),
           #("thought_tokens", json.nullable(usage.thought_tokens, json.int)),
+          ..cache_fields(
+            usage.cache_read_tokens,
+            usage.cache_write_tokens,
+            version,
+          )
         ])
       }),
     ),
     #("duration_ms", json.int(duration.to_milliseconds(record.duration))),
   ])
+}
+
+/// A count's key, written only when the count was reported.
+fn count_field(name: String, count: Option(Int)) -> List(#(String, Json)) {
+  case count {
+    Some(count) -> [#(name, json.int(count))]
+    None -> []
+  }
+}
+
+/// The cache counts' keys, from version 11; an earlier version stores
+/// none, and the record loses them.
+fn cache_fields(
+  read: Option(Int),
+  write: Option(Int),
+  version: Int,
+) -> List(#(String, Json)) {
+  case version >= 11 {
+    True ->
+      list.append(
+        count_field("cache_read_tokens", read),
+        count_field("cache_write_tokens", write),
+      )
+    False -> []
+  }
 }
 
 fn write_token() -> String {
@@ -1198,11 +1240,7 @@ fn validate_replies(state: State) -> Result(Nil, String) {
   use Nil <- result.try(
     list.try_each(replies, fn(reply) {
       let counts = case reply.usage {
-        Some(model.Usage(input, output, thought)) -> [
-          input,
-          output,
-          option.unwrap(thought, 0),
-        ]
+        Some(usage) -> controller.model_usage_counts(usage)
         None -> []
       }
       case
@@ -1232,7 +1270,7 @@ fn validate_replies(state: State) -> Result(Nil, String) {
     run.RepliesMissing(_) -> Ok(Nil)
     run.EveryReply(replies) -> {
       let total =
-        list.fold(replies, run.TokenUsage(0, 0, 0, None), fn(total, reply) {
+        list.fold(replies, run.no_tokens(), fn(total, reply) {
           controller.add_usage(total, reply.usage)
         })
       case total == state.usage {
@@ -1399,7 +1437,16 @@ fn state_decoder(found: Int) -> Decoder(State) {
       None,
       decode.map(decode.int, Some),
     )
-    decode.success(run.TokenUsage(input, output, unreported, thought))
+    use cache_read <- since_11_count(found, "cache_read_tokens")
+    use cache_write <- since_11_count(found, "cache_write_tokens")
+    decode.success(run.TokenUsage(
+      input,
+      output,
+      unreported,
+      thought,
+      cache_read,
+      cache_write,
+    ))
   })
   use transcript <- decode.field(
     "transcript",
@@ -1443,7 +1490,7 @@ fn state_decoder(found: Int) -> Decoder(State) {
   use stored_replies <- decode.optional_field(
     "replies",
     None,
-    decode.map(replies_decoder(), Some),
+    decode.map(replies_decoder(found), Some),
   )
   // A record without the key was last written by a release that kept no
   // replies. Only a run that started no model attempt had none to lose.
@@ -1491,24 +1538,41 @@ fn state_decoder(found: Int) -> Decoder(State) {
   ))
 }
 
-fn replies_decoder() -> Decoder(run.Replies) {
+fn replies_decoder(version: Int) -> Decoder(run.Replies) {
   use found <- tagged(run.RepliesMissing([]))
   case found {
     "every" ->
       Ok({
-        use replies <- decode.field("replies", decode.list(reply_decoder()))
+        use replies <- decode.field(
+          "replies",
+          decode.list(reply_decoder(version)),
+        )
         decode.success(run.EveryReply(replies))
       })
     "missing" ->
       Ok({
-        use kept <- decode.field("kept", decode.list(reply_decoder()))
+        use kept <- decode.field("kept", decode.list(reply_decoder(version)))
         decode.success(run.RepliesMissing(kept))
       })
     _ -> Error(Nil)
   }
 }
 
-fn reply_decoder() -> Decoder(run.ReplyRecord) {
+/// A count stored from version 11, absent when not reported; an earlier
+/// version's key of that name is not read.
+fn since_11_count(
+  found: Int,
+  name: String,
+  next: fn(Option(Int)) -> Decoder(a),
+) -> Decoder(a) {
+  case found >= 11 {
+    True ->
+      decode.optional_field(name, None, decode.map(decode.int, Some), next)
+    False -> next(None)
+  }
+}
+
+fn reply_decoder(found: Int) -> Decoder(run.ReplyRecord) {
   use turn <- decode.field("turn", decode.int)
   use usage <- decode.field(
     "usage",
@@ -1516,7 +1580,15 @@ fn reply_decoder() -> Decoder(run.ReplyRecord) {
       use input <- decode.field("input_tokens", decode.int)
       use output <- decode.field("output_tokens", decode.int)
       use thought <- decode.field("thought_tokens", decode.optional(decode.int))
-      decode.success(model.Usage(input, output, thought))
+      use cache_read_tokens <- since_11_count(found, "cache_read_tokens")
+      use cache_write_tokens <- since_11_count(found, "cache_write_tokens")
+      decode.success(model.Usage(
+        input_tokens: input,
+        output_tokens: output,
+        thought_tokens: thought,
+        cache_read_tokens:,
+        cache_write_tokens:,
+      ))
     }),
   )
   use milliseconds <- decode.field("duration_ms", decode.int)

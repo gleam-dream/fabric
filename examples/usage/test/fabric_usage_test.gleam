@@ -198,13 +198,19 @@ pub fn a_rested_run_reads_its_calls_replies_and_totals_test() {
     ),
   ])
   let usage =
-    Some(model.Usage(input_tokens: 10, output_tokens: 5, thought_tokens: None))
+    Some(model.Usage(
+      input_tokens: 10,
+      output_tokens: 5,
+      thought_tokens: None,
+      cache_read_tokens: None,
+      cache_write_tokens: None,
+    ))
   let assert Ok(replies) = read.replies
   list.map(replies, fn(reply) { #(reply.turn, reply.usage) })
   |> should.equal([#(1, usage), #(2, usage)])
   read.turns |> should.equal(2)
   read.ending |> should.equal("the run completed")
-  read.usage |> should.equal(run.TokenUsage(20, 10, 0, None))
+  read.usage |> should.equal(run.TokenUsage(20, 10, 0, None, None, None))
 }
 
 pub fn a_repeated_read_is_answered_from_the_run_test() {

@@ -43,7 +43,13 @@ pub fn scripted_turns(
 ) -> model.Model {
   model.new(fn(request: model.Request) {
     let usage =
-      Some(Usage(input_tokens: 10, output_tokens: 5, thought_tokens: None))
+      Some(Usage(
+        input_tokens: 10,
+        output_tokens: 5,
+        thought_tokens: None,
+        cache_read_tokens: None,
+        cache_write_tokens: None,
+      ))
     let seen =
       list.filter_map(request.messages, fn(message) {
         case message {

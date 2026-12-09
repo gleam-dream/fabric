@@ -868,10 +868,10 @@ pub fn the_default_status_line_states_facts_test() {
     turn: 3,
     view_tokens: 2150,
     window: 8000,
-    usage: run.TokenUsage(12_400, 900, 0, None),
+    usage: run.TokenUsage(12_400, 900, 0, None, None, None),
     replies: run.EveryReply([
-      reply(1, Some(model.Usage(9300, 600, None)), 7400),
-      reply(2, Some(model.Usage(3100, 300, None)), 2400),
+      reply(1, Some(model.Usage(9300, 600, None, None, None)), 7400),
+      reply(2, Some(model.Usage(3100, 300, None, None, None)), 2400),
     ]),
   ))
   |> should.equal(
@@ -886,11 +886,11 @@ pub fn unreported_usage_shows_as_unknown_test() {
       turn: 3,
       view_tokens: 100,
       window: 8000,
-      usage: run.TokenUsage(500, 40, 1, None),
+      usage: run.TokenUsage(500, 40, 1, None, None, None),
       replies: run.EveryReply([
         run.ReplyRecord(
           1,
-          Some(model.Usage(500, 40, None)),
+          Some(model.Usage(500, 40, None, None, None)),
           duration.seconds(1),
         ),
         run.ReplyRecord(2, None, duration.milliseconds(300)),
@@ -903,8 +903,34 @@ pub fn unreported_usage_shows_as_unknown_test() {
     turn: 1,
     view_tokens: 100,
     window: 8000,
-    usage: run.TokenUsage(0, 0, 0, None),
+    usage: run.TokenUsage(0, 0, 0, None, None, None),
     replies: run.EveryReply([]),
   ))
   |> should.equal("[status] turn 1 · view ≈100 of 8.0k tokens · no replies yet")
+}
+
+/// The share of the input a provider read from its cache shows beside the
+/// input it is part of; without a cache report, nothing shows.
+pub fn the_status_line_shows_the_cached_share_of_the_input_test() {
+  public.default_status_line(public.Meter(
+    turn: 3,
+    view_tokens: 2150,
+    window: 8000,
+    usage: run.TokenUsage(12_400, 900, 0, None, Some(9300), Some(3100)),
+    replies: run.EveryReply([
+      run.ReplyRecord(
+        1,
+        Some(model.Usage(9300, 600, None, None, Some(3100))),
+        duration.milliseconds(7400),
+      ),
+      run.ReplyRecord(
+        2,
+        Some(model.Usage(3100, 300, None, Some(3000), None)),
+        duration.milliseconds(2400),
+      ),
+    ]),
+  ))
+  |> should.equal(
+    "[status] turn 3 · view ≈2.1k of 8.0k tokens · total in 12k (75% cached) out 900 · last reply in 3.1k (96% cached) out 300, 2.4 s · model time 9.8 s",
+  )
 }

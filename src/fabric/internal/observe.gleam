@@ -180,19 +180,31 @@ fn turn_usage(
     after.usage.unreported_replies == before.usage.unreported_replies
   case replied && reported {
     True ->
-      Some(
-        model.Usage(
-          after.usage.input_tokens - before.usage.input_tokens,
-          after.usage.output_tokens - before.usage.output_tokens,
-          case after.usage.thought_tokens, before.usage.thought_tokens {
-            Some(total), Some(earlier) if total == earlier -> None
-            Some(total), Some(earlier) -> Some(total - earlier)
-            reported, None -> reported
-            None, Some(_) -> None
-          },
+      Some(model.Usage(
+        after.usage.input_tokens - before.usage.input_tokens,
+        after.usage.output_tokens - before.usage.output_tokens,
+        count_added(after.usage.thought_tokens, before.usage.thought_tokens),
+        count_added(
+          after.usage.cache_read_tokens,
+          before.usage.cache_read_tokens,
         ),
-      )
+        count_added(
+          after.usage.cache_write_tokens,
+          before.usage.cache_write_tokens,
+        ),
+      ))
     False -> None
+  }
+}
+
+/// What one reply added to a reported count's total: `None` when it
+/// reported none.
+fn count_added(after: Option(Int), before: Option(Int)) -> Option(Int) {
+  case after, before {
+    Some(total), Some(earlier) if total == earlier -> None
+    Some(total), Some(earlier) -> Some(total - earlier)
+    reported, None -> reported
+    None, Some(_) -> None
   }
 }
 

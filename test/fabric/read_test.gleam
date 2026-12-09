@@ -104,9 +104,10 @@ fn turns(script: List(List(ToolCall))) -> model.Model {
       [calls, ..] ->
         Ok(model.ToolRequest(
           model.AssistantTurn("", calls, None),
-          Some(model.Usage(10, 5, None)),
+          Some(model.Usage(10, 5, None, None, None)),
         ))
-      [] -> Ok(model.FinalAnswer("done", Some(model.Usage(20, 5, None))))
+      [] ->
+        Ok(model.FinalAnswer("done", Some(model.Usage(20, 5, None, None, None))))
     }
   })
 }
@@ -173,7 +174,7 @@ pub fn a_repeated_read_is_answered_from_the_record_test() {
     #("r2", content("acme@1"), Some(ActionId(1, "r1"))),
   ])
   snapshot.turns_used |> should.equal(3)
-  snapshot.usage |> should.equal(run.TokenUsage(40, 15, 0, None))
+  snapshot.usage |> should.equal(run.TokenUsage(40, 15, 0, None, None, None))
   let assert run.EveryReply(replies) = snapshot.replies
   list.map(replies, fn(reply) { reply.turn }) |> should.equal([1, 2, 3])
 }

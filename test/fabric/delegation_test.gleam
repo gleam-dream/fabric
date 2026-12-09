@@ -326,8 +326,8 @@ pub fn a_sub_agent_starts_only_after_approval_even_across_a_restart_test() {
 /// lists the parent's replies and totals only; the child's replies and
 /// their usage are read from the child run its action names.
 pub fn a_sub_agents_replies_are_in_its_own_run_test() {
-  let parent_usage = fn(input) { Some(model.Usage(input, 1, None)) }
-  let child_usage = Some(model.Usage(700, 70, Some(7)))
+  let parent_usage = fn(input) { Some(model.Usage(input, 1, None, None, None)) }
+  let child_usage = Some(model.Usage(700, 70, Some(7), None, None))
   let child =
     agent.new(
       "researcher",
@@ -372,13 +372,14 @@ pub fn a_sub_agents_replies_are_in_its_own_run_test() {
   let assert run.EveryReply(replies) = own.replies
   list.map(replies, fn(reply) { #(reply.turn, reply.usage) })
   |> should.equal([#(1, parent_usage(10)), #(2, parent_usage(20))])
-  own.usage |> should.equal(run.TokenUsage(30, 2, 0, None))
+  own.usage |> should.equal(run.TokenUsage(30, 2, 0, None, None, None))
 
   let assert Ok(delegated) = fabric.snapshot(child_of(run))
   let assert run.EveryReply(replies) = delegated.replies
   list.map(replies, fn(reply) { #(reply.turn, reply.usage) })
   |> should.equal([#(1, child_usage)])
-  delegated.usage |> should.equal(run.TokenUsage(700, 70, 0, Some(7)))
+  delegated.usage
+  |> should.equal(run.TokenUsage(700, 70, 0, Some(7), None, None))
 }
 
 /// A rejected start never creates the child; the model sees the rejection.

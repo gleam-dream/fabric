@@ -128,13 +128,23 @@ pub type Request {
   )
 }
 
-/// Tokens a provider reported for one reply. `output_tokens` counts every
+/// Tokens a provider reported for one reply. `input_tokens` counts every
+/// input token, cached ones included. `output_tokens` counts every
 /// generated token, thoughts included. `thought_tokens` is the provider's
 /// thought count where it reports one, and `None` where it does not.
-/// No count is negative: Fabric reads a reply that reports a negative count
-/// as an `InvalidReply` failure and applies nothing of it.
+/// `cache_read_tokens` and `cache_write_tokens` are the parts of the input
+/// the provider reports as read from or written to its prompt cache, and
+/// `None` where it reports none. No count is negative: Fabric reads a reply
+/// that reports a negative count as an `InvalidReply` failure and applies
+/// nothing of it. Build one by label: Fabric may add fields.
 pub type Usage {
-  Usage(input_tokens: Int, output_tokens: Int, thought_tokens: Option(Int))
+  Usage(
+    input_tokens: Int,
+    output_tokens: Int,
+    thought_tokens: Option(Int),
+    cache_read_tokens: Option(Int),
+    cache_write_tokens: Option(Int),
+  )
 }
 
 /// `usage` is `None` when the provider did not report it; Fabric never treats

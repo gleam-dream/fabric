@@ -109,7 +109,13 @@ fn transfer(id: String, to: String, amount: String) -> model.ToolCall {
 }
 
 fn usage(total: Int) -> option.Option(model.Usage) {
-  Some(Usage(input_tokens: total - 1, output_tokens: 1, thought_tokens: None))
+  Some(Usage(
+    input_tokens: total - 1,
+    output_tokens: 1,
+    thought_tokens: None,
+    cache_read_tokens: None,
+    cache_write_tokens: None,
+  ))
 }
 
 fn step(
@@ -474,6 +480,8 @@ pub fn missing_usage_under_a_token_budget_is_reported_test() {
     0,
     unreported_replies: 1,
     thought_tokens: None,
+    cache_read_tokens: None,
+    cache_write_tokens: None,
   ))
 }
 
@@ -496,6 +504,8 @@ pub fn missing_usage_without_a_budget_is_counted_test() {
     0,
     unreported_replies: 1,
     thought_tokens: None,
+    cache_read_tokens: None,
+    cache_write_tokens: None,
   ))
 }
 
@@ -674,13 +684,15 @@ pub fn thought_tokens_are_totalled_without_spending_the_budget_twice_test() {
             input_tokens: 10,
             output_tokens: 8,
             thought_tokens: Some(5),
+            cache_read_tokens: None,
+            cache_write_tokens: None,
           )),
         ),
         duration.milliseconds(0),
       ),
     )
   controller.snapshot(state).usage
-  |> should.equal(run.TokenUsage(10, 8, 0, Some(5)))
+  |> should.equal(run.TokenUsage(10, 8, 0, Some(5), None, None))
   let #(state, _) =
     run_tool(env, state, ActionId(1, "w"), invocation.Returned("{}"))
   let #(state, _) =
@@ -691,14 +703,20 @@ pub fn thought_tokens_are_totalled_without_spending_the_budget_twice_test() {
         2,
         FinalAnswer(
           "ok",
-          Some(Usage(input_tokens: 9, output_tokens: 7, thought_tokens: Some(3))),
+          Some(Usage(
+            input_tokens: 9,
+            output_tokens: 7,
+            thought_tokens: Some(3),
+            cache_read_tokens: None,
+            cache_write_tokens: None,
+          )),
         ),
         duration.milliseconds(0),
       ),
     )
   controller.status(state) |> should.equal(run.Finished(run.Completed("ok")))
   controller.snapshot(state).usage
-  |> should.equal(run.TokenUsage(19, 15, 0, Some(8)))
+  |> should.equal(run.TokenUsage(19, 15, 0, Some(8), None, None))
 }
 
 /// A reply that reports no thought count adds none: the total stays `None`
@@ -714,13 +732,19 @@ pub fn an_unreported_thought_count_is_not_zero_test() {
         1,
         ToolRequest(
           model.AssistantTurn("", [weather("w", "Paris")], None),
-          Some(Usage(input_tokens: 4, output_tokens: 2, thought_tokens: None)),
+          Some(Usage(
+            input_tokens: 4,
+            output_tokens: 2,
+            thought_tokens: None,
+            cache_read_tokens: None,
+            cache_write_tokens: None,
+          )),
         ),
         duration.milliseconds(0),
       ),
     )
   controller.snapshot(state).usage
-  |> should.equal(run.TokenUsage(4, 2, 0, None))
+  |> should.equal(run.TokenUsage(4, 2, 0, None, None, None))
   let #(state, _) =
     run_tool(env, state, ActionId(1, "w"), invocation.Returned("{}"))
   let #(state, _) =
@@ -731,13 +755,19 @@ pub fn an_unreported_thought_count_is_not_zero_test() {
         2,
         ToolRequest(
           model.AssistantTurn("", [weather("x", "Rome")], None),
-          Some(Usage(input_tokens: 4, output_tokens: 2, thought_tokens: Some(0))),
+          Some(Usage(
+            input_tokens: 4,
+            output_tokens: 2,
+            thought_tokens: Some(0),
+            cache_read_tokens: None,
+            cache_write_tokens: None,
+          )),
         ),
         duration.milliseconds(0),
       ),
     )
   controller.snapshot(state).usage
-  |> should.equal(run.TokenUsage(8, 4, 0, Some(0)))
+  |> should.equal(run.TokenUsage(8, 4, 0, Some(0), None, None))
   let #(state, _) =
     run_tool(env, state, ActionId(2, "x"), invocation.Returned("{}"))
   let #(state, _) =
@@ -748,13 +778,19 @@ pub fn an_unreported_thought_count_is_not_zero_test() {
         3,
         FinalAnswer(
           "ok",
-          Some(Usage(input_tokens: 1, output_tokens: 1, thought_tokens: None)),
+          Some(Usage(
+            input_tokens: 1,
+            output_tokens: 1,
+            thought_tokens: None,
+            cache_read_tokens: None,
+            cache_write_tokens: None,
+          )),
         ),
         duration.milliseconds(0),
       ),
     )
   controller.snapshot(state).usage
-  |> should.equal(run.TokenUsage(9, 5, 0, Some(0)))
+  |> should.equal(run.TokenUsage(9, 5, 0, Some(0), None, None))
 }
 
 /// An applied reply appends exactly one record with the turn, the reported
@@ -883,7 +919,13 @@ pub fn a_reply_with_a_negative_token_count_is_a_model_failure_test() {
         1,
         FinalAnswer(
           "done",
-          Some(Usage(input_tokens: -1, output_tokens: 1, thought_tokens: None)),
+          Some(Usage(
+            input_tokens: -1,
+            output_tokens: 1,
+            thought_tokens: None,
+            cache_read_tokens: None,
+            cache_write_tokens: None,
+          )),
         ),
         duration.milliseconds(5),
       ),
