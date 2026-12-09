@@ -25,7 +25,7 @@ its view and a safe place to compute.
   held, because it was never persisted or its storage deleted it, is answered
   as no longer retained, as recall answers for a pruned run.
 
-- The model receives one tool, `lua(code)`, that lists, reads, writes and
+- The model receives one tool, `lua(source)`, that lists, reads, writes and
   computes over the workspace. Its default bounds, each settable by the
   application: 16 KiB of printed output, beyond which the output is truncated
   with a note naming the file that holds all of it; 10 seconds; about 400 MB of

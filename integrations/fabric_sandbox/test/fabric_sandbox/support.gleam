@@ -57,7 +57,7 @@ pub fn scripted_turns(
         let calls =
           list.index_map(codes, fn(code, index) {
             let arguments_json =
-              json.object([#("code", json.string(code))]) |> json.to_string
+              json.object([#("source", json.string(code))]) |> json.to_string
             model.tool_call(
               id: "c" <> int.to_string(first + index),
               name: "lua",

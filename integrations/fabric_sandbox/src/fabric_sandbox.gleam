@@ -148,16 +148,16 @@ pub fn result_tree(result: String) -> Result(TreeId, Nil) {
 pub fn tool(sandbox: Sandbox) -> tool.Tool(context) {
   tool.define("lua", description(sandbox), input(), codec.string())
   |> tool.bind(
-    fn(_context, call: tool.Call, code: String) {
-      call_lua(sandbox, call, code)
+    fn(_context, call: tool.Call, source: String) {
+      call_lua(sandbox, call, source)
     },
     tool.Explain,
   )
 }
 
 fn input() -> codec.Codec(String) {
-  use code <- codec.field("code", codec.string(), get: fn(code) { code })
-  codec.success(code)
+  use source <- codec.field("source", codec.string(), get: fn(source) { source })
+  codec.success(source)
 }
 
 fn description(sandbox: Sandbox) -> String {

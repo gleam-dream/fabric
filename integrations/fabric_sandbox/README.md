@@ -4,7 +4,7 @@
 [![Gleam](https://img.shields.io/badge/Gleam-FFAFF3?logo=gleam&logoColor=000000)](https://gleam.run/)
 
 Gives each run of a [Fabric](../../README.md) agent a workspace of files and one
-tool, `lua(code)`, that runs Lua over it with [Luerl](https://github.com/rvirding/luerl).
+tool, `lua(source)`, that runs Lua over it with [Luerl](https://github.com/rvirding/luerl).
 The code reaches nothing outside its Lua state but the workspace and `print`, and
 each call is bounded in output, time and memory.
 

@@ -4,7 +4,7 @@
 
 Proposed with the change that builds the package; the pull request's merge
 accepts it. It implements the parent [ADR 0036](../../../../docs/adr/0036-one-sandbox-package-with-its-own-persistence.md),
-which settles the package, the `lua(code)` tool, its bounds and its persistence port.
+which settles the package, the `lua(source)` tool, its bounds and its persistence port.
 
 ## Decision
 
