@@ -1,4 +1,4 @@
-import fabric_bench/arm.{type Arm, Compact, Full, View}
+import fabric_bench/arm.{type Arm, Code, CodeOnly, Compact, Full, View}
 import fabric_bench/provider
 import fabric_bench/runner
 import fabric_bench/scripted
@@ -75,6 +75,18 @@ pub fn the_view_keeps_the_long_tasks_small_with_notes_and_elisions_test() {
   })
 }
 
+pub fn code_calls_the_reads_in_one_turn_on_every_task_test() {
+  list.each([Code, CodeOnly], fn(arm) {
+    list.each(task.all(), fn(task) {
+      let row = scripted_run(task.name, arm)
+      assert row.success
+      // One lua call, then the answer: the pages never reach the model.
+      assert row.turns == 2
+      assert row.transcript < 1000
+    })
+  })
+}
+
 pub fn a_wrong_answer_fails_each_check_test() {
   list.each(task.all(), fn(task) {
     assert !task.check("")
@@ -83,6 +95,9 @@ pub fn a_wrong_answer_fails_each_check_test() {
 }
 
 // --- recorded live view runs, replayed offline --------------------------------
+//
+// The code arms have no recording yet: recording them takes live runs
+// (`dev/bench-live --arms code,code_only`), which no gate makes.
 
 fn replayed(name: String) -> Nil {
   let assert Ok(task) = task.named(name)

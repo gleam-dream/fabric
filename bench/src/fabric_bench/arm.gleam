@@ -1,4 +1,5 @@
-//// The three ways a run's transcript reaches the model.
+//// The ways a run's transcript reaches the model, and who calls the
+//// task's reads.
 ////
 //// - `Full`: the whole transcript; a request larger than the window ends
 ////   the run as a provider refusal would.
@@ -7,6 +8,13 @@
 ////   cleared until it is under half of it. The model takes no part.
 //// - `View`: Fabric's model-managed view (`agent.with_view`) with the
 ////   benchmark's status line.
+//// - `Code`: the view, with the sandbox's `lua` tool, whose code may call
+////   the task's reads; the model may call them too (`tool.Both`).
+//// - `CodeOnly`: the same, but only code calls the reads (`tool.Lua`).
+////
+//// In the first three arms only the model calls the reads
+//// (`tool.Direct`), so the three arms of who calls them are `view`,
+//// `code` and `code_only`.
 ////
 //// Sizes are estimated as Fabric's view estimates them, a quarter of a
 //// token per byte, system prompt and tool declarations included, so the
@@ -16,6 +24,7 @@ import fabric/model.{
   type Message, type Model, AssistantMessage, ToolResultMessage, UserMessage,
 }
 import fabric/run
+import fabric/tool
 import fabric/view
 import gleam/bit_array
 import gleam/int
@@ -28,10 +37,12 @@ pub type Arm {
   Full
   Compact
   View
+  Code
+  CodeOnly
 }
 
 pub fn all() -> List(Arm) {
-  [Full, Compact, View]
+  [Full, Compact, View, Code, CodeOnly]
 }
 
 pub fn name(arm: Arm) -> String {
@@ -39,6 +50,25 @@ pub fn name(arm: Arm) -> String {
     Full -> "full"
     Compact -> "compact"
     View -> "view"
+    Code -> "code"
+    CodeOnly -> "code_only"
+  }
+}
+
+/// Who calls the task's reads in `arm`.
+pub fn callers(arm: Arm) -> tool.Callers {
+  case arm {
+    Full | Compact | View -> tool.Direct
+    Code -> tool.Both
+    CodeOnly -> tool.Lua
+  }
+}
+
+/// Whether `arm` gives the model a view (`agent.with_view`).
+pub fn viewed(arm: Arm) -> Bool {
+  case arm {
+    Full | Compact -> False
+    View | Code | CodeOnly -> True
   }
 }
 
@@ -53,7 +83,7 @@ pub fn system_prompt(arm: Arm, window: Int) -> String {
     <> int.to_string(window)
     <> " tokens; a request larger than that ends the run."
   case arm {
-    View ->
+    View | Code | CodeOnly ->
       base
       <> " You manage your own context. Every tool result shows its handle and approximate size, like [x3 ≈2.1k tokens · x3.1 ≈2k tokens]; x3 is the whole exchange. view_note keeps facts, view_elide removes results from view (they stay recallable with view_recall), view_condense replaces a range of exchanges with your summary. A status line after each turn shows where you stand. How you use your context is yours to decide."
     _ -> base
@@ -85,7 +115,7 @@ pub fn wrap(
   observe: fn(Int) -> Nil,
 ) -> Model {
   case arm {
-    View -> inner
+    View | Code | CodeOnly -> inner
     Full | Compact ->
       model.new(fn(request: model.Request) {
         let reserved = reserved(request)

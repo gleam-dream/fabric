@@ -80,9 +80,10 @@ pub fn run(
     inner
     |> arm.paced(settings.gap_ms, process.sleep)
     |> arm.wrap(arm, settings.window, observe)
-  let tools = case task.files {
-    [] -> task.tools
-    files -> [sandbox_tool(id, files), ..task.tools]
+  let reads = list.map(task.tools, tool.callable_from(_, arm.callers(arm)))
+  let tools = case task.files, arm.callers(arm) {
+    [], tool.Direct -> reads
+    files, _ -> [sandbox_tool(id, files), ..reads]
   }
   let assert Ok(the_agent) =
     agent.build(fn() {
@@ -97,15 +98,15 @@ pub fn run(
         |> agent.with_max_turns(80)
         |> agent.with_tool_timeout(run.After(duration.seconds(30)))
         |> agent.with_model_timeout(run.After(duration.seconds(320)))
-      case arm {
-        arm.View ->
+      case arm.viewed(arm) {
+        True ->
           spec
           |> agent.with_view(settings.window)
           |> agent.with_status_line(fn(meter: view.Meter) {
             observe(meter.view_tokens)
             arm.status_line(meter)
           })
-        _ -> spec
+        False -> spec
       }
     })
   let runs = store.in_memory(process.new_name("bench_runs"))

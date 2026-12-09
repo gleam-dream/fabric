@@ -107,6 +107,18 @@ live runs below are explicit commands.
     The model takes no part.
   - `view`: Fabric's model-managed view (`agent.with_view`) with a status line
     of turn, view size and token totals.
+  - `code`: the view, with the sandbox's `lua` tool, whose code may call the
+    task's reads (`tool.call_reads`); the model may call them too
+    (`tool.Both`).
+  - `code_only`: the same, but only code calls the reads (`tool.Lua`): they
+    are not declared to the model.
+
+  The task's application tools are reads (`tool.read`). In `full`, `compact`
+  and `view` only the model calls them (`tool.Direct`), so `view`, `code` and
+  `code_only` compare who calls a read. The code arms have scripted runs but
+  no recorded cassettes yet: recording them takes live runs, which no gate
+  makes, so their replays are pending.
+
 - Sizes are estimated as the view estimates them, a quarter of a token per
   byte, system prompt and tool declarations included. Token totals are the
   provider's reports. Each run is one row of JSON Lines: success, outcome,
@@ -123,7 +135,7 @@ under `bench/results/`.
 
 ```sh
 set -a; . ~/.env; set +a
-# the comparison: four tasks, three arms, three rounds on Gemini
+# the comparison: four tasks, five arms, three rounds on Gemini
 nix develop -c dev/bench-live --rounds 3 --gap-ms 4000
 # re-record the cassettes the replay tests use: one view run per task
 nix develop -c dev/bench-live --record --gap-ms 4000

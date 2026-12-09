@@ -23,8 +23,10 @@ pub type Task {
   Task(
     name: String,
     prompt: String,
-    /// The task's application tools. A task with `files` also gets the
-    /// sandbox's `lua` tool over a workspace seeded with them.
+    /// The task's application tools, each a read (`tool.read`). A task
+    /// with `files` also gets the sandbox's `lua` tool over a workspace
+    /// seeded with them, as does every task in an arm whose code calls the
+    /// reads.
     tools: List(tool.Tool(Nil)),
     /// Workspace files, by path, seeded before the run.
     files: List(#(String, String)),
@@ -87,18 +89,15 @@ pub fn lookup() -> Task {
       one_field("id", codec.string()),
       codec.string(),
     )
-    |> tool.bind(
-      fn(_context, _call, id: String) {
-        case id {
-          "C-17" ->
-            Ok(
-              "{\"id\":\"C-17\",\"name\":\"Ana Ruiz\",\"tier\":\"gold\",\"region\":\"south\"}",
-            )
-          _ -> Error("no such customer")
-        }
-      },
-      tool.Explain,
-    )
+    |> tool.read(fn(_context, _call, id: String) {
+      case id {
+        "C-17" ->
+          Ok(
+            "{\"id\":\"C-17\",\"name\":\"Ana Ruiz\",\"tier\":\"gold\",\"region\":\"south\"}",
+          )
+        _ -> Error("no such customer")
+      }
+    })
   let get_orders =
     tool.define(
       "get_orders",
@@ -106,18 +105,15 @@ pub fn lookup() -> Task {
       one_field("customer", codec.string()),
       codec.string(),
     )
-    |> tool.bind(
-      fn(_context, _call, id: String) {
-        case id {
-          "C-17" ->
-            Ok(
-              "[{\"id\":\"O-1\",\"cents\":12900},{\"id\":\"O-2\",\"cents\":4550},{\"id\":\"O-3\",\"cents\":30125}]",
-            )
-          _ -> Ok("[]")
-        }
-      },
-      tool.Explain,
-    )
+    |> tool.read(fn(_context, _call, id: String) {
+      case id {
+        "C-17" ->
+          Ok(
+            "[{\"id\":\"O-1\",\"cents\":12900},{\"id\":\"O-2\",\"cents\":4550},{\"id\":\"O-3\",\"cents\":30125}]",
+          )
+        _ -> Ok("[]")
+      }
+    })
   Task(
     name: "lookup",
     prompt: "What is the total of all orders of customer C-17, in dollars with cents? Answer with the number only, like 12.34.",
@@ -223,15 +219,12 @@ pub fn ledger() -> Task {
       one_field("page", codec.int()),
       codec.string(),
     )
-    |> tool.bind(
-      fn(_context, _call, page: Int) {
-        case page >= 1 && page <= ledger_pages {
-          True -> Ok(ledger_page(page).0)
-          False -> Error("no such page")
-        }
-      },
-      tool.Explain,
-    )
+    |> tool.read(fn(_context, _call, page: Int) {
+      case page >= 1 && page <= ledger_pages {
+        True -> Ok(ledger_page(page).0)
+        False -> Error("no such page")
+      }
+    })
   Task(
     name: "ledger",
     prompt: "Audit the invoice ledger. Read every page with get_ledger_page. Find every invoice that was approved by the same person who requested it (approved_by equals requested_by). Answer with the ids of all such invoices, as a comma-separated list, and nothing else.",
@@ -327,18 +320,13 @@ pub fn logs() -> Task {
       },
       codec.string(),
     )
-    |> tool.bind(
-      fn(_context, _call, input: #(String, Int)) {
-        let #(service, hour) = input
-        case
-          list.contains(services, service) && hour >= 1 && hour <= log_hours
-        {
-          True -> Ok(log_page(service, hour))
-          False -> Error("unknown service or hour")
-        }
-      },
-      tool.Explain,
-    )
+    |> tool.read(fn(_context, _call, input: #(String, Int)) {
+      let #(service, hour) = input
+      case list.contains(services, service) && hour >= 1 && hour <= log_hours {
+        True -> Ok(log_page(service, hour))
+        False -> Error("unknown service or hour")
+      }
+    })
   Task(
     name: "logs",
     prompt: "One request failed in all three services (gateway, orders, billing): its trace id has an ERROR line in each service's logs, possibly at different hours. Some other traces have ERROR lines in only two services. Read the logs for every service and hour (1 to 6) with get_logs and find the trace id that has an ERROR in all three services. Answer with that trace id only.",
