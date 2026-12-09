@@ -11,17 +11,18 @@ This guide has one part for each breaking release, newest first. An application 
 
 Fabric 0.9.0 is a breaking release. Change the dependency to `fabric >= 0.9.0 and < 0.10.0` in `gleam.toml`, then work through the sections below. Neither `fabric_postgres` nor `fabric_sandbox` is released with 0.9.0, as [the last section](#the-postgresql-adapter-stays-on-fabric-08) describes.
 
-| Change                                                                                                            | Who must act                                                                                       |
-| ----------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| [`open` and `recover` refuse a sub-agent's own id](#open-and-recover-refuse-a-sub-agents-own-id)                  | Applications that open or recover a sub-agent run by its id, and code that matches `fabric.Error`  |
-| [`graph.RunnerBusy` is removed](#graphrunnerbusy-is-removed)                                                      | Code that matches `graph.Error` exhaustively or names `RunnerBusy`                                 |
-| [`model.Message` has two new variants](#modelmessage-has-two-new-variants)                                        | Code that matches `model.Message` exhaustively                                                     |
-| [`agent.ConfigError` and `agent.Limit` have new variants](#agentconfigerror-and-agentlimit-have-new-variants)     | Code that matches either exhaustively                                                              |
-| [A string tool output reaches the model as text](#a-string-tool-output-reaches-the-model-as-text)                 | Applications that read transcripts, histories or prompts that hold tool results, and tests that do |
-| [Graph callback failures read "timed out" and "crashed: …"](#graph-callback-failures-read-timed-out-and-crashed-) | Applications that read the text of a graph callback failure                                        |
-| [`tool.Call` has `ancestors` and `source` fields](#toolcall-has-ancestors-and-source-fields)                      | Code that builds a `tool.Call`, such as tests of a tool's handler                                  |
-| [Records move to version 11 and histories to version 2](#records-move-to-version-11-and-histories-to-version-2)   | Applications that deploy node by node or keep `history.codec` output that older nodes read         |
-| [The PostgreSQL adapter stays on Fabric 0.8](#the-postgresql-adapter-stays-on-fabric-08)                          | Applications that use `fabric_postgres`                                                            |
+| Change                                                                                                            | Who must act                                                                                                    |
+| ----------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| [`open` and `recover` refuse a sub-agent's own id](#open-and-recover-refuse-a-sub-agents-own-id)                  | Applications that open or recover a sub-agent run by its id, and code that matches `fabric.Error`               |
+| [`graph.RunnerBusy` is removed](#graphrunnerbusy-is-removed)                                                      | Code that matches `graph.Error` exhaustively or names `RunnerBusy`                                              |
+| [`model.Message` has two new variants](#modelmessage-has-two-new-variants)                                        | Code that matches `model.Message` exhaustively                                                                  |
+| [`agent.ConfigError` and `agent.Limit` have new variants](#agentconfigerror-and-agentlimit-have-new-variants)     | Code that matches either exhaustively                                                                           |
+| [A string tool output reaches the model as text](#a-string-tool-output-reaches-the-model-as-text)                 | Applications that read transcripts, histories or prompts that hold tool results, and tests that do              |
+| [Graph callback failures read "timed out" and "crashed: …"](#graph-callback-failures-read-timed-out-and-crashed-) | Applications that read the text of a graph callback failure                                                     |
+| [`tool.Call` has `ancestors` and `source` fields](#toolcall-has-ancestors-and-source-fields)                      | Code that builds a `tool.Call`, such as tests of a tool's handler                                               |
+| [`run.ActionRecord` has a `caller` field](#runactionrecord-has-a-caller-field)                                    | Code that constructs a `run.ActionRecord` by position, and code that reads a run's actions as the model's calls |
+| [Records move to version 11 and histories to version 2](#records-move-to-version-11-and-histories-to-version-2)   | Applications that deploy node by node or keep `history.codec` output that older nodes read                      |
+| [The PostgreSQL adapter stays on Fabric 0.8](#the-postgresql-adapter-stays-on-fabric-08)                          | Applications that use `fabric_postgres`                                                                         |
 
 New in 0.9.0 and not breaking: `model.call`, which runs a model's function in the caller's process, so one model can wrap another to change its requests, observe its replies or route between models ([ADR 0037](https://github.com/gleam-dream/fabric/blob/main/docs/adr/0037-let-applications-call-a-model.md)); and the model-managed view: `agent.with_view(window)` gives the model a view of its transcript that it edits with four view tools (`fabric/view`), `agent.with_status_line` formats the status line that ends each request, and `agent.with_recall_scope` decides which earlier runs a recall may read ([ADR 0033](https://github.com/gleam-dream/fabric/blob/main/docs/adr/0033-let-the-model-manage-its-view.md), [ADR 0034](https://github.com/gleam-dream/fabric/blob/main/docs/adr/0034-continue-a-conversation-from-its-view.md)). An agent without a view runs as in 0.8. Fabric 0.9.0 depends on the same ranges of llm_wire, http_gun, json_blueprint and sinal as Fabric 0.8.1, so no sibling package moves.
 
@@ -67,7 +68,7 @@ case message {
 
 ### `agent.ConfigError` and `agent.Limit` have new variants
 
-**What changed.** `agent.build` reports the new view settings' problems with new variants: `agent.StatusLineWithoutView` for `with_status_line` without `with_view`, `agent.RecallScopeWithoutView` for `with_recall_scope` without `with_view`, and `agent.InvalidLimit(agent.ViewWindow, value, 1, maximum)` for a window below 1. A tool of the agent's own named like a view tool is refused with the existing `DuplicateToolName`.
+**What changed.** `agent.build` reports the new view settings' problems with new variants: `agent.StatusLineWithoutView` for `with_status_line` without `with_view`, `agent.RecallScopeWithoutView` for `with_recall_scope` without `with_view`, and `agent.InvalidLimit(agent.ViewWindow, value, 1, maximum)` for a window below 1. A tool of the agent's own named like a view tool is refused with the existing `DuplicateToolName`. A tool callable only from code (`tool.callable_from(tool, tool.Lua)`) that is not a read is refused with `agent.CodeOnlyToolNotRead`.
 
 **Who is affected.** Code that matches `agent.ConfigError` or `agent.Limit` exhaustively: it no longer compiles.
 
@@ -100,11 +101,32 @@ case message {
 
 **Who is affected.** Code that builds a `tool.Call`, usually a test that calls a handler or `tool.idempotency_key` directly. A `tool.Call` built with every field, by label or by position, no longer compiles; a match with `..` compiles unchanged, and so does code that reads fields by label.
 
-**What to do.** Add the two fields:
+It also gains `reads: tool.Reads`, through which the body calls the run's reads (`tool.call_reads`). Fabric fills it; outside a run, pass `tool.no_reads()`.
+
+**What to do.** Add the three fields:
 
 ```gleam
-tool.Call(run: id, action: action, correlation:, ancestors: [], source: None)
+tool.Call(
+  run: id,
+  action: action,
+  correlation:,
+  ancestors: [],
+  source: None,
+  reads: tool.no_reads(),
+)
 ```
+
+Compare calls by their fields: `reads` holds a function, so two calls of the same action are not `==`.
+
+### `run.ActionRecord` has a `caller` field
+
+**What changed.** A tool body can call reads of its run (`tool.call_reads`), as the `lua` tool of `fabric_sandbox` does for Lua code. Each such call is an action of the batch, nested under the calling one: `run.ActionRecord.caller` names its caller, and its id extends the caller's (`c1/1`, `c1/2`). Its result goes to the caller, never to the model; the snapshot's actions include it. `caller` is `None` for every call the model made. The record stores it from version 11; with an earlier writer, a body's calls get `tool.Unavailable` and nothing is recorded.
+
+The policy sees each call as it sees a model's (`policy.ToolCall` with the nested id). An approval cannot be asked for from code, so `RequireApproval` and `HandOver` refuse such a call.
+
+**Who is affected.** Code that constructs a `run.ActionRecord` by position, and code that treats every action of a snapshot as a call the model made.
+
+**What to do.** Add `caller: None` where you construct a record, and skip actions with a `caller` where only the model's calls matter.
 
 ### Records move to version 11 and histories to version 2
 
