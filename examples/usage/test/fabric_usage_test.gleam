@@ -226,6 +226,27 @@ pub fn a_wrapped_model_sends_the_changed_request_test() {
   assert prompt == "You help.\nAnswer in one word."
 }
 
+pub fn a_conversation_continues_from_the_view_and_recalls_the_page_test() {
+  let continued = managed_view.continue_the_conversation()
+  continued.answer |> should.equal(managed_view.page())
+  // The stored history holds a stub in place of the page, naming the first
+  // run's record, which keeps it.
+  list.any(continued.stored, fn(message) {
+    case message {
+      model.ElidedResultMessage(..) -> True
+      _ -> False
+    }
+  })
+  |> should.be_true
+  list.any(continued.stored, fn(message) {
+    case message {
+      model.ToolResultMessage(_, content) -> content == managed_view.page()
+      _ -> False
+    }
+  })
+  |> should.be_false
+}
+
 pub fn a_model_with_a_view_sees_its_edits_while_the_record_keeps_all_test() {
   let seen = managed_view.read_note_and_elide()
   seen.recorded |> should.equal([managed_view.page(), "(empty)", "(empty)"])

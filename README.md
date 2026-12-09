@@ -382,8 +382,9 @@ fn tell(
 <!-- prettier-ignore-end -->
 
 For a short wait, a follow-on run may instead continue the handed-over
-conversation. `fabric.handover_history` returns the run's transcript with the
-decision as the call's result, and `input.continuation` takes it as the
+conversation. `fabric.handover_history` returns the run's transcript (for an
+agent with a model-managed view, its final view) with the decision as the
+call's result, and `input.continuation` takes it as the
 follow-on run's whole input with no new user message, so the model continues
 from the decision as it would have in the original run. That input carries
 every read the waiting run made, however stale, and `input.continuation`
