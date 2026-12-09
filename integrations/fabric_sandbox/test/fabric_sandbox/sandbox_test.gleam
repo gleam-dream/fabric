@@ -70,6 +70,28 @@ pub fn long_output_is_kept_in_a_file_test() {
   let assert Ok(Nil) = store.stop(runs)
 }
 
+/// The evaluator keeps output only up to the file limit, which here is
+/// below the output bound: the result shows what was kept.
+pub fn output_past_a_small_file_limit_is_shown_as_kept_test() {
+  let runs = support.store()
+  let sandbox =
+    fabric_sandbox.new(process.new_name("sandbox-test"))
+    |> fabric_sandbox.with_limits(
+      workspace.limits() |> workspace.with_max_file_bytes(8 * 1024),
+    )
+  let assert Ok(Nil) = fabric_sandbox.start(sandbox)
+  let assert [result] =
+    support.run(runs, sandbox, run.new_id(), [
+      "for i = 1, 20 do print(string.rep('x', 1023)) end",
+    ])
+  let assert [_, ..] as lines = string.split(result, "\n")
+  let assert [note, _tree] = list.drop(lines, list.length(lines) - 2)
+  assert note
+    == "-- output truncated: the first 8192 of 20480 bytes are shown; the first 8192 bytes are in .sandbox/output.txt"
+  assert list.take(lines, 8) == list.repeat(string.repeat("x", 1023), 8)
+  let assert Ok(Nil) = store.stop(runs)
+}
+
 pub fn errors_and_stops_are_results_test() {
   let runs = support.store()
   let sandbox =

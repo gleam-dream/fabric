@@ -305,12 +305,15 @@ fn shown(
   case output_bytes <= limit {
     True -> #(after, text(output))
     False -> {
-      let assert Ok(head) = bit_array.slice(output, 0, limit)
+      // The evaluator keeps at most the workspace's file limit, which can
+      // be below the output bound.
       let kept = bit_array.byte_size(output)
+      let shown = int.min(limit, kept)
+      let assert Ok(head) = bit_array.slice(output, 0, shown)
       let total = int.to_string(output_bytes)
       let lead =
         "-- output truncated: the first "
-        <> int.to_string(limit)
+        <> int.to_string(shown)
         <> " of "
         <> total
         <> " bytes are shown; "
