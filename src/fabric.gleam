@@ -163,11 +163,13 @@ pub type Error {
   CorruptRecord(detail: String)
   /// The run cannot continue under this agent.
   IncompatibleAgent(List(Incompatibility))
-  /// `recover` was given the id of a sub-agent run
-  /// (`agent.with_sub_agent`). A sub-agent recovers through its family:
-  /// recover `root`, the family's root run, which recovers its sub-agents in
-  /// turn (or let the sweeper registered for that root do it). Nothing was
-  /// changed.
+  /// `recover` or `open` was given the id of a sub-agent run
+  /// (`agent.with_sub_agent`). A sub-agent is reached and recovered through
+  /// its family: recover `root`, the family's root run, which recovers its
+  /// sub-agents in turn (or let the sweeper registered for that root do it),
+  /// and reach the sub-agent through the root's handle (`child`). When the
+  /// root is a graph run (the sub-agent's parent is an agent a graph
+  /// manages), recover it with `graph.recover`. Nothing was changed.
   SubAgentRun(root: RunId)
   /// The run has finished (completed, failed, or cancelled); execution
   /// cannot continue. Terminal evidence can still be settled through
@@ -304,7 +306,9 @@ pub fn describe_error(error: Error) -> String {
       <> int.to_string(list.length(problems))
       <> " incompatibilities)"
     SubAgentRun(root) ->
-      "the run is a sub-agent run: recover its root run " <> id_to_string(root)
+      "the run is a sub-agent run: reach or recover it through its root run "
+      <> id_to_string(root)
+      <> " (with graph.recover when the root is a graph)"
     RunEnded -> "the run has ended"
     RunNotFinished -> "the run has not finished"
     WrongReference -> "no action of the run matches the reference"
@@ -571,7 +575,7 @@ fn original_messages(state: State) -> List(model.Message) {
 /// read or continued becomes an uncertain effect of the delegation.
 /// `id` must name a root run (or a run a graph manages): a sub-agent run's
 /// own id is refused with `SubAgentRun`, which names the root to recover
-/// instead.
+/// instead (with `graph.recover` when the root is a graph).
 ///
 /// A run handed off by a drained shutdown (`store.supervised`) has nothing
 /// running: its results are committed, a model call it never issued is
@@ -604,9 +608,11 @@ pub fn recover(
 ) -> Result(Run(context, answer), Error) {
   let id = id_to_string(id)
   use agent <- result.try(built(agent))
-  use Nil <- result.try(not_a_sub_agent(store, id))
   let setup = runner.agent_setup(store, agent, context)
-  case family.take_over(setup, id, retries) {
+  use loaded <- result.try(
+    family.load_named(setup, id) |> result.map_error(named_error),
+  )
+  case family.take_over_loaded(setup, id, loaded, retries) {
     Ok(Nil) -> Ok(Run(id:, setup:, answer: checked_agent.answer(agent)))
     Error(family.TakeOverContended) -> Error(Contended)
     Error(family.TakeOverUnreadable(problem)) -> Error(record_error(problem))
@@ -614,13 +620,10 @@ pub fn recover(
   }
 }
 
-/// `SubAgentRun` when the stored run `id` is a sub-agent run. A record that
-/// cannot be read is left to the recovery that follows, which reports it.
-fn not_a_sub_agent(store: Store, id: String) -> Result(Nil, Error) {
-  case runner.load(store, id) {
-    Ok(#(_, controller.State(parent: Some(run.AgentParent(..)), root:, ..))) ->
-      Error(SubAgentRun(root: run_id.from_string(root)))
-    _ -> Ok(Nil)
+fn named_error(error: family.NamedError) -> Error {
+  case error {
+    family.NamedUnreadable(problem) -> record_error(problem)
+    family.NamedSubAgent(root) -> SubAgentRun(root: run_id.from_string(root))
   }
 }
 
@@ -635,7 +638,9 @@ fn not_a_sub_agent(store: Store, id: String) -> Result(Nil, Error) {
 /// `start` returned: each is checked against the stored record, one that
 /// produces work with no runner live in this store starts a runner, and
 /// one that needs the live runner of another `Store` is `RunUnattended`.
-/// A sub-agent run is reached through its root's handle (`child`).
+/// A sub-agent run is reached through its root's handle (`child`): its own
+/// id is refused with `SubAgentRun`, because a handle opened by that id
+/// would drive the sub-agent without its parent ever learning its end.
 ///
 /// `recover` takes over work in flight. Leased stores permit it at any
 /// time; on an unleased store the previous owner must be known to be gone.
@@ -648,9 +653,9 @@ pub fn open(
   let id = id_to_string(id)
   use agent <- result.try(built(agent))
   let setup = runner.agent_setup(store, agent, context)
-  runner.load_checked(setup, id)
+  family.load_named(setup, id)
   |> result.replace(Run(id:, setup:, answer: checked_agent.answer(agent)))
-  |> result.map_error(record_error)
+  |> result.map_error(named_error)
 }
 
 pub fn id(run: Run(context, answer)) -> RunId {
@@ -682,7 +687,8 @@ pub fn child(
 /// only when the previous owner is known to be gone. On a leased store a
 /// run whose lease is live elsewhere is `Working`. `Unattended` means its
 /// lease is free or expired, belongs to an earlier process of this store,
-/// or belongs to this store with no runner: `recover` takes it over.
+/// or belongs to this store with no runner: `recover` takes it over. A
+/// sub-agent run is recovered through its root (`SubAgentRun`).
 ///
 /// It wakes on commits made through this run's store and when a runner
 /// exits; on a leased store it also reads the run again at least every

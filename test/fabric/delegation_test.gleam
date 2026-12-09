@@ -492,6 +492,57 @@ pub fn a_child_pause_surfaces_to_the_parent_and_is_answered_through_it_test() {
   |> should.equal(Error(fabric.AlreadyAnswered))
 }
 
+/// A sub-agent is reached through its family: opening it by its own id is
+/// refused, under its own agent or its parent's, and names the root, since
+/// a handle opened that way would drive the child without its parent ever
+/// learning its end. Opening the root and answering the child's approval
+/// through it completes the family.
+pub fn opening_a_sub_agent_by_its_id_is_refused_and_its_root_answers_it_test() {
+  let probe = probe.new()
+  let store = support.store()
+  let family = paying_family(probe)
+  let researcher =
+    working_researcher(
+      probe,
+      [transfer_call()],
+      [paying_tool(probe)],
+      transfers_need_approval,
+    )
+  let assert Ok(started) =
+    fabric.start(
+      store,
+      family,
+      id: run.new_id(),
+      context: Nil,
+      prompt: "go",
+      correlation: None,
+    )
+  let assert Ok(run.Suspended([pending], [])) =
+    fabric.await(started, within: duration.milliseconds(5000))
+  let assert Some(child_id) = only_action(started).child
+  let refused = Error(fabric.SubAgentRun(root: fabric.id(started)))
+  fabric.open(store, researcher, Nil, child_id) |> should.equal(refused)
+  fabric.open(store, family, Nil, child_id) |> should.equal(refused)
+
+  let assert Ok(root) = fabric.open(store, family, Nil, fabric.id(started))
+  let assert Ok(_) =
+    fabric.approve(
+      root,
+      pending.reference,
+      proof: support.proof(pending.reference, support.reviewer("reviewer")),
+      context: Nil,
+    )
+  fabric.await(root, within: duration.milliseconds(5000))
+  |> should.equal(
+    Ok(
+      run.Finished(run.Completed(
+        "final: {\"summary\":\"found {\\\"receipt\\\":\\\"r-bob\\\"}\"}",
+      )),
+    ),
+  )
+  probe.count(probe, "pay:bob") |> should.equal(1)
+}
+
 // --- cancellation ---------------------------------------------------------------
 
 /// Cancelling the parent cancels its paused child through the store: no

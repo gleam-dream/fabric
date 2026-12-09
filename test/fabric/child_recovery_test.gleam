@@ -1,8 +1,9 @@
 //// Recovery of a managed child whose owner was lost, through public
-//// imports. A sub-agent recovers through its family: `fabric.recover` by its
-//// own id is refused and names its root, and the root's recovery completes
-//// it. A graph's managed agent or subgraph can be recovered through its own
-//// handle, and its parent then receives exactly the child's outcome without
+//// imports. A sub-agent recovers through its family: `fabric.recover` or
+//// `fabric.open` by its own id is refused and names its root (a graph when
+//// the sub-agent's parent is a graph's managed agent), and the root's
+//// recovery completes it. A graph's managed agent, subgraph or fork member
+//// can be recovered through its own handle, and its parent then receives exactly the child's outcome without
 //// the child's work running again. Registered root recovery (the sweeper)
 //// of the same paths is covered in family_lease_test and
 //// graph_sweeper_test.
@@ -13,6 +14,7 @@ import fabric/graph
 import fabric/graph/agent as graph_agent
 import fabric/graph/child
 import fabric/graph/definition
+import fabric/graph/fork
 import fabric/graph/operation
 import fabric/model
 import fabric/policy
@@ -389,6 +391,88 @@ pub fn a_directly_recovered_graph_agent_completes_its_graph_once_test() {
   restart.remove_dir(dir)
 }
 
+/// A worker a graph manages that delegates once to `researcher`, then
+/// answers 42.
+fn delegating_worker(
+  calls: Probe,
+  researcher: Agent(Nil, String),
+) -> Agent(Nil, Int) {
+  let assert Ok(delegation) = testing.call(research(), "r", "weather")
+  agent.new(
+    "delegating-worker",
+    scripted.model(fn(messages) {
+      probe.record(calls, "parent")
+      case scripted.results(messages) {
+        [] ->
+          model.ToolRequest(model.AssistantTurn("", [delegation], None), None)
+        _ -> model.FinalAnswer("42", None)
+      }
+    }),
+    [],
+    policy.always_allow(),
+  )
+  |> agent.with_answer(codec.int())
+  |> agent.with_sub_agent(research(), to: researcher, prompt: fn(x) { x })
+  |> support.agent
+}
+
+/// Every process is lost while the sub-agent of a graph's managed agent
+/// calls its model. The family's root is the graph: recovering the
+/// sub-agent by its id is refused and names the graph, and nothing runs.
+/// `graph.recover` on the graph recovers the managed agent and, through
+/// it, the sub-agent, whose lost call is issued once more, and the graph
+/// completes.
+pub fn a_sub_agent_of_a_graph_agent_recovers_through_the_graph_test() {
+  let dir = restart.temp_dir()
+  let calls = probe.new()
+  let researcher = gated_researcher(calls)
+  let worker = delegating_worker(calls, researcher)
+  let #(owner, #(runs, handle)) =
+    restart.owned(fn() {
+      let runs = support.directory(dir)
+      let assert Ok(handle) =
+        graph.start(
+          single_node_graph(
+            runs,
+            "parent",
+            graph_agent.as_operation(worker_runtime(runs, worker)),
+          ),
+          support.id("graph-sub-agent"),
+          41,
+          correlation: None,
+        )
+      #(runs, handle)
+    })
+  let _ = probe.arrival(calls)
+  let assert Ok(graph.Child(reference, child.Working)) =
+    graph.await(handle, within: duration.milliseconds(0))
+  restart.crash(owner, runs)
+
+  let runs = support.directory(dir)
+  let child_id = support.child_id(reference.child, 1, "r")
+  fabric.recover(runs, researcher, Nil, child_id)
+  |> should.equal(Error(fabric.SubAgentRun(root: graph.id(handle))))
+  fabric.open(runs, researcher, Nil, child_id)
+  |> should.equal(Error(fabric.SubAgentRun(root: graph.id(handle))))
+  probe.count(calls, "child") |> should.equal(1)
+
+  let parent =
+    support.open_graph(
+      single_node_graph(
+        runs,
+        "parent",
+        graph_agent.as_operation(worker_runtime(runs, worker)),
+      ),
+      graph.id(handle),
+    )
+  let assert Ok(_) = graph.recover(parent)
+  graph.await(parent, within: duration.milliseconds(5000))
+  |> should.equal(Ok(graph.Completed(42)))
+  probe.count(calls, "child") |> should.equal(2)
+  probe.count(calls, "parent") |> should.equal(2)
+  restart.remove_dir(dir)
+}
+
 // --- subgraph -------------------------------------------------------------------
 
 /// An increment whose first start waits at the probe's barrier, safe to
@@ -458,6 +542,85 @@ pub fn a_directly_recovered_subgraph_completes_its_parent_once_test() {
   |> should.equal(Ok(graph.Completed(42)))
   probe.count(calls, "start") |> should.equal(2)
   list.length(probe.entries(calls)) |> should.equal(2)
+  restart.remove_dir(dir)
+}
+
+// --- fork member ----------------------------------------------------------------
+
+/// A graph that maps `leaf` over its input list, one member per item.
+fn mapping_graph(
+  runs: Store,
+  leaf: graph.Runtime(Nil, Int, Int),
+) -> graph.Runtime(Nil, List(Int), Result(List(Int), fork.Failure)) {
+  let id = definition.node_id("map")
+  let node =
+    definition.node(
+      id,
+      graph.map(
+        run.DefinitionId("increments", 1),
+        leaf,
+        max_members: 2,
+        concurrency: 2,
+      ),
+      fn(values) { Ok(values) },
+      fn(state, values) { Ok(definition.Finish(state, values)) },
+      [],
+    )
+  let assert Ok(spec) =
+    definition.build(
+      definition.new(
+        run.DefinitionId("mapping", 1),
+        entry: id,
+        nodes: [node],
+        state: codec.list(codec.int()),
+        answer: fork.result_codec(codec.list(codec.int())),
+      )
+      |> definition.with_max_activations(1),
+    )
+  graph.new(spec, runs, fn(_) { Nil }, fn(_, _) { Ok(policy.Allow) })
+  |> graph.with_approvers(testing.trusting_approvers())
+  |> graph.build
+  |> should.be_ok
+}
+
+/// Every process is lost while a fork member's activity runs. A fork
+/// member (a `run.GraphBranch` child) keeps direct recovery: recovered
+/// through the handle `graph.branch` opens, it completes, and the parent,
+/// which nothing recovered, has routed nothing. Recovering the parent then
+/// joins the member's answer without starting its activity a third time.
+pub fn a_directly_recovered_fork_member_completes_its_parent_once_test() {
+  let dir = restart.temp_dir()
+  let calls = probe.new()
+  let #(owner, #(runs, handle)) =
+    restart.owned(fn() {
+      let runs = support.directory(dir)
+      let leaf = single_node_graph(runs, "member", gated_increment(calls))
+      let assert Ok(handle) =
+        graph.start(
+          mapping_graph(runs, leaf),
+          support.id("direct-member"),
+          [41],
+          correlation: None,
+        )
+      #(runs, handle)
+    })
+  let _ = probe.arrival(calls)
+  restart.crash(owner, runs)
+
+  let runs = support.directory(dir)
+  let leaf = single_node_graph(runs, "member", gated_increment(calls))
+  let parent = support.open_graph(mapping_graph(runs, leaf), graph.id(handle))
+  let assert Ok(member) = graph.branch(parent, 1, 1, leaf)
+  graph.recover(member) |> should.be_ok
+  graph.await(member, within: duration.milliseconds(5000))
+  |> should.equal(Ok(graph.Completed(42)))
+  let assert Ok(before) = graph.snapshot(parent)
+  before.receipts |> should.equal([])
+
+  let assert Ok(_) = graph.recover(parent)
+  graph.await(parent, within: duration.milliseconds(5000))
+  |> should.equal(Ok(graph.Completed(Ok([42]))))
+  probe.count(calls, "start") |> should.equal(2)
   restart.remove_dir(dir)
 }
 

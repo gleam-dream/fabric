@@ -17,11 +17,17 @@ discovery observes changed graph children.
 
 A sub-agent recovers through its family, and only there.
 
-- **`fabric.recover` refuses a sub-agent run's own id** with
-  `fabric.SubAgentRun(root:)`, before it takes anything over. `root` is the
-  family's root run, as the record's ancestry resolves it, which may be a
-  graph that manages the sub-agent's parent. Its kind is `Refused`. Nothing
-  is changed: no lease is taken and no record is written.
+- **`fabric.recover` and `fabric.open` refuse a sub-agent run's own id**
+  with `fabric.SubAgentRun(root:)`, before anything is taken over or
+  checked against the caller's agent. `root` is the family's root run, as
+  the record's ancestry resolves it, which may be a graph that manages the
+  sub-agent's parent; that root is recovered with `graph.recover`. Its kind
+  is `Refused`. Nothing is changed: no lease is taken and no record is
+  written. `open` refuses for the same reason as `recover`: a handle opened
+  by the child's id builds a runner with no parent, so a command through it
+  that starts work drives the child to an end its parent never receives.
+  Both decide on the record they load once, so a failed read is reported
+  as that failure, never passed over.
 - **The family's paths are unchanged.** Recovering the root recovers its
   sub-agents in turn. `fabric.child` reaches a sub-agent through its root's
   handle, and its end reaches the parent. The sweeper registered for the root
@@ -43,18 +49,37 @@ A sub-agent recovers through its family, and only there.
   afterwards.** It leaves a public call that strands a delegation unless the
   caller remembers a second one.
 
+## Consequences
+
+- A sub-agent has exactly one way in: through its family's root. A sub-agent
+  whose root cannot be read (`CorruptRecord`, or `UnsupportedVersion` after
+  a rollback to an older Fabric) has no recovery path and cannot be opened:
+  its own id is refused and its root fails to load. This is accepted rather
+  than given an escape hatch; the root's record is repaired, or the newer
+  Fabric is restored, first.
+- A finished sub-agent's typed answer is read through its root's handle
+  (`fabric.child`), as the text it stored, which the child's answer codec
+  decodes.
+
 ## Verification
 
 `test/fabric/child_recovery_test.gleam`: after every process is lost, and on
 a leased store from the parent's node and from another node, recovering a
 sub-agent by its id is refused naming the root (under the sub-agent's agent
 and under its parent's), leaves both records unchanged, and the root's
-recovery then completes the family once with no repeated model call. Graph
-managed agents and subgraphs recovered through their own handles still
-complete their parents. `examples/usage` shows the refusal.
+recovery then completes the family once with no repeated model call. A
+sub-agent of a graph's managed agent is refused naming the graph, by
+`recover` and by `open`, and `graph.recover` completes it. Graph managed
+agents, subgraphs and fork members recovered through their own handles still
+complete their parents. `test/fabric/delegation_test.gleam`: opening a
+sub-agent by its id is refused, and opening the root and answering the
+child's approval through it completes the family.
+`test/fabric/stored_answer_test.gleam` reads a sub-agent's typed answer
+through its root. `examples/usage` shows the refusal.
 
 ## Compatibility
 
 A new variant of `fabric.Error`, whose documentation already asks callers
-to keep a catch-all. A caller that recovered a sub-agent by its id now gets
-the refusal and recovers the root instead. Nothing stored changes.
+to keep a catch-all. A caller that recovered or opened a sub-agent by its id
+now gets the refusal and recovers or opens the root instead, reaching the
+sub-agent with `fabric.child`. Nothing stored changes.

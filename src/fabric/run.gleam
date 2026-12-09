@@ -192,7 +192,8 @@ pub type Status(answer) {
   Working
   /// Work is in flight but no runner known to this store drives it: its
   /// runner was lost, or the run is driven through another `Store`.
-  /// `fabric.recover` takes it over. On an unleased store the previous
+  /// `fabric.recover` takes it over; a sub-agent run is recovered through
+  /// its root (`fabric.SubAgentRun`). On an unleased store the previous
   /// owner must be known to be gone; a leased store checks ownership.
   /// A configured sweeper recovers it after the lease expires.
   Unattended

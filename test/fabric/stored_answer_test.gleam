@@ -157,8 +157,9 @@ pub type Summary {
 }
 
 /// A delegation stored before typed answers reads under a typed child: its
-/// settled result is the content it stored, and its child's answer reads
-/// through the child's codec when opened with a typed agent.
+/// settled result is the content it stored, and its child, reached through
+/// the parent (a sub-agent is never opened by its own id), reads as the
+/// text it stored, which the child's codec decodes.
 pub fn a_stored_delegation_reads_under_a_typed_child_test() {
   let runs = stored(["run-delegated", "run-delegated-1"])
   let summary = {
@@ -189,8 +190,11 @@ pub fn a_stored_delegation_reads_under_a_typed_child_test() {
     fabric.open(runs, lead, Nil, support.id("run-delegated"))
   let assert Ok(snapshot) = fabric.snapshot(parent)
   let assert [run.ActionRecord(state: run.Succeeded(_), ..)] = snapshot.actions
-  let assert Ok(child) =
-    fabric.open(runs, researcher, Nil, support.id("run-delegated-1"))
-  fabric.await(child, within: duration.milliseconds(100))
-  |> should.equal(Ok(run.Finished(run.Completed(Summary("Paris is sunny")))))
+  fabric.open(runs, researcher, Nil, support.id("run-delegated-1"))
+  |> should.equal(Error(fabric.SubAgentRun(root: support.id("run-delegated"))))
+  let assert Ok(child) = fabric.child(parent, support.id("run-delegated-1"))
+  let assert Ok(run.Finished(run.Completed(text))) =
+    fabric.await(child, within: duration.milliseconds(100))
+  codec.decode_json(summary, text)
+  |> should.equal(Ok(Summary("Paris is sunny")))
 }

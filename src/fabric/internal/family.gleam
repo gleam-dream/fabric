@@ -345,9 +345,47 @@ pub fn take_over(
   id: String,
   tries: Int,
 ) -> Result(Nil, TakeOverError) {
-  use #(entry, state) <- result.try(
+  use loaded <- result.try(
     runner.load_checked(setup, id) |> result.map_error(TakeOverUnreadable),
   )
+  take_over_loaded(setup, id, loaded, tries)
+}
+
+/// Why a caller cannot open or recover a run by naming its id.
+pub type NamedError {
+  NamedUnreadable(ReadError)
+  /// The run is a sub-agent run: it is reached and recovered only through
+  /// its family, whose root run is `root`.
+  NamedSubAgent(root: String)
+}
+
+/// The stored run `id`, named by a caller (`fabric.open`, `fabric.recover`)
+/// rather than reached through its family. A sub-agent run is refused before
+/// its record is checked against `setup`'s agent: its runner could deliver
+/// its end to its agent parent only if it were reached through that family.
+pub fn load_named(
+  setup: Setup(context),
+  id: String,
+) -> Result(#(store.Entry, State), NamedError) {
+  use loaded <- result.try(
+    runner.load(setup.store, id) |> result.map_error(NamedUnreadable),
+  )
+  case loaded.1.parent {
+    Some(run.AgentParent(..)) -> Error(NamedSubAgent(root: loaded.1.root))
+    Some(run.GraphParent(..)) | Some(run.GraphBranch(..)) | None ->
+      runner.check(setup, loaded) |> result.map_error(NamedUnreadable)
+  }
+}
+
+/// `take_over` of a record already loaded and checked (`load_named`). A
+/// write conflict reads the record again.
+pub fn take_over_loaded(
+  setup: Setup(context),
+  id: String,
+  loaded: #(store.Entry, State),
+  tries: Int,
+) -> Result(Nil, TakeOverError) {
+  let #(entry, state) = loaded
   case
     runner.live_runner(entry, state),
     runner.held_elsewhere(entry),
