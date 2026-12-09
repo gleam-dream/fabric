@@ -34,6 +34,13 @@ fn reply(request: model.Request) -> Result(Reply, model.ModelError) {
       output_tokens: 40,
       thought_tokens: None,
     ))
+  // The status line is the last message of a view's request; the scripted
+  // model reads the view before it.
+  let request = case has(view.note_tool), list.reverse(request.messages) {
+    True, [model.UserMessage(_), ..view] ->
+      model.Request(..request, messages: list.reverse(view))
+    _, _ -> request
+  }
   let step = Step(request:, usage:, view: has(view.note_tool))
   case has("get_orders"), has("get_ledger_page"), has("get_logs"), has("lua") {
     True, _, _, _ -> lookup(step)
@@ -285,18 +292,12 @@ fn handle(content: String) -> String {
   }
 }
 
-/// A tool result's text: the JSON string Fabric encodes a `String` output
-/// as, without the view's label before it or the status line after it.
+/// A tool result's text, without the view's label line before it.
 fn plain(content: String) -> String {
-  let literal = case string.split_once(content, "\"") {
-    Ok(#(_, rest)) ->
-      case string.split(rest, "\"") |> list.reverse {
-        [_, ..inner] -> "\"" <> string.join(list.reverse(inner), "\"") <> "\""
-        [] -> content
-      }
-    Error(Nil) -> content
+  case string.starts_with(content, "[x"), string.split_once(content, "\n") {
+    True, Ok(#(_, text)) -> text
+    _, _ -> content
   }
-  json.parse(literal, decode.string) |> result.unwrap(content)
 }
 
 /// The self-approved invoices of a ledger page.

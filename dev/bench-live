@@ -20,7 +20,9 @@
 #   --gap-ms MS    least time between model calls, for rate limits (0)
 #   --out FILE     results, JSON Lines (bench/results/<date>-<model>.jsonl)
 #   --record       record one view run per task into bench/test/cassettes,
-#                  the cassettes the replay tests use
+#                  the cassettes the replay tests use; a run whose answer
+#                  fails its task's check leaves that task's cassette as it
+#                  was
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 provider=google
@@ -74,6 +76,19 @@ if [ -n "$record" ]; then
   if grep -il -e 'x-goog-api-key' -e '"authorization"' -e 'x-api-key' \
     -e 'bearer ' test/cassettes/*.json; then
     echo "bench-live: a cassette names a credential header; do not commit it" >&2
+    exit 1
+  fi
+  # Nor the key itself, in any form: the pattern comes from the environment
+  # through a file descriptor, so it is never printed or put on a command
+  # line. Only the names of the files that hold it are printed.
+  case "$provider" in
+  google) key_variable=GEMINI_API_KEY ;;
+  openai) key_variable=OPENAI_API_KEY ;;
+  anthropic) key_variable=ANTHROPIC_API_KEY ;;
+  esac
+  if [ -n "${!key_variable:-}" ] &&
+    grep -F -l -f <(printf '%s\n' "${!key_variable}") test/cassettes/*.json; then
+    echo "bench-live: a cassette holds the $key_variable value; do not commit it" >&2
     exit 1
   fi
 fi

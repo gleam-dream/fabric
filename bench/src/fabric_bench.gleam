@@ -184,9 +184,13 @@ fn recorded(
         <> provider.recorded_model
         <> " on Google; change provider.recorded_provider and recorded_model to record another",
       )
+    // The recording is written beside the cassette and replaces it only
+    // when the run's answer passes the task's check: a replay test needs a
+    // run that succeeded.
     Live(provider:, key:, model:) -> {
       let path = directory <> "/" <> task.name <> ".json"
-      use recording <- result.try(provider.record(path))
+      let fresh = path <> ".recording"
+      use recording <- result.try(provider.record(fresh))
       let row =
         runner.run(
           task,
@@ -195,7 +199,28 @@ fn recorded(
           settings(source, round, window, gap_ms),
         )
       use _ <- result.try(provider.finish(recording))
-      Ok(row)
+      case row.success {
+        True ->
+          simplifile.rename(fresh, path)
+          |> result.map_error(fn(error) {
+            "cannot replace "
+            <> path
+            <> ": "
+            <> simplifile.describe_error(error)
+          })
+          |> result.replace(row)
+        False -> {
+          let _ = simplifile.delete(fresh)
+          io.println_error(
+            "fabric_bench: "
+            <> task.name
+            <> " failed its check ("
+            <> row.outcome
+            <> "); its cassette is unchanged",
+          )
+          Ok(row)
+        }
+      }
     }
   }
 }

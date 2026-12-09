@@ -1,12 +1,17 @@
 //// Live provider models, and the recording and replay of their HTTP
 //// exchanges as HTTP Gun cassettes.
 ////
-//// A recording client stores requests as HTTP Gun's default redaction
-//// leaves them: credential headers (`x-goog-api-key`, `authorization`,
-//// `x-api-key` among them) are removed and credential query parameters and
-//// JSON fields are replaced, so a cassette holds no key. Replay answers
-//// from the cassette with a playback client that never opens a connection
-//// and fails a request that does not match the next recorded one.
+//// A recording client removes the credential headers (`x-goog-api-key`,
+//// `authorization`, `x-api-key` among them) and replaces credential query
+//// parameters such as `key`, so a cassette holds no key. HTTP Gun's
+//// redaction also replaces request body fields with credential-like names,
+//// such as a tool argument named `code`; a playback client redacts the
+//// live request the same way before comparing, so replay still matches.
+//// Response bodies are stored as received (`request_fields_only`): a
+//// model's reply is never altered, so a replay hands the run exactly what
+//// the provider sent. Replay answers from the cassette with a playback
+//// client that never opens a connection and fails a request that does not
+//// match the next recorded one.
 
 import fabric/llm
 import fabric/model
@@ -15,6 +20,7 @@ import gleam/time/duration
 import http_gun
 import http_gun/cassette
 import http_gun/config as http_config
+import http_gun/redaction
 import http_gun/testing as http_testing
 import llm_wire
 import llm_wire/anthropic
@@ -88,10 +94,19 @@ pub fn live() -> Result(http_gun.Client, String) {
   |> result.replace_error("the HTTP client did not start")
 }
 
+/// What cassettes never store: credential headers and query parameters,
+/// and credential-like request fields, never a response's content.
+fn recording_config() -> http_config.Config {
+  http_config.default()
+  |> http_config.with_redaction(
+    redaction.default() |> redaction.request_fields_only,
+  )
+}
+
 /// A live client that records its exchanges to `path`, replacing it.
 pub fn record(path: String) -> Result(cassette.Recorded, String) {
   cassette.record(
-    http_config.default(),
+    recording_config(),
     path,
     cassette.options()
       |> cassette.with_max_bytes(max_cassette_bytes)
@@ -115,7 +130,7 @@ pub fn replay(path: String) -> Result(http_gun.Client, String) {
     cassette.load(path, max_cassette_bytes)
     |> result.map_error(cassette.describe_error),
   )
-  http_testing.playback(script, http_config.default())
+  http_testing.playback(script, recording_config())
   |> result.replace_error("the playback client did not start")
 }
 

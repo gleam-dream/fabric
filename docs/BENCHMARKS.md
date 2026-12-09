@@ -130,10 +130,13 @@ nix develop -c dev/bench-live --record --gap-ms 4000
 ```
 
 `--gap-ms` paces model calls for a provider's request rate. Recording replaces
-`bench/test/cassettes/<task>.json`; HTTP Gun's default redaction drops the key
-header, and the script refuses a cassette that names a credential header. A
-change to the requests Fabric sends fails the replay tests until the cassettes
-are recorded again. `nix develop -c sh -c 'cd bench && gleam run'` runs the
+`bench/test/cassettes/<task>.json` only when the run's answer passes the task's
+check; a failed run leaves the cassette as it was. HTTP Gun's redaction drops
+credential headers and query parameters such as `key`, and replaces request
+fields with credential-like names; responses are stored as received. The
+script refuses a cassette that names a credential header or holds the key's
+value, which it compares without printing it. A change to the requests Fabric
+sends fails the replay tests until the cassettes are recorded again. `nix develop -c sh -c 'cd bench && gleam run'` runs the
 scripted model offline.
 
 ### Retained results
@@ -158,20 +161,22 @@ ports.
 
 On 9 December 2026, `dev/bench-live --record --gap-ms 4000` recorded one view
 run per task with `bench/` itself, on the same model and window; these runs are
-the cassettes the replay tests use. Raw data:
-[`bench/results/2026-12-09-gemini-4-neon-recording.jsonl`](../bench/results/2026-12-09-gemini-4-neon-recording.jsonl)
-(the `lookup` row's model time still includes 8 s of pacing, recorded before the
-runner left pacing out).
+the cassettes the replay tests use. They were recorded again the same day
+after the status line became a message of its own after the view, Fabric's
+elisions began to persist and view edits began to be settled without a task.
+Raw data:
+[`bench/results/2026-12-09-gemini-4-neon-recording.jsonl`](../bench/results/2026-12-09-gemini-4-neon-recording.jsonl).
 
 | Task   | Success | Turns | Input tokens | Output tokens | Largest request | Transcript |
 | ------ | ------- | ----: | -----------: | ------------: | --------------: | ---------: |
-| lookup | yes     |     2 |        1,713 |           343 |             666 |         60 |
-| ledger | yes     |     6 |       97,834 |         7,610 |          12,863 |     47,522 |
-| logs   | yes     |     7 |      112,223 |        18,904 |          11,202 |     46,455 |
-| sales  | yes     |     3 |        4,985 |         1,267 |           1,574 |        900 |
+| lookup | yes     |     2 |        1,845 |           340 |             704 |         83 |
+| ledger | yes     |     6 |      102,012 |         8,890 |          13,021 |     47,634 |
+| logs   | yes     |     7 |      154,832 |        13,067 |          16,199 |     46,524 |
+| sales  | yes     |     3 |        5,045 |         1,089 |           1,447 |        763 |
 
 One round per task: these runs confirm that the ported benchmark reproduces
-the prototype's view results, and nothing more.
+the prototype's view results, and that Gemini accepts the status line as a
+user message of its own after a turn's function responses, and nothing more.
 
 ### Limits
 
