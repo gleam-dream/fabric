@@ -1,0 +1,160 @@
+# fabric_sandbox
+
+[![CI](https://github.com/gleam-dream/fabric/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/gleam-dream/fabric/actions/workflows/ci.yml)
+[![Gleam](https://img.shields.io/badge/Gleam-FFAFF3?logo=gleam&logoColor=000000)](https://gleam.run/)
+
+Gives each run of a [Fabric](../../README.md) agent a workspace of files and one
+tool, `lua(code)`, that runs Lua over it with [Luerl](https://github.com/rvirding/luerl).
+The code reaches nothing outside its Lua state but the workspace and `print`, and
+each call is bounded in output, time and memory.
+
+## Installation
+
+Add Fabric from Hex and the sandbox from its Git subdirectory, pinned to a commit:
+
+```toml
+[dependencies]
+fabric = ">= 0.8.0 and < 0.9.0"
+fabric_sandbox = { git = "https://github.com/gleam-dream/fabric.git", ref = "<commit>", path = "integrations/fabric_sandbox" }
+```
+
+Commit `gleam.toml` and `manifest.toml` to retain the resolved versions and Git commit.
+The package targets Erlang, requires Gleam 1.18 or later and Luerl 1.5.
+
+## Setup
+
+Start the sandbox process, and the persistence it saves into, under the
+application's supervisor. Give the agent the tool:
+
+<!-- prettier-ignore-start -->
+
+<!-- snips: test/fabric_sandbox/readme_example.gleam#setup -->
+```gleam
+import fabric/agent.{type Agent, type ConfigError}
+import fabric/model.{type Model}
+import fabric/policy
+import fabric_sandbox.{type Sandbox}
+import fabric_sandbox/persistence
+import gleam/erlang/process
+import gleam/otp/static_supervisor
+
+pub fn start() -> Sandbox {
+  let trees = process.new_name("trees")
+  let sandbox =
+    fabric_sandbox.new(process.new_name("sandbox"))
+    |> fabric_sandbox.with_persistence(persistence.in_memory(trees))
+
+  // The trees first, the sandbox after them: the sandbox saves into them.
+  let assert Ok(_) =
+    static_supervisor.new(static_supervisor.RestForOne)
+    |> static_supervisor.add(persistence.in_memory_supervised(trees))
+    |> static_supervisor.add(fabric_sandbox.supervised(sandbox))
+    |> static_supervisor.start
+  sandbox
+}
+
+/// An agent whose one tool is `lua`. The builder captures the sandbox,
+/// which is a name and settings, not a process.
+pub fn analyst(
+  sandbox: Sandbox,
+  model: Model,
+) -> Result(Agent(Nil, String), List(ConfigError)) {
+  agent.build(fn() {
+    agent.new(
+      "analyst",
+      model,
+      [fabric_sandbox.tool(sandbox)],
+      policy.always_allow(),
+    )
+  })
+}
+```
+
+<!-- prettier-ignore-end -->
+
+`test/fabric_sandbox/agent_test.gleam` runs this agent with a scripted model that
+writes a CSV file in one call and totals it in the next.
+
+## The tool
+
+Each run has its own workspace, keyed by its run id, and its calls take turns
+with it. In Lua, over paths relative to the workspace root:
+
+| Function               | Does                                              |
+| ---------------------- | ------------------------------------------------- |
+| `fs.read(path)`        | returns the file's contents                       |
+| `fs.write(path, text)` | creates or replaces the file                      |
+| `fs.delete(path)`      | removes the file                                  |
+| `fs.list([prefix])`    | returns the sorted paths that start with `prefix` |
+| `fs.exists(path)`      | returns whether the file exists                   |
+| `print(...)`           | writes a line of the result                       |
+
+A refused operation (a missing file, a `..` path, a passed limit) raises a Lua
+error naming the reason. The result is what `print` wrote, then the values the
+code returned, then notes starting with `--`, and last a line naming the
+workspace tree the call produced:
+
+```text
+north	165
+south	80
+-- workspace tree 6a0f1c2e9d4b7a3851e0c4f2d9b6a817: 1 files, 42 bytes
+```
+
+A Lua error ends the result with `-- error: <message>` and keeps the writes made
+before it. A call stopped by its time or memory bound changes nothing.
+`fabric_sandbox.result_tree` reads the tree id from a result, and
+`fabric_sandbox.tree` returns that tree's files while the sandbox or the
+persistence holds it, and `NotRetained` after.
+
+## Bounds
+
+Each bound has a default and a setter. The application passes them with
+`fabric_sandbox.with_bounds` and `fabric_sandbox.with_limits`.
+
+| Bound                          | Default    | Setter                           |
+| ------------------------------ | ---------- | -------------------------------- |
+| Output shown in a result       | 16 KiB     | `lua.with_output_bytes`          |
+| Time of one call               | 10 seconds | `lua.with_timeout`               |
+| Heap of the evaluating process | 400 MB     | `lua.with_heap_bytes`            |
+| One file                       | 4 MiB      | `workspace.with_max_file_bytes`  |
+| Files in a workspace           | 1,000      | `workspace.with_max_files`       |
+| Bytes of all files             | 32 MiB     | `workspace.with_max_total_bytes` |
+
+Output past the first bound is cut, and the whole output is written to
+`.sandbox/output.txt` in the workspace, which the result names. Output is kept
+up to the file bound. The heap bound counts the binaries the process references,
+so file contents count against it.
+
+## Persistence
+
+Live workspaces are held by the sandbox process. `fabric_sandbox.release(sandbox, run)`
+drops a run's live workspace once its run has ended; the application calls it,
+because the sandbox does not watch runs.
+
+A workspace outlives the sandbox process only through the persistence port in
+`fabric_sandbox/persistence`: `save` a tree under its id as an owner's latest,
+the owner's `latest` tree id, and `load` a tree by id. `persistence.none()`, the
+default, keeps nothing. `persistence.in_memory` keeps every saved tree for the
+life of its process, for tests and single-node work. A run whose workspace is not
+live starts from its latest saved tree; when that tree is no longer held, its
+first result says so and the workspace starts empty.
+
+## Lua
+
+Luerl implements Lua 5.3 with its sandbox, which removes `io`, `file`, `require`,
+`load`, `dofile`, `loadstring`, `package` and the `os` functions that reach the
+system. `os.time`, `os.clock` and `os.date` remain.
+
+Luerl 1.5.1 leaves `string.gmatch` a stub, so the package installs a Lua
+`string.gmatch` that behaves as Lua 5.4's: a leading `^` is an ordinary
+character, and an empty match where the previous match ended is skipped.
+Luerl 1.5.1 also lacks `table.move`, `string.pack` and the `coroutine` library,
+answers `tonumber("42")` and `select("#", ...)` with floats, and stops the
+evaluator on `goto`. The tests in `test/fabric_sandbox/lua_test.gleam` check the
+functions models commonly use and these gaps.
+
+## Tests
+
+From the repository root, `nix develop --command bash scripts/test.sh` builds and
+tests this package with the others. In this directory, `gleam test` runs its
+tests alone.
