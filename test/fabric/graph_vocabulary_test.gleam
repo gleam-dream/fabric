@@ -666,7 +666,6 @@ pub fn errors_have_a_stable_kind_and_a_description_test() {
     #(graph.SignalConflict, fabric.Refused),
     #(graph.ReconcileChildFirst, fabric.Refused),
     #(graph.ChildMismatch(graph.DifferentStore), fabric.Refused),
-    #(graph.RunnerBusy, fabric.Retry),
     #(graph.Contended, fabric.Retry),
     #(graph.StoreUnavailable("down"), fabric.Unavailable),
     #(graph.RunUnattended, fabric.Unavailable),

@@ -60,7 +60,6 @@ pub type Error {
   /// An ancestor of the run is stopping or has ended: it accepts no child
   /// work.
   AncestorClosed
-  Busy
   Contended
   OwnerUnknown
 }
@@ -2419,22 +2418,30 @@ pub fn cancel(
     Some(mailbox) ->
       case send_cancel(mailbox, options.command_timeout) {
         Ok(state) -> Ok(state)
-        Error(Busy) -> cancel_stored()
-        Error(OwnerUnknown) if tries > 1 ->
+        Error(NotTaken) -> cancel_stored()
+        Error(CancelFailed(OwnerUnknown)) if tries > 1 ->
           cancel(runs, work, options, id, tries - 1)
-        Error(error) -> Error(error)
+        Error(CancelFailed(error)) -> Error(error)
       }
   }
+}
+
+/// Why a live runner did not apply a cancellation: it did not take the
+/// command within the command timeout (`NotTaken`, so the caller commits the
+/// cancellation to the record instead), or the command failed.
+type CancelFailure {
+  NotTaken
+  CancelFailed(Error)
 }
 
 fn send_cancel(
   mailbox: Subject(live.Message),
   within: Int,
-) -> Result(g.State, Error) {
+) -> Result(g.State, CancelFailure) {
   let caller = process.self()
   case process.subject_owner(mailbox) {
-    Error(Nil) -> Error(OwnerUnknown)
-    Ok(pid) if pid == caller -> Error(Busy)
+    Error(Nil) -> Error(CancelFailed(OwnerUnknown))
+    Ok(pid) if pid == caller -> Error(NotTaken)
     Ok(pid) -> {
       let reply = process.new_subject()
       let monitor = process.monitor(pid)
@@ -2448,7 +2455,7 @@ fn send_cancel(
         Ok(first) -> Ok(first)
         Error(Nil) ->
           case claim.withdraw(command) {
-            True -> Error(Busy)
+            True -> Error(NotTaken)
             False -> Ok(process.selector_receive_forever(selector))
           }
       }
@@ -2456,11 +2463,11 @@ fn send_cancel(
         Ok(Ok(live.Accepted)) ->
           case process.selector_receive_forever(selector) {
             Ok(live.Applied(state)) -> Ok(state)
-            Ok(live.Refused(reason)) -> Error(Refused(reason))
-            _ -> Error(OwnerUnknown)
+            Ok(live.Refused(reason)) -> Error(CancelFailed(Refused(reason)))
+            _ -> Error(CancelFailed(OwnerUnknown))
           }
         Error(error) -> Error(error)
-        _ -> Error(OwnerUnknown)
+        _ -> Error(CancelFailed(OwnerUnknown))
       }
       process.demonitor_process(monitor)
       result

@@ -426,9 +426,6 @@ pub type Error {
   /// Work is in flight and no runner known to this store drives it (its
   /// runner was lost, or another node's holds it). Nothing was changed.
   RunUnattended
-  /// The run's runner did not take the command within the command timeout
-  /// (`with_command_timeout`). Nothing was changed.
-  RunnerBusy
   /// The command lost every retry against concurrent commits.
   Contended
 }
@@ -450,7 +447,7 @@ pub fn error_kind(error: Error) -> fabric.ErrorKind {
     | NotReconcilable
     | ReconcileChildFirst
     | ChildMismatch(_) -> fabric.Refused
-    RunnerBusy | Contended -> fabric.Retry
+    Contended -> fabric.Retry
     StoreUnavailable(_) | RunUnattended | CallbackFailed(_) ->
       fabric.Unavailable
     UnsupportedVersion(_)
@@ -502,7 +499,6 @@ pub fn describe_error(error: Error) -> String {
     ChildMismatch(OtherParent) ->
       "the child belongs to another parent activation"
     RunUnattended -> "work is in flight and no runner drives the run"
-    RunnerBusy -> "the run's runner did not take the command in time"
     Contended -> "the command lost every retry against concurrent commits"
   }
 }
@@ -660,8 +656,9 @@ pub fn with_operation_timeout(
   Spec(..spec, operation_timeout: timeout)
 }
 
-/// How long a command (`cancel`) waits for the run's live runner to take
-/// it; default 1 s, from 1 ms to 2^32 - 1 ms.
+/// How long `cancel` waits for the run's live runner to take it; default
+/// 1 s, from 1 ms to 2^32 - 1 ms. A runner that does not take it in time is
+/// passed over: the cancellation is committed to the record instead.
 pub fn with_command_timeout(
   spec: Spec(context, state, answer),
   timeout: Duration,
@@ -2750,7 +2747,6 @@ fn from_runner(error: runner.Error) -> Error {
     runner.CallbackFailed(reason) -> CallbackFailed(reason)
     runner.Refused(rejection) -> rejected(rejection)
     runner.AncestorClosed -> RunEnded
-    runner.Busy -> RunnerBusy
     runner.Contended -> Contended
     runner.OwnerUnknown -> RunUnattended
   }
