@@ -141,7 +141,7 @@ pub fn each_follow_on_run_starts_under_the_id_retained_from_the_key_test() {
 pub fn a_short_wait_may_continue_the_handed_over_history_test() {
   let shown = handover.shown()
   shown.continued
-  |> should.equal(run.Finished(run.Completed("Refund: \"refunded 60.00\"")))
+  |> should.equal(run.Finished(run.Completed("Refund: refunded 60.00")))
 }
 
 /// What the model saw after asking to pay `to` with a desk that may pay
@@ -172,7 +172,7 @@ fn paid(accounts: List(String), to: String) -> String {
 }
 
 pub fn a_run_pays_one_of_its_own_accounts_test() {
-  paid(["ada", "bob"], "ada") |> should.equal("\"paid ada\"")
+  paid(["ada", "bob"], "ada") |> should.equal("paid ada")
 }
 
 pub fn a_payee_outside_the_runs_accounts_is_refused_test() {

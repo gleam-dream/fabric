@@ -233,7 +233,7 @@ pub fn a_tools_own_timeout_overrides_the_agents_test() {
     |> agent.with_tool_timeout(After(duration.milliseconds(50)))
     |> support.agent
   fabric.await(start(desk), within: duration.seconds(5))
-  |> should.equal(Ok(run.Finished(run.Completed("final: \"a\""))))
+  |> should.equal(Ok(run.Finished(run.Completed("final: a"))))
 }
 
 /// A result larger than the run keeps stops the run and names the limit.

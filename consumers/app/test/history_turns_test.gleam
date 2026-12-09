@@ -219,7 +219,7 @@ pub fn historical_tools_are_context_and_current_tools_recheck_live_authority_tes
   |> should.equal(
     Ok([
       model.AssistantMessage(new_turn),
-      model.ToolResultMessage("note", "\"current note\""),
+      model.ToolResultMessage("note", "current note"),
       assistant("{\"text\":\"done\"}"),
     ]),
   )

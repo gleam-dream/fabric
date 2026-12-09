@@ -84,7 +84,9 @@ import fabric/run.{
   type ApprovalRef, type DefinitionId, type HostFailure, type Outcome,
   type Status, type TokenUsage, ActionId, ActionRecord,
 }
+import gleam/dynamic/decode
 import gleam/int
+import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -2261,9 +2263,8 @@ fn tokens_used(usage: TokenUsage) -> Int {
 /// The content the model sees for a settled action.
 pub fn model_content(action_state: ActionState) -> Result(String, Nil) {
   case action_state {
-    run.Succeeded(content)
-    | run.ToolFailed(content)
-    | run.Reconciled(content) -> Ok(content)
+    run.Succeeded(content) | run.Reconciled(content) -> Ok(as_text(content))
+    run.ToolFailed(content) -> Ok(content)
     run.Denied(reason) -> Ok(invocation.error_detail_content("denied", reason))
     run.Rejected(reason) ->
       Ok(invocation.error_detail_content("rejected", reason))
@@ -2283,6 +2284,22 @@ pub fn model_content(action_state: ActionState) -> Result(String, Nil) {
     | run.Handover(_) -> Error(Nil)
   }
 }
+
+/// An output that encodes to a JSON string reaches the model as that
+/// string's text, not as a quoted literal; any other output as its JSON
+/// (ADR 0038). The action keeps the encoded JSON; the transcript, which is
+/// what the model receives, holds the text. An empty string is
+/// `empty_text`, since a provider may refuse an empty tool result.
+pub fn as_text(content: String) -> String {
+  case json.parse(content, decode.string) {
+    Ok("") -> empty_text
+    Ok(text) -> text
+    Error(_) -> content
+  }
+}
+
+/// What the model receives for a tool output that is an empty string.
+pub const empty_text = "(empty)"
 
 fn describe(limit: run.DelegationLimit) -> String {
   case limit {

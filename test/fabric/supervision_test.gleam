@@ -79,7 +79,7 @@ pub fn a_request_process_that_exits_leaves_its_run_intact_test() {
   |> should.equal(Ok(run.Working))
   probe.release(arrival)
   fabric.await(run, within: duration.milliseconds(5000))
-  |> should.equal(Ok(run.Finished(run.Completed("final: \"a\""))))
+  |> should.equal(Ok(run.Finished(run.Completed("final: a"))))
   probe.count(probe, "start:a") |> should.equal(1)
 }
 
@@ -117,7 +117,7 @@ pub fn a_restarted_store_leaves_its_runs_unattended_until_recovered_test() {
     fabric.await(run, within: duration.milliseconds(5000))
   let assert Ok(_) = fabric.reconcile(run, uncertain.reference, "\"a\"")
   fabric.await(run, within: duration.milliseconds(5000))
-  |> should.equal(Ok(run.Finished(run.Completed("final: \"a\""))))
+  |> should.equal(Ok(run.Finished(run.Completed("final: a"))))
   probe.count(probe, "start:a") |> should.equal(1)
 
   // The restarted subtree runs new runners.
@@ -132,7 +132,7 @@ pub fn a_restarted_store_leaves_its_runs_unattended_until_recovered_test() {
     )
   probe.release(probe.arrival(probe))
   fabric.await(next, within: duration.milliseconds(5000))
-  |> should.equal(Ok(run.Finished(run.Completed("final: \"a\""))))
+  |> should.equal(Ok(run.Finished(run.Completed("final: a"))))
   restart.remove_dir(dir)
 }
 
@@ -255,5 +255,5 @@ pub fn two_store_values_of_one_name_share_the_runners_test() {
   let assert Ok(_) = restart.runner(requests, fabric.id(run))
   probe.release(running)
   fabric.await(run, within: duration.milliseconds(5000))
-  |> should.equal(Ok(run.Finished(run.Completed("final: \"a\""))))
+  |> should.equal(Ok(run.Finished(run.Completed("final: a"))))
 }

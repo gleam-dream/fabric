@@ -141,7 +141,7 @@ pub fn recovering_a_sub_agent_by_its_id_is_refused_and_names_its_root_test() {
 
   let assert Ok(root) = fabric.recover(store, parent, Nil, root_id)
   fabric.await(root, within: duration.milliseconds(5000))
-  |> should.equal(Ok(run.Finished(run.Completed("\"found\""))))
+  |> should.equal(Ok(run.Finished(run.Completed("found"))))
   probe.count(calls, "child") |> should.equal(2)
   probe.count(calls, "parent") |> should.equal(2)
   restart.remove_dir(dir)
@@ -224,7 +224,7 @@ fn refuse_then_recover_the_root(
 
   let assert Ok(root) = fabric.recover(node, parent, Nil, root_id)
   fabric.await(root, within: duration.milliseconds(5000))
-  |> should.equal(Ok(run.Finished(run.Completed("\"found\""))))
+  |> should.equal(Ok(run.Finished(run.Completed("found"))))
   let assert Ok(snapshot) = fabric.snapshot(root)
   let assert [delegated] = snapshot.actions
   delegated.child |> should.equal(option.Some(child_id))

@@ -74,7 +74,7 @@ pub fn a_crashed_replayable_body_is_started_again_test() {
   let probe = probe.new()
   let handle = run(desk(flaky_read(probe, 2) |> tool.with_replay(3)))
   fabric.await(handle, within: duration.seconds(5))
-  |> should.equal(Ok(run.Finished(run.Completed("final: \"value\""))))
+  |> should.equal(Ok(run.Finished(run.Completed("final: value"))))
   probe.count(probe, "read") |> should.equal(3)
   replays(handle) |> should.equal([2])
 }
@@ -128,7 +128,7 @@ pub fn a_timed_out_replayable_body_is_started_again_test() {
   let handle = run(desk(slow_then_fast))
   let _held = probe.arrival(probe)
   fabric.await(handle, within: duration.seconds(5))
-  |> should.equal(Ok(run.Finished(run.Completed("final: \"value\""))))
+  |> should.equal(Ok(run.Finished(run.Completed("final: value"))))
   replays(handle) |> should.equal([1])
 }
 
@@ -200,7 +200,7 @@ pub fn a_replayable_body_is_replayed_after_a_lost_runner_test() {
   let assert Ok(recovered) =
     fabric.recover(support.directory(dir), reader, Nil, fabric.id(handle))
   fabric.await(recovered, within: duration.seconds(5))
-  |> should.equal(Ok(run.Finished(run.Completed("final: \"value\""))))
+  |> should.equal(Ok(run.Finished(run.Completed("final: value"))))
   probe.count(probe, "read") |> should.equal(2)
   replays(recovered) |> should.equal([1])
   restart.remove_dir(dir)

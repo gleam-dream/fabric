@@ -717,7 +717,7 @@ pub fn recovering_the_parent_recovers_its_child_test() {
     )
   fabric.await(run, within: duration.milliseconds(5000))
   |> should.equal(
-    Ok(run.Finished(run.Completed("final: {\"summary\":\"found \\\"s\\\"\"}"))),
+    Ok(run.Finished(run.Completed("final: {\"summary\":\"found s\"}"))),
   )
   probe.count(probe, "start:s") |> should.equal(1)
   restart.remove_dir(dir)
@@ -752,7 +752,7 @@ pub fn a_child_effect_is_reconciled_through_the_parent_test() {
   let assert Ok(_) = fabric.reconcile(run, uncertain.reference, "\"s\"")
   fabric.await(run, within: duration.milliseconds(5000))
   |> should.equal(
-    Ok(run.Finished(run.Completed("final: {\"summary\":\"found \\\"s\\\"\"}"))),
+    Ok(run.Finished(run.Completed("final: {\"summary\":\"found s\"}"))),
   )
   probe.count(probe, "start:s") |> should.equal(1)
   restart.remove_dir(dir)

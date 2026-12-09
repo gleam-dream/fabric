@@ -29,7 +29,6 @@ import fabric/sweeper
 import fabric/telemetry as o
 import fabric/tool
 import gleam/erlang/process
-import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
@@ -793,7 +792,7 @@ pub fn a_follow_on_run_continues_from_the_handover_history_test() {
     tool.reconciliation(refund_definition(), Ok("refunded 60.00"))
   let assert Ok(history) = fabric.handover_history(snapshot, result: decided)
   let assert Ok(model.ToolResultMessage("c2", content)) = list.last(history)
-  content |> should.equal(json.to_string(json.string("refunded 60.00")))
+  content |> should.equal("refunded 60.00")
   let assert Ok(follow) = input.new(history, "Tell Ana what was decided.")
   let assert Ok(next) =
     fabric.start_with_input(
@@ -968,8 +967,7 @@ pub fn a_directory_store_reads_a_handover_back_after_a_restart_test() {
   let assert Ok(read) = fabric.snapshot(opened)
   read |> should.equal(written)
   let assert Ok(history) = fabric.handover_history(read, result: "\"decided\"")
-  let assert Ok(model.ToolResultMessage("c2", "\"decided\"")) =
-    list.last(history)
+  let assert Ok(model.ToolResultMessage("c2", "decided")) = list.last(history)
   probe.count(calls, "model") |> should.equal(2)
   let assert Ok(Nil) = store.stop(second)
   restart.remove_dir(dir)
@@ -1109,7 +1107,7 @@ pub fn the_handover_history_answers_every_call_of_the_reply_test() {
   |> should.equal([
     model.ToolResultMessage("u", "{\"error\":\"unknown_tool\"}"),
     model.ToolResultMessage("a", not_started),
-    model.ToolResultMessage("c", "\"60\""),
+    model.ToolResultMessage("c", "60"),
     model.ToolResultMessage("d", not_started),
   ])
   let assert Ok(_) = input.new(history, "Finance decided.")
@@ -1201,7 +1199,7 @@ pub fn a_follow_on_continues_from_the_decision_without_a_prompt_test() {
   let assert Ok(messages) = process.receive(seen, 1000)
   messages |> should.equal(history)
   let assert Ok(model.ToolResultMessage("c2", last)) = list.last(messages)
-  last |> should.equal(decided)
+  last |> should.equal("refunded 60.00")
 
   // The record: the history is the original input, the answer the only
   // generated message, and the transcript survives the history codec.

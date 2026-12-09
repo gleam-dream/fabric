@@ -151,9 +151,7 @@ pub fn restart_keeps_results_and_takes_over_running_and_queued_tools_test() {
       "\"a\"",
     )
   fabric.await(run, within: duration.milliseconds(5000))
-  |> should.equal(
-    Ok(run.Finished(run.Completed("final: \"c\" | \"a\" | \"b\""))),
-  )
+  |> should.equal(Ok(run.Finished(run.Completed("final: c | a | b"))))
   probe.entries(probe)
   |> list.filter(fn(entry) { entry != "end:c" && entry != "end:b" })
   |> should.equal(["start:c", "start:a", "start:b"])
@@ -554,7 +552,7 @@ pub fn a_killed_runner_is_reported_and_its_run_recovered_test() {
       "\"a\"",
     )
   fabric.await(run, within: duration.milliseconds(5000))
-  |> should.equal(Ok(run.Finished(run.Completed("final: \"a\""))))
+  |> should.equal(Ok(run.Finished(run.Completed("final: a"))))
   probe.count(probe, "start:a") |> should.equal(1)
 }
 
@@ -626,7 +624,7 @@ pub fn an_await_longer_than_a_timer_returns_the_outcome_test() {
     probe.release(arrival)
   })
   fabric.await(run, within: duration.milliseconds(4_294_967_296))
-  |> should.equal(Ok(run.Finished(run.Completed("final: \"a\""))))
+  |> should.equal(Ok(run.Finished(run.Completed("final: a"))))
 }
 
 /// Waits until `awaiter` is blocked in `fabric`'s own receive.
@@ -714,7 +712,7 @@ pub fn a_second_store_checks_commands_before_reporting_an_unknown_owner_test() {
     )
   probe.release(probe.arrival(probe))
   fabric.await(run_b, within: duration.milliseconds(5000))
-  |> should.equal(Ok(run.Finished(run.Completed("final: \"p\" | \"q\""))))
+  |> should.equal(Ok(run.Finished(run.Completed("final: p | q"))))
   probe.count(probe, "start:p") |> should.equal(1)
   restart.remove_dir(dir)
 }
@@ -749,7 +747,7 @@ pub fn opening_a_live_run_through_another_store_leaves_it_running_test() {
 
   probe.release(running)
   fabric.await(run_a, within: duration.milliseconds(5000))
-  |> should.equal(Ok(run.Finished(run.Completed("final: \"a\""))))
+  |> should.equal(Ok(run.Finished(run.Completed("final: a"))))
   states(run_b) |> should.equal([run.Succeeded("\"a\"")])
   probe.count(probe, "start:a") |> should.equal(1)
   restart.remove_dir(dir)
@@ -786,7 +784,7 @@ pub fn a_family_that_moved_on_since_it_read_unattended_is_read_again_test() {
     fabric.await(run_a, within: duration.milliseconds(5000))
   let assert Ok(again) = family.settle(b, first, 3)
   family.status(again)
-  |> should.equal(run.Finished(run.Completed("final: \"a\"")))
+  |> should.equal(run.Finished(run.Completed("final: a")))
   restart.remove_dir(dir)
 }
 
@@ -1011,7 +1009,7 @@ pub fn a_start_the_backend_stored_despite_reporting_it_taken_runs_test() {
     )
   probe.release(probe.arrival(probe))
   fabric.await(run, within: duration.milliseconds(5000))
-  |> should.equal(Ok(run.Finished(run.Completed("final: \"a\""))))
+  |> should.equal(Ok(run.Finished(run.Completed("final: a"))))
 }
 
 @external(erlang, "fabric_copy_ffi", "counter")

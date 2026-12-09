@@ -482,9 +482,11 @@ pub type HandoverHistoryError {
 /// call order. The handed-over call (or, for a parent whose sub-agent
 /// handed over, its delegation) gets `result`: what the other system
 /// decided, as the tool's content, which `tool.reconciliation` encodes
-/// with the tool's output codec. A call with a recorded result gets that
-/// result, a refused call its refusal as the model would have seen it, and
-/// a call withdrawn by the handover an error that says it never ran.
+/// with the tool's output codec. Every result is as the model sees it: a
+/// result that encodes a JSON string is its text (ADR 0038), here as in the
+/// transcript. A call with a recorded result gets that result, a refused
+/// call its refusal as the model would have seen it, and a call withdrawn
+/// by the handover an error that says it never ran.
 ///
 /// Prefer a fresh follow-on run to this history: start it under a run id
 /// of its own with input built from the world as it is when the decision
@@ -528,7 +530,7 @@ pub fn handover_history(
   use results <- result.map(
     list.try_map(batch, fn(action) {
       case action.state {
-        run.Handover(_) -> Ok(content)
+        run.Handover(_) -> Ok(controller.as_text(content))
         run.NotStarted ->
           Ok(invocation.error_detail_content(
             "not_started",

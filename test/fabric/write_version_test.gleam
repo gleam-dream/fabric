@@ -95,7 +95,7 @@ pub fn configured_writes_remain_readable_by_the_version_2_decoder_test() {
   writes(memory.backend, fabric.id(started), 2)
   probe.release(running)
   fabric.await(started, within: duration.milliseconds(5000))
-  |> should.equal(Ok(run.Finished(run.Completed("final: \"work\""))))
+  |> should.equal(Ok(run.Finished(run.Completed("final: work"))))
   writes(memory.backend, fabric.id(started), 2)
 }
 
@@ -132,7 +132,7 @@ pub fn the_write_target_does_not_restrict_what_can_be_read_test() {
       let running = probe.arrival(body)
       probe.release(running)
       fabric.await(opened, within: duration.milliseconds(5000))
-      |> should.equal(Ok(run.Finished(run.Completed("final: \"work\""))))
+      |> should.equal(Ok(run.Finished(run.Completed("final: work"))))
       writes(memory.backend, fabric.id(opened), versions.1)
     },
   )
@@ -235,7 +235,7 @@ pub fn a_drained_run_keeps_version_2_through_handoff_and_recovery_test() {
   let assert Ok(recovered) =
     fabric.recover(runs, agent, Nil, fabric.id(started))
   fabric.await(recovered, within: duration.milliseconds(5000))
-  |> should.equal(Ok(run.Finished(run.Completed("final: \"work\""))))
+  |> should.equal(Ok(run.Finished(run.Completed("final: work"))))
   writes(memory.backend, fabric.id(recovered), 2)
   probe.count(body, "start:work") |> should.equal(1)
   restart.stop(app)
@@ -281,7 +281,7 @@ pub fn automatic_crash_recovery_and_reconciliation_keep_version_2_test() {
   writes(memory.backend, fabric.id(opened), 2)
   let assert Ok(_) = fabric.reconcile(opened, uncertain.reference, "\"work\"")
   fabric.await(opened, within: duration.milliseconds(5000))
-  |> should.equal(Ok(run.Finished(run.Completed("final: \"work\""))))
+  |> should.equal(Ok(run.Finished(run.Completed("final: work"))))
   writes(memory.backend, fabric.id(opened), 2)
   probe.count(body, "start:work") |> should.equal(1)
   process.unlink(sweeper_pid)

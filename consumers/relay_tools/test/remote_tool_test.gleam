@@ -312,7 +312,7 @@ pub fn listed_tools_are_mounted_and_validate_their_arguments_test() {
   )
   // A content-only result reads as its text.
   let #(_, status) = run_once(tools, inventory, "notes", "{\"sku\":\"AB-1\"}")
-  status |> should.equal(run.Finished(run.Completed("\"notes for AB-1\"")))
+  status |> should.equal(run.Finished(run.Completed("notes for AB-1")))
   // Arguments outside the advertised schema never reach the server.
   let #(_, status) = run_once(tools, inventory, "lookup", "{\"code\":1}")
   let assert run.Finished(run.Completed(seen_by_model)) = status
