@@ -233,3 +233,20 @@ pub type Model =
 pub fn new(call: fn(Request) -> Result(Reply, ModelError)) -> Model {
   model_port.new(call)
 }
+
+/// Runs a model's function on `request` in the caller's process. Build one
+/// model around another with `new` and `call`, to change the request it
+/// sends, observe its replies or route between models:
+///
+/// ```gleam
+/// model.new(fn(request) {
+///   model.call(inner, model.Request(..request, system: Some("Be brief.")))
+/// })
+/// ```
+///
+/// Inside a run, the wrapper's own work is part of the attempt: the model
+/// timeout covers it and a crash in it is the attempt's crash. A call made
+/// outside a run has none of the runner's bounds.
+pub fn call(model: Model, request: Request) -> Result(Reply, ModelError) {
+  model_port.call(model, request)
+}
