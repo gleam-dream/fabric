@@ -133,7 +133,9 @@ nix develop -c dev/bench-live --record --gap-ms 4000
 `bench/test/cassettes/<task>.json` only when the run's answer passes the task's
 check; a failed run leaves the cassette as it was. HTTP Gun's redaction drops
 credential headers and query parameters such as `key`, and replaces request
-fields with credential-like names; responses are stored as received. The
+fields with credential-like names; the bench's requests carry none (the `lua`
+tool's input is `source`, not `code`), so a replay compares every request
+body whole, the model's Lua included. Responses are stored as received. The
 script refuses a cassette that names a credential header or holds the key's
 value, which it compares without printing it. A change to the requests Fabric
 sends fails the replay tests until the cassettes are recorded again. `nix develop -c sh -c 'cd bench && gleam run'` runs the
@@ -164,8 +166,8 @@ run per task with `bench/` itself, on the same model and window; these runs are
 the cassettes the replay tests use. They were recorded again the same day
 after the status line became a message of its own after the view, Fabric's
 elisions began to persist and view edits began to be settled without a task;
-the sales cassette was recorded once more after the `lua` tool's description
-changed.
+the sales cassette was recorded once more after the `lua` tool's input field
+was renamed from `code`, which the redaction had replaced, to `source`.
 Raw data:
 [`bench/results/2026-12-09-gemini-4-neon-recording.jsonl`](../bench/results/2026-12-09-gemini-4-neon-recording.jsonl).
 
@@ -174,7 +176,7 @@ Raw data:
 | lookup | yes     |     2 |        1,845 |           340 |             704 |         83 |
 | ledger | yes     |     6 |      102,012 |         8,890 |          13,021 |     47,634 |
 | logs   | yes     |     7 |      154,832 |        13,067 |          16,199 |     46,524 |
-| sales  | yes     |     3 |        4,793 |           934 |           1,358 |        639 |
+| sales  | yes     |     2 |        2,732 |           703 |           1,273 |        563 |
 
 One round per task: these runs confirm that the ported benchmark reproduces
 the prototype's view results, and that Gemini accepts the status line as a

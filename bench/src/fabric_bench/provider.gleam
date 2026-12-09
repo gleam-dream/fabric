@@ -4,9 +4,11 @@
 //// A recording client removes the credential headers (`x-goog-api-key`,
 //// `authorization`, `x-api-key` among them) and replaces credential query
 //// parameters such as `key`, so a cassette holds no key. HTTP Gun's
-//// redaction also replaces request body fields with credential-like names,
-//// such as a tool argument named `code`; a playback client redacts the
-//// live request the same way before comparing, so replay still matches.
+//// redaction also replaces request body fields with credential-like names;
+//// a playback client redacts the live request the same way before
+//// comparing, so replay still matches. The bench's requests carry no such
+//// field (the `lua` tool's input is `source`), so a replay compares every
+//// request body whole, the model's Lua included.
 //// Response bodies are stored as received (`request_fields_only`): a
 //// model's reply is never altered, so a replay hands the run exactly what
 //// the provider sent. Replay answers from the cassette with a playback

@@ -109,7 +109,7 @@ fn sales(step: Step) {
           id: turn_id(step, "l"),
           name: "lua",
           arguments_json: json.to_string(
-            json.object([#("code", json.string(lua_totals))]),
+            json.object([#("source", json.string(lua_totals))]),
           ),
         ),
       ])
