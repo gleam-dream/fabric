@@ -21,14 +21,20 @@ complete; the model receives a view derived from it.
 - **Typed edits, recorded as actions.** The model edits through a fixed set
   of view tools (elide, condense, recall, note), not by rewriting the
   transcript. Each edit is an action in the record, and the view is the
-  record with the edits applied. Recovery recomputes the view and needs no
+  record with the edits applied. An allowed edit is settled by the
+  controller in the step that admits it and never runs a task, so an edit
+  is never uncertain; it still passes the policy and costs the model turn
+  that made it. Recovery recomputes the view and needs no
   state of its own. Rejected: submitting a whole replacement transcript,
   because without a shell the model would write out the whole view to change
   part of it, and every malformed submission would need validation and
   revert; and compaction by the application alone, the preset the paper
   measured as more expensive.
 - **Exchanges and the results inside them.** A condensation spans whole
-  exchanges; an elision empties one exchange or one result inside it. Every
+  exchanges and removes them from the view; its summary is the condense
+  call's own result, `[x1–x3 condensed] summary`, so the view never gains
+  a message that neither the model nor the record made. An elision empties
+  one exchange or one result inside it. Every
   view keeps calls paired with results by construction, which the three
   supported providers require. Rejected: editing any single message, which
   admits views a provider refuses.
@@ -52,13 +58,20 @@ complete; the model receives a view derived from it.
   run's own prompt stays protected.
 - **Overflow is elided and explained.** When the newest results would exceed
   the window, Fabric elides them with a stub that says so, and the model may
-  recall them after freeing space. Fabric becomes a second author of edits,
-  so every edit records its author. When eliding the newest results is not
+  recall them after freeing space. Fabric becomes a second author of edits:
+  its elisions are recorded with the turn and persist like the model's, so
+  a result does not reappear in place, breaking the cached prefix, once the
+  model frees space. A result whose stub is no smaller than it is never
+  elided. Rejected: recomputing overflow on every turn, which restores
+  content in place as soon as there is room. When eliding the newest results is not
   enough, the run fails as when a provider rejects an oversized request,
   `Failed(ModelFailed)` of kind `Rejected`, without calling the model.
 - **A pushed status line, formatted by the application.** Every request ends
   with facts about the run's standing, derived from the record and never
-  recorded. The application formats it, because what a model should see (dollar
+  recorded. The line is a user message of its own after the view, so every
+  message of the view, the newest result included, is the same in the next
+  request and stays in the cached prefix. Rejected: appending the line to
+  the last message, which changes that message on the next request. The application formats it, because what a model should see (dollar
   cost, a cap) is the application's decision; the default prints the facts
   the paper measured. The paper found runtime instructions harmful, so the
   default carries none, and an application that adds them owns that choice.
@@ -70,5 +83,10 @@ complete; the model receives a view derived from it.
 - Usage gains cache read and cache write counts, in llm_wire and Fabric, so
   the status line can report cached tokens; an unreported count stays absent.
 - The agent declares the model's window, which overflow elision and the
-  status line both need.
+  status line both need. The window bounds the input Fabric sends and
+  reserves nothing for the reply or the status line; the application sets
+  it below the provider's limit by its output cap.
+- Every request of an agent with a view ends with a user message. Anthropic
+  and OpenAI accept it after tool results; on Gemini it is a user turn of
+  its own after the function responses.
 - The record format gains view edits and their authors.

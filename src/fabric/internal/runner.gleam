@@ -54,6 +54,7 @@ import fabric/policy
 import fabric/run.{type ActionId}
 import fabric/store/backend
 import fabric/tool
+import fabric/view
 import gleam/dict.{type Dict}
 import gleam/erlang/process.{type Pid, type Subject}
 import gleam/int
@@ -126,6 +127,7 @@ fn setup(
       answer_attempts: admitted.answer_attempts,
       child_ids: store.child_ids(store),
       handovers: store.supports_handover(store),
+      view: admitted.view,
     ),
     model: admitted.model,
     max_concurrency: admitted.max_concurrency,
@@ -1456,7 +1458,7 @@ fn perform(
       | controller.StartChild(..)
       if runner.draining
     -> runner
-    controller.CallModel(turn, request) -> {
+    controller.CallModel(turn, request, status) -> {
       let self = runner.self
       let model = runner.setup.model
       let runs = runner.setup.store
@@ -1476,6 +1478,8 @@ fn perform(
           int.clamp(runner.provider_delay, 0, max_provider_delay),
         )
       let model_timeout = runner.setup.model_timeout
+      let format =
+        option.map(runner.setup.env.view, fn(setting) { setting.status_line })
       let issue = claim.new()
       // Linked: the task dies with the runner, and the runner (trapping
       // exits) learns of a task that dies without answering. A retry waits
@@ -1507,7 +1511,12 @@ fn perform(
                     False -> process.send(self, live.Apply(controller.Cancel))
                     True -> {
                       let started = monotonic_ms()
-                      let result = call_model(model, request, model_timeout)
+                      let result =
+                        call_model(
+                          model,
+                          fn() { with_status_line(request, format, status) },
+                          model_timeout,
+                        )
                       let took = duration.milliseconds(monotonic_ms() - started)
                       process.send(self, live.ModelDone(turn, result, took))
                     }
@@ -2493,7 +2502,7 @@ fn monotonic_ms() -> Int
 /// is a retryable failure; a crash is a non-retryable one.
 fn call_model(
   model: Model,
-  request: model.Request,
+  request: fn() -> model.Request,
   timeout: Option(Int),
 ) -> Result(model.Reply, model.ModelError) {
   let crashed = fn(crash) {
@@ -2501,12 +2510,12 @@ fn call_model(
   }
   case timeout {
     None ->
-      case executor.rescue(fn() { model_port.call(model, request) }) {
+      case executor.rescue(fn() { model_port.call(model, request()) }) {
         Ok(result) -> result
         Error(crash) -> crashed(crash)
       }
     Some(ms) ->
-      case bounded.call(ms, fn() { model_port.call(model, request) }) {
+      case bounded.call(ms, fn() { model_port.call(model, request()) }) {
         Ok(result) -> result
         Error(bounded.Crashed(crash)) -> crashed(crash)
         Error(bounded.TimedOut) ->
@@ -2517,6 +2526,31 @@ fn call_model(
               <> " ms (agent.with_model_timeout)",
           ))
       }
+  }
+}
+
+/// `request` with the status line `format` makes of `status` appended as a
+/// user message of its own after the last message, so that no message the
+/// view holds changes and the cached prefix covers every one of them. A
+/// formatter that prints nothing appends nothing. It runs in the model
+/// call's task, so a formatter that crashes fails the call as a crashing
+/// model does.
+fn with_status_line(
+  request: model.Request,
+  format: Option(fn(view.Meter) -> String),
+  status: Option(view.Meter),
+) -> model.Request {
+  case format, status {
+    Some(format), Some(meter) ->
+      case format(meter) {
+        "" -> request
+        line ->
+          model.Request(
+            ..request,
+            messages: list.append(request.messages, [model.UserMessage(line)]),
+          )
+      }
+    _, _ -> request
   }
 }
 

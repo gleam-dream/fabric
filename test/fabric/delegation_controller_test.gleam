@@ -56,6 +56,7 @@ fn env() -> controller.Env(Nil) {
     answer_attempts: 1,
     child_ids: controller.DerivedChildIds,
     handovers: True,
+    view: None,
   )
 }
 
@@ -166,7 +167,7 @@ pub fn a_child_end_is_mapped_by_the_delegation_test() {
     )
   action(state, "a").state |> should.equal(run.Succeeded("\"because\""))
   action(state, "a").child |> should.equal(Some(support.id(child("a"))))
-  let assert [CallModel(2, _)] = effects
+  let assert [CallModel(2, _, _)] = effects
 }
 
 /// A completed answer the child's codec does not read, an invalid answer,
@@ -288,7 +289,7 @@ pub fn cancelling_a_stopping_run_cancels_its_children_again_test() {
 
 /// The tools offered to the model with `limits` at `depth`.
 fn offered(max_children: Int, max_depth: Int, depth: Int) -> List(String) {
-  let assert #(_, [CallModel(_, request)]) =
+  let assert #(_, [CallModel(_, request, _)]) =
     controller.start(
       env(),
       "run-p",

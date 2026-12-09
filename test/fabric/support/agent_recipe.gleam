@@ -219,6 +219,7 @@ fn env(
     answer_attempts: 1,
     child_ids: controller.DerivedChildIds,
     handovers: True,
+    view: None,
   )
 }
 

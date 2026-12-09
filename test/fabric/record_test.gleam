@@ -134,6 +134,7 @@ fn base() -> State {
     correlation: correlation.from_key("run-01-3"),
     root: "run-01",
     root_exact: True,
+    view_elided: [],
   )
 }
 
@@ -200,6 +201,22 @@ pub fn every_record_shape_survives_a_round_trip_test() {
   list.each(states, fn(state) {
     record.decode(record.encode(state)) |> should.equal(Ok(state))
   })
+}
+
+/// Fabric's view elisions are stored in every writer version once there is
+/// one, and a record without the key reads as having none.
+pub fn view_elisions_are_an_optional_key_test() {
+  let state = controller.State(..base(), view_elided: ["x1.1", "x3.2"])
+  let encoded = record.encode(state)
+  let key = ",\"view_elided\":[\"x1.1\",\"x3.2\"]"
+  string.contains(encoded, key) |> should.be_true
+  list.each([record.V2, record.V8, record.V10], fn(writer) {
+    let assert Ok(written) = record.encode_as(state, writer)
+    record.decode(written) |> should.equal(Ok(state))
+  })
+  record.decode(string.replace(encoded, key, ""))
+  |> should.equal(Ok(base()))
+  string.contains(record.encode(base()), "view_elided") |> should.be_false
 }
 
 /// A recalled action stores the id of the action it was recalled from, in
@@ -414,6 +431,7 @@ pub fn a_version_1_record_is_read_as_a_root_run_without_sub_agents_test() {
       correlation: correlation.from_key("run-old"),
       root: "run-old",
       root_exact: True,
+      view_elided: [],
     )
   record.decode(version_1) |> should.equal(Ok(expected))
   // It is written back in the current version.

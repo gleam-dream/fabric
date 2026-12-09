@@ -282,6 +282,7 @@ fn cancel(
           correlation:,
           root:,
           root_exact:,
+          view_elided: [],
         )
       use encoded <- result.try(
         store_core.encode(runtime.store, tombstone)

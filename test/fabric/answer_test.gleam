@@ -53,6 +53,7 @@ fn env(desk: Desk) -> controller.Env(Desk) {
     answer_attempts: 1,
     child_ids: controller.DerivedChildIds,
     handovers: True,
+    view: None,
   )
 }
 
@@ -189,7 +190,7 @@ pub fn an_approval_queues_the_action_and_records_the_reviewer_test() {
 
 pub fn a_rejection_is_visible_to_the_model_and_nothing_runs_test() {
   let #(state, pending) = suspended()
-  let assert Ok(#(state, [CallModel(2, request)])) =
+  let assert Ok(#(state, [CallModel(2, request, _)])) =
     answer(env(desk()), state, pending.reference, run.Reject("too risky"))
   transfer_record(state).state |> should.equal(run.Rejected("too risky"))
   let assert [_, _, ToolResultMessage("t", rejected), ToolResultMessage("w", _)] =
@@ -200,7 +201,7 @@ pub fn a_rejection_is_visible_to_the_model_and_nothing_runs_test() {
 pub fn a_current_denial_wins_over_an_approval_test() {
   let #(state, pending) = suspended()
   let now = Desk(..desk(), frozen: True)
-  let assert Ok(#(state, [CallModel(2, _)])) =
+  let assert Ok(#(state, [CallModel(2, _, _)])) =
     answer(env(now), state, pending.reference, run.Approve)
   let record = transfer_record(state)
   record.state |> should.equal(run.Denied("account frozen"))
@@ -315,7 +316,7 @@ pub fn repeated_and_late_answers_are_refused_test() {
   // action is history now.
   let #(later, _) =
     step(env, approved, controller.ToolStarting(ActionId(1, "t")))
-  let assert #(later, [CallModel(2, _)]) =
+  let assert #(later, [CallModel(2, _, _)]) =
     step(
       env,
       later,
@@ -410,7 +411,7 @@ pub fn recovery_issues_a_lost_model_call_again_against_the_budget_test() {
       None,
       0,
     )
-  let assert #(state, [CallModel(2, _)]) = controller.recover(env, state)
+  let assert #(state, [CallModel(2, _, _)]) = controller.recover(env, state)
   controller.snapshot(state).turns_used |> should.equal(2)
   let assert #(state, []) = controller.recover(env, state)
   controller.status(state)

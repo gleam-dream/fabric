@@ -129,6 +129,12 @@
 //// provider delay as `"retry_after_ms"`; one stored without a kind reads
 //// as `other` (`overloaded` when it was retryable).
 ////
+//// Fabric's elisions from the view of an agent with a view
+//// (`agent.with_view`) are stored as `"view_elided"`, a list of result
+//// handles, in any version, once there is one. A reader that ignores the
+//// key loses only those elisions: the results reappear in the view unless
+//// the window forces them out again.
+////
 //// The `stopping` phase records `tools_stopped`, whether the executor
 //// confirmed that no tool task runs. A record without it reads as not yet
 //// confirmed, which refuses late settlements until recovery completes the
@@ -465,6 +471,13 @@ fn encode_version(state: State, version: Int, phase: Phase) -> String {
   let fields = case state.root == state.run || !state.root_exact {
     True -> fields
     False -> list.append(fields, [#("root", json.string(state.root))])
+  }
+  // Fabric's view elisions, only when there are some, keeping the bytes of
+  // every other record.
+  let fields = case state.view_elided {
+    [] -> fields
+    elided ->
+      list.append(fields, [#("view_elided", json.array(elided, json.string))])
   }
   // Written in every record: its absence is how a reader learns that a
   // release that kept no replies wrote the record last.
@@ -1309,6 +1322,11 @@ fn state_decoder(found: Int) -> Decoder(State) {
     None, 0 -> run.EveryReply([])
     None, _ -> run.RepliesMissing([])
   }
+  use view_elided <- decode.optional_field(
+    "view_elided",
+    [],
+    decode.list(decode.string),
+  )
   decode.success(State(
     run:,
     agent:,
@@ -1328,6 +1346,7 @@ fn state_decoder(found: Int) -> Decoder(State) {
     correlation:,
     root:,
     root_exact:,
+    view_elided:,
   ))
 }
 

@@ -99,12 +99,14 @@ import fabric/internal/checked_agent.{type Admitted, Admitted}
 import fabric/internal/limit as bounds
 import fabric/internal/registry
 import fabric/internal/tool as core_tool
+import fabric/internal/view as view_core
 import fabric/model.{type Model}
 import fabric/policy.{type Policy}
 import fabric/run.{
   type DefinitionId, type Timeout, After, DefinitionId, Infinity,
 }
 import fabric/tool.{type Tool}
+import fabric/view
 import gleam/dict
 import gleam/int
 import gleam/list
@@ -141,6 +143,9 @@ pub opaque type Spec(context, answer) {
     approval_expiry: Timeout,
     family_budget: Option(budget.Limits),
     approvers: Option(answerer.Answerer),
+    /// The model's window, in tokens, for a model-managed view.
+    view_window: Option(Int),
+    status_line: Option(fn(view.Meter) -> String),
   )
 }
 
@@ -158,6 +163,9 @@ pub type ConfigError {
   ToolSchemaUnavailable(String)
   /// The answer codec (`with_answer`) has no JSON Schema to give the model.
   AnswerSchemaUnavailable
+  /// A status line (`with_status_line`) is set without a view
+  /// (`with_view`): the status line is part of the view.
+  StatusLineWithoutView
   /// The name is empty or the version is not positive.
   InvalidIdentity(name: String, version: Int)
   /// A bound is outside `minimum..maximum` (both included). Durations are
@@ -208,6 +216,8 @@ pub type Limit {
   ReplayAttempts
   /// `with_answer_attempts`, at most 100.
   AnswerAttempts
+  /// `with_view`'s window, in tokens.
+  ViewWindow
 }
 
 const max_children_limit = 999
@@ -258,6 +268,8 @@ pub fn new(
     approval_expiry: After(duration.hours(7 * 24)),
     family_budget: None,
     approvers: None,
+    view_window: None,
+    status_line: None,
   )
 }
 
@@ -494,6 +506,8 @@ pub fn with_answer(
     approval_expiry: spec.approval_expiry,
     family_budget: spec.family_budget,
     approvers: spec.approvers,
+    view_window: spec.view_window,
+    status_line: spec.status_line,
   )
 }
 
@@ -517,6 +531,57 @@ pub fn with_answer_attempts(
   attempts: Int,
 ) -> Spec(context, answer) {
   Spec(..spec, answer_attempts: attempts)
+}
+
+/// Gives the model a view of its transcript that it manages, instead of the
+/// whole transcript, within a model window of `window` tokens (see
+/// `fabric/view`). The model is offered four view tools beside the agent's
+/// own (`view.elide_tool`, `view.condense_tool`, `view.recall_tool`,
+/// `view.note_tool`); a tool of the agent's own with one of those names is
+/// refused as `DuplicateToolName`. A view edit passes the policy like any
+/// tool call, so a policy that denies or asks approval for unknown tools
+/// does so for these too, and each reply that edits the view costs a model
+/// turn of `with_max_turns`. An allowed edit is settled at once and never
+/// runs a task. The record keeps every message whatever the view shows, and
+/// a recovered run derives the same view from it.
+///
+/// When the view would exceed `window`, Fabric elides the newest results,
+/// with a stub that says so, until it fits. Those elisions are recorded:
+/// a result Fabric elided stays elided until the model recalls it. When
+/// eliding every result is not enough, the run ends with
+/// `run.Failed(run.ModelFailed(error))` of kind `model.Rejected`, as when a
+/// provider refuses an oversized request, without calling the model.
+///
+/// `window` bounds the input Fabric sends: the system prompt, the tool
+/// declarations and the view. It reserves nothing for the reply or for the
+/// status line, so set it below the provider's context window by at least
+/// the output cap (`model.Request` `max_output_tokens`) and a status line.
+/// Sizes are estimates, a quarter of a token per byte, so leave headroom
+/// for that too.
+///
+/// Every request then ends with a status line (`with_status_line`,
+/// `view.default_status_line` otherwise). `build` refuses a window below 1
+/// (`InvalidLimit(ViewWindow, ..)`).
+pub fn with_view(
+  spec: Spec(context, answer),
+  window: Int,
+) -> Spec(context, answer) {
+  Spec(..spec, view_window: Some(window))
+}
+
+/// Formats the status line of each request of an agent with a view
+/// (`with_view`), from the run's `view.Meter`: a user message of its own
+/// after the view, so that every message before it stays the same from one
+/// request to the next. The line is never recorded and never enters the
+/// view. A formatter that returns
+/// `""` appends nothing. One that crashes fails the model call as a
+/// crashing model does (`model.Crashed`, not retried). `build` refuses a
+/// status line without a view (`StatusLineWithoutView`).
+pub fn with_status_line(
+  spec: Spec(context, answer),
+  format: fn(view.Meter) -> String,
+) -> Spec(context, answer) {
+  Spec(..spec, status_line: Some(format))
 }
 
 /// Lets the model delegate to a sub-agent: a call to `definition` (declared
@@ -610,6 +675,8 @@ pub fn describe_config_error(error: ConfigError) -> String {
       "the input codec of the tool " <> name <> " has no JSON Schema"
     AnswerSchemaUnavailable ->
       "the answer codec given to agent.with_answer has no JSON Schema"
+    StatusLineWithoutView ->
+      "agent.with_status_line needs a view: set agent.with_view"
     InvalidIdentity(name, version) ->
       "the agent identity "
       <> name
@@ -663,14 +730,19 @@ fn setter(limit: Limit) -> String {
     SettleWithin -> "tool.bind_settling's settle_within (ms)"
     ReplayAttempts -> "tool.with_replay"
     AnswerAttempts -> "agent.with_answer_attempts"
+    ViewWindow -> "agent.with_view"
   }
 }
 
 fn admit(
   spec: Spec(context, answer),
 ) -> Result(Admitted(context), List(ConfigError)) {
+  let tools = case spec.view_window {
+    Some(_) -> list.append(spec.tools, view_core.tools())
+    None -> spec.tools
+  }
   let registry =
-    registry.new(spec.tools)
+    registry.new(tools)
     |> result.map_error(list.map(_, tool_error))
   let ms = duration.to_milliseconds
   let timeout = fn(timeout) {
@@ -725,6 +797,7 @@ fn admit(
           max_answer_attempts,
         ),
         bounds.Bound(ApprovalExpiry, timeout(spec.approval_expiry), 1, largest),
+        bounds.Bound(ViewWindow, spec.view_window, 1, largest),
         ..bounds.family(
           spec.family_budget,
           work: FamilyWork,
@@ -737,6 +810,10 @@ fn admit(
   let #(answer_schema, problems) = case answers.schema(spec.answer) {
     Ok(schema) -> #(schema, problems)
     Error(Nil) -> #(None, [AnswerSchemaUnavailable, ..problems])
+  }
+  let problems = case spec.view_window, spec.status_line {
+    None, Some(_) -> [StatusLineWithoutView, ..problems]
+    _, _ -> problems
   }
   let problems = case spec.identity {
     DefinitionId(name, version) if name == "" || version < 1 -> [
@@ -771,6 +848,15 @@ fn admit(
         children: dict.from_list(spec.children),
         max_children: spec.max_children,
         max_depth: spec.max_depth,
+        view: option.map(spec.view_window, fn(window) {
+          view_core.Setting(
+            window:,
+            status_line: option.unwrap(
+              spec.status_line,
+              view.default_status_line,
+            ),
+          )
+        }),
       ))
     Ok(_), errors -> Error(errors)
     Error(tool_errors), errors -> Error(list.append(tool_errors, errors))

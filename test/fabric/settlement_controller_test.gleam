@@ -38,6 +38,7 @@ fn env() -> controller.Env(Nil) {
     answer_attempts: 1,
     child_ids: controller.DerivedChildIds,
     handovers: True,
+    view: None,
   )
 }
 
