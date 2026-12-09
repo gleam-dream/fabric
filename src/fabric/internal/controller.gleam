@@ -2287,13 +2287,19 @@ pub fn model_content(action_state: ActionState) -> Result(String, Nil) {
 
 /// An output that encodes to a JSON string reaches the model as that
 /// string's text, not as a quoted literal; any other output as its JSON
-/// (ADR 0038). The action keeps the encoded JSON.
-fn as_text(content: String) -> String {
+/// (ADR 0038). The action keeps the encoded JSON; the transcript, which is
+/// what the model receives, holds the text. An empty string is
+/// `empty_text`, since a provider may refuse an empty tool result.
+pub fn as_text(content: String) -> String {
   case json.parse(content, decode.string) {
+    Ok("") -> empty_text
     Ok(text) -> text
     Error(_) -> content
   }
 }
+
+/// What the model receives for a tool output that is an empty string.
+pub const empty_text = "(empty)"
 
 fn describe(limit: run.DelegationLimit) -> String {
   case limit {

@@ -141,7 +141,7 @@ pub fn each_follow_on_run_starts_under_the_id_retained_from_the_key_test() {
 pub fn a_short_wait_may_continue_the_handed_over_history_test() {
   let shown = handover.shown()
   shown.continued
-  |> should.equal(run.Finished(run.Completed("Refund: \"refunded 60.00\"")))
+  |> should.equal(run.Finished(run.Completed("Refund: refunded 60.00")))
 }
 
 /// What the model saw after asking to pay `to` with a desk that may pay
