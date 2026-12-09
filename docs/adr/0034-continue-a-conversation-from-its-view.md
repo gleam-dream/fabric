@@ -18,8 +18,9 @@ A follow-on run continues from the earlier run's final view.
   final view shows them, stubs, condensations and notes included. An agent
   without a view is unchanged.
 - The view may condense imported history as well as the run's own exchanges,
-  so the next run starts from the whole final view, which replaces the history
-  the application stored rather than being appended to it.
+  the earlier prompts and answers inside it included, so the next run starts
+  from the whole final view, which replaces the history the application stored
+  rather than being appended to it. The run's own prompt stays protected.
 - The history format gains the stubs and condensations of a view. Each names
   the run whose record holds what it stands for, so recall in a later run reads
   that record while the store retains it, and answers that the content is no

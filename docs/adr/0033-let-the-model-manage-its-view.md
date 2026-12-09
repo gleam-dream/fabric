@@ -44,14 +44,18 @@ complete; the model receives a view derived from it.
   model's text. Rejected for now: a pinned scratchpad, paid at full price on
   every turn; the workspace in the sandbox package supplies a store outside
   the view.
-- **Protected prompts.** The system prompt and the run's current prompt are
-  never edited; imported history and generated exchanges are. The task
-  statement is what a model must not lose track of.
+- **Protected prompts.** The system prompt and the user messages are never
+  edited: an elision names only results, and a condensation that would span
+  a user message is refused. Exchanges are edited, imported or generated.
+  The task statement is what a model must not lose track of. ADR 0034 lets a
+  condensation span the earlier prompts and answers of imported history; the
+  run's own prompt stays protected.
 - **Overflow is elided and explained.** When the newest results would exceed
   the window, Fabric elides them with a stub that says so, and the model may
   recall them after freeing space. Fabric becomes a second author of edits,
   so every edit records its author. When eliding the newest results is not
-  enough, the run ends exhausted as before.
+  enough, the run fails as when a provider rejects an oversized request,
+  `Failed(ModelFailed)` of kind `Rejected`, without calling the model.
 - **A pushed status line, formatted by the application.** Every request ends
   with facts about the run's standing, derived from the record and never
   recorded. The application formats it, because what a model should see (dollar
