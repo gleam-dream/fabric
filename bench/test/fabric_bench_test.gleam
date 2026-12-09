@@ -1,9 +1,11 @@
 import fabric_bench/arm.{type Arm, Code, CodeOnly, Compact, Full, View}
+import fabric_bench/price
 import fabric_bench/provider
 import fabric_bench/runner
 import fabric_bench/scripted
 import fabric_bench/task
 import gleam/list
+import gleam/option
 import gleam/string
 import gleeunit
 import http_gun
@@ -86,6 +88,28 @@ pub fn code_calls_the_reads_in_one_turn_on_every_task_test() {
       assert row.transcript < 1000
     })
   })
+}
+
+pub fn cached_input_costs_its_own_rate_test() {
+  let assert Ok(neon) = price.of("gemini-4-neon")
+  // 1M input, of which 600k read from the cache, and 100k output.
+  price.cost(
+    neon,
+    input: 1_000_000,
+    cache_read: 600_000,
+    cache_write: 0,
+    output: 100_000,
+  )
+  |> price.dollars
+  |> fn(cost) {
+    assert cost == "2.79"
+  }
+}
+
+pub fn a_model_without_a_price_has_no_cost_test() {
+  let row = scripted_run("lookup", View)
+  assert row.cost == option.None
+  assert price.of("scripted") == Error(Nil)
 }
 
 pub fn a_wrong_answer_fails_each_check_test() {

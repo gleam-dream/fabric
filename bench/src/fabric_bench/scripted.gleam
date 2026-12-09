@@ -33,6 +33,8 @@ fn reply(request: model.Request) -> Result(Reply, model.ModelError) {
       input_tokens: arm.estimate(request.messages),
       output_tokens: 40,
       thought_tokens: None,
+      cache_read_tokens: None,
+      cache_write_tokens: None,
     ))
   // The status line is the last message of a view's request; the scripted
   // model reads the view before it.

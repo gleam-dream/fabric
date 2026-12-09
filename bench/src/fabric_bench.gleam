@@ -7,9 +7,11 @@
 ////   (`GEMINI_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`).
 //// - `BENCH_MODEL`: the model id; each provider has a default.
 //// - `BENCH_TASKS`: `lookup,ledger,logs,sales` by default.
-//// - `BENCH_ARMS`: `full,compact,view` by default.
+//// - `BENCH_ARMS`: `full,compact,view,code,code_only` by default.
 //// - `BENCH_ROUNDS` (1), `BENCH_WINDOW` (24000), `BENCH_GAP_MS` (0).
-//// - `BENCH_OUT`: the JSON Lines file rows are appended to.
+//// - `BENCH_OUT`: the JSON Lines file rows are appended to. After the
+////   runs, each arm's total cost at the price table (`fabric_bench/price`)
+////   is printed, for a model the table prices.
 //// - `BENCH_RECORD`: a directory; each run records its exchanges to
 ////   `<task>.json` there for the view arm and `<task>-<arm>.json` for a
 ////   code arm (`cassette`). Recording takes one round of the view and code
@@ -17,6 +19,7 @@
 
 import envoy
 import fabric_bench/arm.{type Arm}
+import fabric_bench/price
 import fabric_bench/provider
 import fabric_bench/runner
 import fabric_bench/scripted
@@ -25,6 +28,7 @@ import gleam/int
 import gleam/io
 import gleam/json
 import gleam/list
+import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 import http_gun
@@ -67,7 +71,7 @@ fn start() -> Result(Nil, String) {
     }),
   )
   use arms <- result.try(
-    setting("BENCH_ARMS", "full,compact,view")
+    setting("BENCH_ARMS", "full,compact,view,code,code_only")
     |> string.split(",")
     |> list.try_map(fn(name) {
       arm.parse(name) |> result.replace_error("unknown arm " <> name)
@@ -84,22 +88,60 @@ fn start() -> Result(Nil, String) {
     "BENCH_RECORD records one round of the view and code arms: set BENCH_ARMS to some of view,code,code_only and BENCH_ROUNDS=1",
   )
   use source <- result.try(source(setting("BENCH_PROVIDER", "scripted")))
-  list.try_each(tasks, fn(task) {
-    list.try_each(arms, fn(arm) {
-      list.try_each(rounds_up_to(rounds), fn(round) {
-        use row <- result.try(case record {
-          Ok(directory) ->
-            recorded(source, task, arm, round, window, gap_ms, directory)
-          Error(Nil) -> once(source, task, arm, round, window, gap_ms)
-        })
-        let line = json.to_string(runner.to_json(row))
-        io.println(line)
-        simplifile.append(out, line <> "\n")
-        |> result.map_error(fn(error) {
-          "cannot write " <> out <> ": " <> simplifile.describe_error(error)
+  use rows <- result.try(
+    list.try_map(tasks, fn(task) {
+      list.try_map(arms, fn(arm) {
+        list.try_map(rounds_up_to(rounds), fn(round) {
+          use row <- result.try(case record {
+            Ok(directory) ->
+              recorded(source, task, arm, round, window, gap_ms, directory)
+            Error(Nil) -> once(source, task, arm, round, window, gap_ms)
+          })
+          let line = json.to_string(runner.to_json(row))
+          io.println(line)
+          simplifile.append(out, line <> "\n")
+          |> result.map_error(fn(error) {
+            "cannot write " <> out <> ": " <> simplifile.describe_error(error)
+          })
+          |> result.replace(row)
         })
       })
+      |> result.map(list.flatten)
     })
+    |> result.map(list.flatten),
+  )
+  list.each(arms, fn(arm) {
+    case cost_of(list.filter(rows, fn(row) { row.arm == arm.name(arm) })) {
+      Some(#(runs, total)) ->
+        io.println(
+          "cost "
+          <> arm.name(arm)
+          <> ": "
+          <> price.dollars(total)
+          <> " USD over "
+          <> int.to_string(runs)
+          <> " runs",
+        )
+      None -> Nil
+    }
+  })
+  Ok(Nil)
+}
+
+/// The number of `rows` and their total cost, when every one was priced.
+fn cost_of(rows: List(runner.Row)) -> Option(#(Int, Float)) {
+  list.try_fold(rows, #(0, 0.0), fn(sum, row) {
+    case row.cost {
+      Some(cost) -> Ok(#(sum.0 + 1, sum.1 +. cost))
+      None -> Error(Nil)
+    }
+  })
+  |> option.from_result
+  |> option.then(fn(sum) {
+    case sum.0 {
+      0 -> None
+      _ -> Some(sum)
+    }
   })
 }
 

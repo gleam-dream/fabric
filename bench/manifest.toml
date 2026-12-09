@@ -24,7 +24,7 @@ packages = [
   { name = "gun", version = "2.6.0", build_tools = ["make", "rebar3"], requirements = ["cowlib"], otp_app = "gun", source = "hex", outer_checksum = "69BB957F4BD6C475B5714460FD65C26FC7EB85760AA64B74754DE36CE5CCED7D" },
   { name = "http_gun", version = "0.4.1", build_tools = ["gleam"], requirements = ["cowlib", "file_streams", "gleam_erlang", "gleam_http", "gleam_json", "gleam_otp", "gleam_stdlib", "gleam_time", "gun", "simplifile", "sinal", "youid"], otp_app = "http_gun", source = "hex", outer_checksum = "AB8E343FD8B68DBC234F04B344CD0B4C5F81CBF6CCBB60AC790B2212C06E5E41" },
   { name = "json_blueprint", version = "3.0.1", build_tools = ["gleam"], requirements = ["gleam_crypto", "gleam_json", "gleam_stdlib"], otp_app = "json_blueprint", source = "hex", outer_checksum = "3256C2EB763C9B8E894559345E75559BE3687521830284F8103E2762DBC8745A" },
-  { name = "llm_wire", version = "0.3.1", build_tools = ["gleam"], requirements = ["gleam_erlang", "gleam_http", "gleam_json", "gleam_otp", "gleam_stdlib", "gleam_time", "http_gun", "json_blueprint", "sinal"], otp_app = "llm_wire", source = "hex", outer_checksum = "8C00416971B2915EB2D3646782E7B911ED05AC3FC96B3B6EADC05D6E789B8101" },
+  { name = "llm_wire", version = "0.4.0", build_tools = ["gleam"], requirements = ["gleam_erlang", "gleam_http", "gleam_json", "gleam_otp", "gleam_stdlib", "gleam_time", "http_gun", "json_blueprint", "sinal"], otp_app = "llm_wire", source = "hex", outer_checksum = "5A0DF5DD2181AD67F2C3C1DB3C333CC420D3D7AC7CF07619C885A300A48262AD" },
   { name = "luerl", version = "1.5.1", build_tools = ["rebar3"], requirements = [], otp_app = "luerl", source = "hex", outer_checksum = "ABF88D849BAA0D5DCA93B245A8688D4DE2EE3D588159BB2FAF51E15946509390" },
   { name = "simplifile", version = "2.7.0", build_tools = ["gleam"], requirements = ["filepath", "gleam_stdlib"], otp_app = "simplifile", source = "hex", outer_checksum = "A2727627B063E87351934C7F7F008F2D1FDB16F6DE0B8C79F9E46459CFC9C164" },
   { name = "sinal", version = "0.3.0", build_tools = ["gleam"], requirements = ["gleam_erlang", "gleam_otp", "gleam_stdlib", "telemetry"], otp_app = "sinal", source = "hex", outer_checksum = "321F6843CE3C164F861FA71EC8FEC11880F6A2CAAEDBFAEB2B729406F72D6FE2" },
@@ -45,5 +45,5 @@ gleam_time = { version = ">= 1.11.0 and < 2.0.0" }
 gleeunit = { version = ">= 1.0.0 and < 2.0.0" }
 http_gun = { version = ">= 0.4.0 and < 0.5.0" }
 json_blueprint = { version = ">= 3.0.0 and < 4.0.0" }
-llm_wire = { version = ">= 0.3.0 and < 0.4.0" }
+llm_wire = { version = ">= 0.4.0 and < 0.5.0" }
 simplifile = { version = ">= 2.0.0 and < 3.0.0" }
