@@ -128,6 +128,13 @@ garbage, so `string.rep` and `table.concat`, which build their whole result at
 once, refuse a result longer than a quarter of the heap bound with a Lua error
 before building it (`lua.string_bytes`).
 
+Size the node's memory for the sum of three things: the runs calling `lua` at
+once (one run's calls take turns) times the heap bound, up to twice that for code
+that doubles strings; the live workspaces times the bytes of all files
+until their runs are released; and, with `persistence.in_memory`, every tree
+saved since it started. Under the defaults, ten runs evaluating at once can take
+4 GB.
+
 ## Persistence
 
 Live workspaces are held by the sandbox process. `fabric_sandbox.release(sandbox, run)`

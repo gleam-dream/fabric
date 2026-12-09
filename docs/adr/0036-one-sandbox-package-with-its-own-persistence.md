@@ -62,3 +62,11 @@ the other.
   would have; its record, which holds every tool result, is unaffected, and
   files carry no execution authority.
 - Neither the workspace nor the evaluator is usable without Fabric.
+- The sandbox's memory is sized by a rule, not a single bound. Each
+  evaluation may hold up to its heap bound, up to twice it when it doubles a
+  string, and calls of one run take turns, so evaluations take up to the
+  number of runs calling `lua` at once times the heap bound. Each live
+  workspace holds up to its total-bytes limit until the application releases
+  its run. The in-memory persistence keeps every tree it saved until its
+  process stops. Under the defaults, ten runs evaluating at once can take
+  4 GB, and a hundred unreleased runs 3.2 GB of files.
