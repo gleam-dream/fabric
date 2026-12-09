@@ -603,6 +603,9 @@ type State {
     elided: Set(String),
     /// Condensed ranges, each with its summary; never overlapping.
     condensed: List(Range),
+    /// The results that hold a condensed range's summary, by handle: a
+    /// condense call's own result, or a carried-over condensation.
+    summaries: Set(String),
     loose_pending: Bool,
   )
 }
@@ -616,6 +619,7 @@ fn apply_edits(items: List(Item), applied: Set(#(Int, String))) -> State {
       retained: dict.new(),
       elided: set.new(),
       condensed: [],
+      summaries: set.new(),
       loose_pending: False,
     )
   list.fold(items, initial, fn(state, item) {
@@ -696,8 +700,16 @@ fn apply_edits(items: List(Item), applied: Set(#(Int, String))) -> State {
             list.map(results, fn(entry) { entry.index }),
             state.loose_pending,
           )
+        let summaries =
+          list.fold(results, state.summaries, fn(summaries, entry) {
+            case made_by(state, number, entry.call_id) {
+              Ok(_) -> set.insert(summaries, result_handle(number, entry.index))
+              Error(Nil) -> summaries
+            }
+          })
         State(
           ..state,
+          summaries:,
           seen: dict.insert(state.seen, number, seen),
           contents: list.fold(contents, state.contents, fn(all, pair) {
             dict.insert(all, pair.0, pair.1)
@@ -795,7 +807,7 @@ fn elision_targets(
       )
     Error(Nil) -> Ok(Nil)
   })
-  case handle {
+  use targets <- result.try(case handle {
     ExchangeHandle(number) ->
       Ok(list.map(seen.results, result_handle(number, _)))
     ResultHandle(number, index) ->
@@ -803,6 +815,16 @@ fn elision_targets(
         True -> Ok([result_handle(number, index)])
         False -> Error(result_handle(number, index) <> " is unknown")
       }
+  })
+  // A summary is the only place a condensed range's results are named:
+  // eliding it would lose them, in this view and in the next run's.
+  case list.find(targets, set.contains(state.summaries, _)) {
+    Ok(summary) ->
+      Error(
+        summary
+        <> " holds the summary of a condensation and cannot be elided; condense a range around it instead",
+      )
+    Error(Nil) -> Ok(targets)
   }
 }
 

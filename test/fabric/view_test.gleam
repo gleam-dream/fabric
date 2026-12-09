@@ -668,6 +668,67 @@ pub fn a_condensation_keeps_the_summaries_it_leaves_test() {
   )
 }
 
+/// A result holding a summary is the only place its condensed results are
+/// named, so eliding it is refused: a carried condensation and a condense
+/// call's own result both stay, and the next run keeps both condensations.
+pub fn a_summary_cannot_be_elided_test() {
+  let messages =
+    list.flatten([
+      carried(),
+      read("d", "delta"),
+      read("e", "epsilon"),
+      edit(
+        "y",
+        public.condense_tool,
+        "{\"from\":\"x4\",\"to\":\"x4\",\"summary\":\"s\"}",
+      ),
+      edit("f", public.elide_tool, "{\"handles\":[\"x3.1\"]}"),
+      edit("g", public.elide_tool, "{\"handles\":[\"x6\"]}"),
+      [AssistantMessage(AssistantTurn("answer two", [], None))],
+    ])
+  let history = [
+    action(1, "d", "read", run.Succeeded("\"delta\"")),
+    action(2, "e", "read", run.Succeeded("\"epsilon\"")),
+    action(3, "y", public.condense_tool, run.Succeeded("\"\"")),
+    action(4, "f", public.elide_tool, run.Succeeded("\"\"")),
+    action(5, "g", public.elide_tool, run.Succeeded("\"\"")),
+  ]
+  let applied = view.applied(messages, 7, history)
+  let assert Ok(Built(messages: shown, ..)) =
+    view.build(
+      messages,
+      applied,
+      editable: 6,
+      by_fabric: [],
+      reserved: 0,
+      window: big,
+    )
+  result_of(shown, "f")
+  |> body
+  |> should.equal(
+    "refused: x3.1 holds the summary of a condensation and cannot be elided; condense a range around it instead",
+  )
+  result_of(shown, "g")
+  |> body
+  |> should.equal(
+    "refused: x6.1 holds the summary of a condensation and cannot be elided; condense a range around it instead",
+  )
+  result_of(shown, "c") |> body |> should.equal(carried_summary)
+  result_of(shown, "y") |> body |> should.equal("[x4 condensed] s")
+  let this = run.id_from_parts("run", ["this"])
+  let summaries =
+    view.final(messages, 7, history, run.id_to_string(this))
+    |> list.filter_map(fn(message) {
+      case message {
+        CondensedMessage(call_id, summary, _) -> Ok(#(call_id, summary))
+        ElidedResultMessage(call_id, _) -> Ok(#(call_id, "elided"))
+        _ -> Error(Nil)
+      }
+    })
+  summaries
+  |> should.equal([#("a", "elided"), #("c", "read b and c"), #("y", "s")])
+}
+
 pub fn a_condensation_may_span_imported_prompts_and_answers_test() {
   // x1 and x3 are imported, with an earlier answer and prompt between them;
   // x4 is this run's.
