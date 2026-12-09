@@ -889,10 +889,15 @@ fn poll_child(runner: Runner) -> Result(Runner, Error) {
       case accepted {
         Ok(Ok(decision)) ->
           apply(runner, g.ChildReturned(ref, id, output, decision))
-        error ->
+        Ok(Error(error)) ->
           apply(
             runner,
             g.ChildMappingFailed(ref, id, output, string.inspect(error)),
+          )
+        Error(failure) ->
+          apply(
+            runner,
+            g.ChildMappingFailed(ref, id, output, bounded.describe(failure)),
           )
       }
     }
@@ -1024,13 +1029,22 @@ fn poll_fork(runner: Runner) -> Result(Runner, Error) {
                 runner,
                 g.ForkReturned(g.reference(runner.state, a), output, decision),
               )
-            error ->
+            Ok(Error(error)) ->
               apply(
                 runner,
                 g.ForkMappingFailed(
                   g.reference(runner.state, a),
                   output,
                   string.inspect(error),
+                ),
+              )
+            Error(failure) ->
+              apply(
+                runner,
+                g.ForkMappingFailed(
+                  g.reference(runner.state, a),
+                  output,
+                  bounded.describe(failure),
                 ),
               )
           }
@@ -1354,8 +1368,10 @@ pub fn completion_event(
         })
       case checked {
         Ok(Ok(Nil)) -> g.CancelledResult(ref, output)
-        error ->
+        Ok(Error(error)) ->
           g.Unresolved(ref, g.InvalidResult(output, string.inspect(error)))
+        Error(failure) ->
+          g.Unresolved(ref, g.InvalidResult(output, bounded.describe(failure)))
       }
     }
     False -> {
@@ -1370,8 +1386,10 @@ pub fn completion_event(
               g.Reconciled(activation.id, activation.attempt, output, decision)
             False -> g.Returned(ref, output, decision)
           }
-        error ->
+        Ok(Error(error)) ->
           g.Unresolved(ref, g.InvalidResult(output, string.inspect(error)))
+        Error(failure) ->
+          g.Unresolved(ref, g.InvalidResult(output, bounded.describe(failure)))
       }
     }
   }
