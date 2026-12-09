@@ -1,0 +1,360 @@
+//// A scripted model for offline runs: a diligent reader that knows each
+//// task. It reads every page in order and keeps what it found on each: in
+//// its reply text, or, when it is offered the view tools, in a note before
+//// eliding the page. Its answer is built from what it kept, so
+//// an arm that loses what the reader kept fails the task's check.
+
+import fabric/model.{
+  type Message, type Reply, AssistantMessage, FinalAnswer, ToolRequest,
+  ToolResultMessage,
+}
+import fabric/view
+import fabric_bench/arm
+import fabric_bench/task
+import gleam/dict
+import gleam/dynamic/decode
+import gleam/int
+import gleam/json
+import gleam/list
+import gleam/option.{None, Some}
+import gleam/result
+import gleam/set
+import gleam/string
+
+/// The scripted model.
+pub fn model() -> model.Model {
+  model.new(reply)
+}
+
+fn reply(request: model.Request) -> Result(Reply, model.ModelError) {
+  let has = fn(name) { list.any(request.tools, fn(spec) { spec.name == name }) }
+  let usage =
+    Some(model.Usage(
+      input_tokens: arm.estimate(request.messages),
+      output_tokens: 40,
+      thought_tokens: None,
+    ))
+  let step = Step(request:, usage:, view: has(view.note_tool))
+  case has("get_orders"), has("get_ledger_page"), has("get_logs"), has("lua") {
+    True, _, _, _ -> lookup(step)
+    _, True, _, _ -> reader(step, ledger_reader())
+    _, _, True, _ -> reader(step, logs_reader())
+    _, _, _, True -> sales(step)
+    _, _, _, _ -> Ok(FinalAnswer("no task matches these tools", usage))
+  }
+}
+
+type Step {
+  Step(request: model.Request, usage: option.Option(model.Usage), view: Bool)
+}
+
+fn turn_id(step: Step, kind: String) -> String {
+  kind <> int.to_string(step.request.turn)
+}
+
+fn calls(step: Step, text: String, calls: List(model.ToolCall)) {
+  Ok(ToolRequest(model.AssistantTurn(text, calls, None), step.usage))
+}
+
+fn results(messages: List(Message)) -> List(String) {
+  list.filter_map(messages, fn(message) {
+    case message {
+      ToolResultMessage(_, content) -> Ok(content)
+      _ -> Error(Nil)
+    }
+  })
+}
+
+// --- lookup and sales: one call, then the answer ---------------------------------
+
+fn lookup(step: Step) {
+  case results(step.request.messages) {
+    [] ->
+      calls(step, "", [
+        model.tool_call(
+          id: turn_id(step, "o"),
+          name: "get_orders",
+          arguments_json: "{\"customer\":\"C-17\"}",
+        ),
+      ])
+    _ -> Ok(FinalAnswer("475.75", step.usage))
+  }
+}
+
+const lua_totals =
+  "local totals = {}
+for line in fs.read('sales.csv'):gmatch('[^\\n]+') do
+  local id, region, item, cents = line:match('^(%d+),([^,]+),([^,]+),(%d+)$')
+  if region then totals[region] = (totals[region] or 0) + tonumber(cents) end
+end
+local out = {}
+for region, cents in pairs(totals) do
+  out[#out + 1] = string.format('%s: %d.%02d', region, cents // 100, cents % 100)
+end
+table.sort(out)
+return table.concat(out, '\\n')"
+
+fn sales(step: Step) {
+  case results(step.request.messages) {
+    [] ->
+      calls(step, "", [
+        model.tool_call(
+          id: turn_id(step, "l"),
+          name: "lua",
+          arguments_json: json.to_string(
+            json.object([#("code", json.string(lua_totals))]),
+          ),
+        ),
+      ])
+    found -> {
+      let lines =
+        list.last(found)
+        |> result.unwrap("")
+        |> plain
+        |> string.split("\n")
+        |> list.filter(fn(line) {
+          list.any(task.regions, fn(region) {
+            string.starts_with(line, region <> ": ")
+          })
+        })
+      Ok(FinalAnswer(string.join(lines, "\n"), step.usage))
+    }
+  }
+}
+
+// --- ledger and logs: read every page, keep findings, answer -----------------------
+
+type Reader {
+  Reader(
+    tool: String,
+    /// The arguments of every page call, in reading order.
+    pages: List(String),
+    /// What a page shows that the answer needs.
+    findings: fn(String) -> List(String),
+    /// The answer from every page's findings.
+    answer: fn(List(String)) -> String,
+  )
+}
+
+fn ledger_reader() -> Reader {
+  Reader(
+    tool: "get_ledger_page",
+    pages: list.map(int_range(1, task.ledger_pages), fn(page) {
+      "{\"page\":" <> int.to_string(page) <> "}"
+    }),
+    findings: self_approved,
+    answer: string.join(_, ", "),
+  )
+}
+
+fn logs_reader() -> Reader {
+  Reader(
+    tool: "get_logs",
+    pages: list.flat_map(task.services, fn(service) {
+      list.map(int_range(1, task.log_hours), fn(hour) {
+        "{\"service\":\""
+        <> service
+        <> "\",\"hour\":"
+        <> int.to_string(hour)
+        <> "}"
+      })
+    }),
+    findings: failed_traces,
+    answer: in_every_service,
+  )
+}
+
+const findings_prefix = "findings: "
+
+fn reader(step: Step, reader: Reader) {
+  let messages = step.request.messages
+  let page_calls =
+    list.flat_map(messages, fn(message) {
+      case message {
+        AssistantMessage(turn) ->
+          list.filter(turn.calls, fn(call) { call.name == reader.tool })
+        _ -> []
+      }
+    })
+  let next =
+    list.drop(reader.pages, list.length(page_calls))
+    |> list.first
+    |> result.map(fn(arguments) {
+      model.tool_call(
+        id: turn_id(step, "p"),
+        name: reader.tool,
+        arguments_json: arguments,
+      )
+    })
+  let page_ids = list.map(page_calls, fn(call) { call.id })
+  case list.last(messages) {
+    Ok(ToolResultMessage(id, content)) ->
+      case list.contains(page_ids, id) {
+        True -> {
+          let found = reader.findings(plain(content))
+          let kept = string.join(found, ",")
+          case next, step.view {
+            Error(Nil), _ ->
+              Ok(FinalAnswer(
+                reader.answer(list.append(kept_findings(messages), found)),
+                step.usage,
+              ))
+            Ok(next), False -> calls(step, findings_prefix <> kept, [next])
+            Ok(next), True ->
+              calls(step, "", [
+                model.tool_call(
+                  id: turn_id(step, "n"),
+                  name: view.note_tool,
+                  arguments_json: json.to_string(
+                    json.object([
+                      #("text", json.string(findings_prefix <> kept)),
+                    ]),
+                  ),
+                ),
+                model.tool_call(
+                  id: turn_id(step, "e"),
+                  name: view.elide_tool,
+                  arguments_json: json.to_string(
+                    json.object([
+                      #("handles", json.array([handle(content)], json.string)),
+                    ]),
+                  ),
+                ),
+                next,
+              ])
+          }
+        }
+        False -> first_or_next(step, next)
+      }
+    _ -> first_or_next(step, next)
+  }
+}
+
+fn first_or_next(step: Step, next: Result(model.ToolCall, Nil)) {
+  case next {
+    Ok(next) -> calls(step, "", [next])
+    Error(Nil) -> Ok(FinalAnswer("", step.usage))
+  }
+}
+
+/// The findings the reader kept on earlier turns: in its reply text, or in
+/// the notes it asked the view to keep.
+fn kept_findings(messages: List(Message)) -> List(String) {
+  list.flat_map(messages, fn(message) {
+    case message {
+      AssistantMessage(turn) -> [
+        turn.text,
+        ..list.filter_map(turn.calls, fn(call) {
+          case call.name == view.note_tool {
+            True ->
+              json.parse(call.arguments_json, {
+                use text <- decode.field("text", decode.string)
+                decode.success(text)
+              })
+              |> result.replace_error(Nil)
+            False -> Error(Nil)
+          }
+        })
+      ]
+      _ -> []
+    }
+  })
+  |> list.filter_map(fn(text) {
+    case string.starts_with(text, findings_prefix) {
+      True -> Ok(string.drop_start(text, string.length(findings_prefix)))
+      False -> Error(Nil)
+    }
+  })
+  |> list.flat_map(string.split(_, ","))
+  |> list.filter(fn(item) { item != "" })
+}
+
+/// The handle of a result from its view label, like `x3.1` in
+/// `[x3 ≈4k tokens · x3.1 ≈4k tokens]` or `[x3.3 ≈4k tokens]`.
+fn handle(content: String) -> String {
+  case string.starts_with(content, "[x"), string.split_once(content, "]") {
+    True, Ok(#(label, _)) ->
+      string.split(label, " · ")
+      |> list.last
+      |> result.unwrap("")
+      |> string.replace("[", "")
+      |> string.split(" ")
+      |> list.first
+      |> result.unwrap("x1.1")
+    _, _ -> "x1.1"
+  }
+}
+
+/// A tool result's text: the JSON string Fabric encodes a `String` output
+/// as, without the view's label before it or the status line after it.
+fn plain(content: String) -> String {
+  let literal = case string.split_once(content, "\"") {
+    Ok(#(_, rest)) ->
+      case string.split(rest, "\"") |> list.reverse {
+        [_, ..inner] -> "\"" <> string.join(list.reverse(inner), "\"") <> "\""
+        [] -> content
+      }
+    Error(Nil) -> content
+  }
+  json.parse(literal, decode.string) |> result.unwrap(content)
+}
+
+/// The self-approved invoices of a ledger page.
+fn self_approved(page: String) -> List(String) {
+  string.split(page, "{\"id\":\"")
+  |> list.drop(1)
+  |> list.filter_map(fn(chunk) {
+    let field = fn(name) {
+      case string.split_once(chunk, "\"" <> name <> "\":\"") {
+        Ok(#(_, rest)) ->
+          string.split_once(rest, "\"") |> result.map(fn(pair) { pair.0 })
+        Error(Nil) -> Error(Nil)
+      }
+    }
+    case string.split_once(chunk, "\""), field("requested_by") {
+      Ok(#(id, _)), Ok(requester) ->
+        case field("approved_by") {
+          Ok(approver) if approver == requester -> Ok(id)
+          _ -> Error(Nil)
+        }
+      _, _ -> Error(Nil)
+    }
+  })
+}
+
+/// `service:trace` for every ERROR line of a log page.
+fn failed_traces(page: String) -> List(String) {
+  string.split(page, "\n")
+  |> list.filter_map(fn(line) {
+    case string.split(line, " ") {
+      [_, "ERROR", service, "trace=" <> trace, ..] ->
+        Ok(service <> ":" <> trace)
+      _ -> Error(Nil)
+    }
+  })
+}
+
+/// The traces with an ERROR in every service.
+fn in_every_service(found: List(String)) -> String {
+  list.fold(found, dict.new(), fn(seen, item) {
+    case string.split_once(item, ":") {
+      Ok(#(service, trace)) ->
+        dict.upsert(seen, trace, fn(services) {
+          set.insert(option.unwrap(services, set.new()), service)
+        })
+      Error(Nil) -> seen
+    }
+  })
+  |> dict.filter(fn(_, services) {
+    set.size(services) == list.length(task.services)
+  })
+  |> dict.keys
+  |> string.join(", ")
+}
+
+fn int_range(from: Int, to: Int) -> List(Int) {
+  case from > to {
+    True -> []
+    False -> [from, ..int_range(from + 1, to)]
+  }
+}

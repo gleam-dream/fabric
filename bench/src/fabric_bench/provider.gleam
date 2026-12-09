@@ -1,0 +1,126 @@
+//// Live provider models, and the recording and replay of their HTTP
+//// exchanges as HTTP Gun cassettes.
+////
+//// A recording client stores requests as HTTP Gun's default redaction
+//// leaves them: credential headers (`x-goog-api-key`, `authorization`,
+//// `x-api-key` among them) are removed and credential query parameters and
+//// JSON fields are replaced, so a cassette holds no key. Replay answers
+//// from the cassette with a playback client that never opens a connection
+//// and fails a request that does not match the next recorded one.
+
+import fabric/llm
+import fabric/model
+import gleam/result
+import gleam/time/duration
+import http_gun
+import http_gun/cassette
+import http_gun/config as http_config
+import http_gun/testing as http_testing
+import llm_wire
+import llm_wire/anthropic
+import llm_wire/generation
+import llm_wire/google
+import llm_wire/openai
+
+pub type Provider {
+  Google
+  OpenAI
+  Anthropic
+}
+
+pub fn parse(text: String) -> Result(Provider, Nil) {
+  case text {
+    "google" -> Ok(Google)
+    "openai" -> Ok(OpenAI)
+    "anthropic" -> Ok(Anthropic)
+    _ -> Error(Nil)
+  }
+}
+
+/// The environment variable that holds a provider's key.
+pub fn key_variable(provider: Provider) -> String {
+  case provider {
+    Google -> "GEMINI_API_KEY"
+    OpenAI -> "OPENAI_API_KEY"
+    Anthropic -> "ANTHROPIC_API_KEY"
+  }
+}
+
+/// The model a provider runs unless another is named.
+pub fn default_model(provider: Provider) -> String {
+  case provider {
+    Google -> recorded_model
+    OpenAI -> "gpt-5.1"
+    Anthropic -> "claude-sonnet-5-5"
+  }
+}
+
+/// The provider and model the committed cassettes were recorded with.
+pub const recorded_provider = Google
+
+pub const recorded_model = "gemini-4-neon"
+
+/// A model of `provider` over `client`. Recording, live and replayed runs
+/// build it alike, so a replay sends the requests the recording made.
+pub fn model(
+  client: http_gun.Client,
+  provider: Provider,
+  key: String,
+  model_id: String,
+) -> model.Model {
+  let config = case provider {
+    Google -> google.new(key) |> google.config
+    OpenAI -> openai.new(key) |> openai.config
+    Anthropic -> anthropic.new(key) |> anthropic.config
+  }
+  let config =
+    config
+    |> llm_wire.with_call_timeout(duration.seconds(300))
+    |> llm_wire.with_first_token_timeout(llm_wire.After(duration.seconds(120)))
+    |> llm_wire.with_idle_timeout(llm_wire.After(duration.seconds(120)))
+  let settings = generation.default() |> generation.with_max_tokens(16_384)
+  llm.configured_model(client, config, model_id, settings)
+}
+
+/// A live client.
+pub fn live() -> Result(http_gun.Client, String) {
+  http_gun.start(http_config.default())
+  |> result.replace_error("the HTTP client did not start")
+}
+
+/// A live client that records its exchanges to `path`, replacing it.
+pub fn record(path: String) -> Result(cassette.Recorded, String) {
+  cassette.record(
+    http_config.default(),
+    path,
+    cassette.options()
+      |> cassette.with_max_bytes(max_cassette_bytes)
+      |> cassette.replace_existing,
+  )
+  |> result.map_error(cassette.describe_record_error)
+}
+
+/// Publishes a recording once its requests have finished.
+pub fn finish(recorded: cassette.Recorded) -> Result(String, String) {
+  let published =
+    cassette.finish(recorded.recording, duration.seconds(30))
+    |> result.map_error(cassette.describe_finish_error)
+  http_gun.stop(recorded.client)
+  published
+}
+
+/// An offline client that answers from the cassette at `path`.
+pub fn replay(path: String) -> Result(http_gun.Client, String) {
+  use script <- result.try(
+    cassette.load(path, max_cassette_bytes)
+    |> result.map_error(cassette.describe_error),
+  )
+  http_testing.playback(script, http_config.default())
+  |> result.replace_error("the playback client did not start")
+}
+
+/// The key a replayed model sends. Recordings drop the key header, so any
+/// value matches.
+pub const replay_key = "replay-without-credentials"
+
+const max_cassette_bytes = 16_777_216

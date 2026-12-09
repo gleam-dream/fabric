@@ -1,0 +1,208 @@
+//// The benchmark runner. `dev/bench-live` at the repository root runs it
+//// against a provider; with no provider it runs the scripted model
+//// offline. It reads its settings from the environment:
+////
+//// - `BENCH_PROVIDER`: `scripted` (default), `google`, `openai` or
+////   `anthropic`. A provider's key comes from its own variable
+////   (`GEMINI_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`).
+//// - `BENCH_MODEL`: the model id; each provider has a default.
+//// - `BENCH_TASKS`: `lookup,ledger,logs,sales` by default.
+//// - `BENCH_ARMS`: `full,compact,view` by default.
+//// - `BENCH_ROUNDS` (1), `BENCH_WINDOW` (24000), `BENCH_GAP_MS` (0).
+//// - `BENCH_OUT`: the JSON Lines file rows are appended to.
+//// - `BENCH_RECORD`: a directory; each run records its exchanges to
+////   `<task>.json` there. Recording takes one round of the view arm.
+
+import envoy
+import fabric_bench/arm.{type Arm}
+import fabric_bench/provider
+import fabric_bench/runner
+import fabric_bench/scripted
+import fabric_bench/task
+import gleam/int
+import gleam/io
+import gleam/json
+import gleam/list
+import gleam/result
+import gleam/string
+import http_gun
+import simplifile
+
+pub fn main() -> Nil {
+  case start() {
+    Ok(Nil) -> Nil
+    Error(problem) -> {
+      io.println_error("fabric_bench: " <> problem)
+      halt(1)
+    }
+  }
+}
+
+@external(erlang, "erlang", "halt")
+fn halt(status: Int) -> Nil
+
+fn setting(name: String, default: String) -> String {
+  envoy.get(name) |> result.unwrap(default)
+}
+
+fn number(name: String, default: Int) -> Result(Int, String) {
+  case envoy.get(name) {
+    Error(Nil) -> Ok(default)
+    Ok(text) ->
+      int.parse(text) |> result.replace_error(name <> " is not a number")
+  }
+}
+
+fn start() -> Result(Nil, String) {
+  use window <- result.try(number("BENCH_WINDOW", 24_000))
+  use rounds <- result.try(number("BENCH_ROUNDS", 1))
+  use gap_ms <- result.try(number("BENCH_GAP_MS", 0))
+  use tasks <- result.try(
+    setting("BENCH_TASKS", "lookup,ledger,logs,sales")
+    |> string.split(",")
+    |> list.try_map(fn(name) {
+      task.named(name) |> result.replace_error("unknown task " <> name)
+    }),
+  )
+  use arms <- result.try(
+    setting("BENCH_ARMS", "full,compact,view")
+    |> string.split(",")
+    |> list.try_map(fn(name) {
+      arm.parse(name) |> result.replace_error("unknown arm " <> name)
+    }),
+  )
+  let out = setting("BENCH_OUT", "bench-results.jsonl")
+  let record = envoy.get("BENCH_RECORD")
+  use <- guard(
+    result.is_ok(record) && { arms != [arm.View] || rounds != 1 },
+    "BENCH_RECORD records one round of the view arm: set BENCH_ARMS=view and BENCH_ROUNDS=1",
+  )
+  use source <- result.try(source(setting("BENCH_PROVIDER", "scripted")))
+  list.try_each(tasks, fn(task) {
+    list.try_each(arms, fn(arm) {
+      list.try_each(rounds_up_to(rounds), fn(round) {
+        use row <- result.try(case record {
+          Ok(directory) ->
+            recorded(source, task, arm, round, window, gap_ms, directory)
+          Error(Nil) -> once(source, task, arm, round, window, gap_ms)
+        })
+        let line = json.to_string(runner.to_json(row))
+        io.println(line)
+        simplifile.append(out, line <> "\n")
+        |> result.map_error(fn(error) {
+          "cannot write " <> out <> ": " <> simplifile.describe_error(error)
+        })
+      })
+    })
+  })
+}
+
+fn guard(refused: Bool, problem: String, next: fn() -> Result(a, String)) {
+  case refused {
+    True -> Error(problem)
+    False -> next()
+  }
+}
+
+/// Where a run's model comes from.
+type Source {
+  Scripted
+  Live(provider: provider.Provider, key: String, model: String)
+}
+
+fn source(name: String) -> Result(Source, String) {
+  case name {
+    "scripted" -> Ok(Scripted)
+    _ -> {
+      use chosen <- result.try(
+        provider.parse(name)
+        |> result.replace_error("unknown provider " <> name),
+      )
+      let variable = provider.key_variable(chosen)
+      use key <- result.try(
+        envoy.get(variable) |> result.replace_error(variable <> " is not set"),
+      )
+      Ok(Live(
+        chosen,
+        key,
+        setting("BENCH_MODEL", provider.default_model(chosen)),
+      ))
+    }
+  }
+}
+
+fn settings(source: Source, round: Int, window: Int, gap_ms: Int) {
+  let model_name = case source {
+    Scripted -> "scripted"
+    Live(model:, ..) -> model
+  }
+  runner.Settings(window:, round:, model_name:, gap_ms:)
+}
+
+fn once(
+  source: Source,
+  task: task.Task,
+  arm: Arm,
+  round: Int,
+  window: Int,
+  gap_ms: Int,
+) -> Result(runner.Row, String) {
+  let settings = settings(source, round, window, gap_ms)
+  case source {
+    Scripted -> Ok(runner.run(task, arm, scripted.model(), settings))
+    Live(provider:, key:, model:) -> {
+      use client <- result.try(provider.live())
+      let row =
+        runner.run(
+          task,
+          arm,
+          provider.model(client, provider, key, model),
+          settings,
+        )
+      http_gun.stop(client)
+      Ok(row)
+    }
+  }
+}
+
+fn recorded(
+  source: Source,
+  task: task.Task,
+  arm: Arm,
+  round: Int,
+  window: Int,
+  gap_ms: Int,
+  directory: String,
+) -> Result(runner.Row, String) {
+  case source {
+    Scripted -> Error("BENCH_RECORD needs a live provider")
+    Live(provider: chosen, model:, ..)
+      if chosen != provider.recorded_provider || model != provider.recorded_model
+    ->
+      Error(
+        "the replay tests expect cassettes of "
+        <> provider.recorded_model
+        <> " on Google; change provider.recorded_provider and recorded_model to record another",
+      )
+    Live(provider:, key:, model:) -> {
+      let path = directory <> "/" <> task.name <> ".json"
+      use recording <- result.try(provider.record(path))
+      let row =
+        runner.run(
+          task,
+          arm,
+          provider.model(recording.client, provider, key, model),
+          settings(source, round, window, gap_ms),
+        )
+      use _ <- result.try(provider.finish(recording))
+      Ok(row)
+    }
+  }
+}
+
+fn rounds_up_to(rounds: Int) -> List(Int) {
+  case rounds < 1 {
+    True -> []
+    False -> list.append(rounds_up_to(rounds - 1), [rounds])
+  }
+}
