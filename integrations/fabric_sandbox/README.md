@@ -80,14 +80,14 @@ writes a CSV file in one call and totals it in the next.
 Each run has its own workspace, keyed by its run id, and its calls take turns
 with it. In Lua, over paths relative to the workspace root:
 
-| Function               | Does                                              |
-| ---------------------- | ------------------------------------------------- |
-| `fs.read(path)`        | returns the file's contents                       |
-| `fs.write(path, text)` | creates or replaces the file                      |
-| `fs.delete(path)`      | removes the file                                  |
-| `fs.list([prefix])`    | returns the sorted paths that start with `prefix` |
-| `fs.exists(path)`      | returns whether the file exists                   |
-| `print(...)`           | writes a line of the result                       |
+| Function               | Does                                                                                             |
+| ---------------------- | ------------------------------------------------------------------------------------------------ |
+| `fs.read(path)`        | returns the file's contents                                                                      |
+| `fs.write(path, text)` | creates or replaces the file                                                                     |
+| `fs.delete(path)`      | removes the file                                                                                 |
+| `fs.list([prefix])`    | returns the sorted paths that start with `prefix`, normalized like a path (`./notes` is `notes`) |
+| `fs.exists(path)`      | returns whether the file exists                                                                  |
+| `print(...)`           | writes a line of the result                                                                      |
 
 A refused operation (a missing file, a `..` path, a passed limit) raises a Lua
 error naming the reason. The result is what `print` wrote, then the values the
@@ -121,7 +121,8 @@ Each bound has a default and a setter. The application passes them with
 | Bytes of all files             | 32 MiB     | `workspace.with_max_total_bytes` |
 
 Output past the first bound is cut, and the whole output is written to
-`.sandbox/output.txt` in the workspace, which the result names. Output is kept
+`.sandbox/output.txt` in the workspace, which the result names; the next call
+whose output fits removes it. Output is kept
 up to the file bound. The heap bound counts the binaries the process references,
 so file contents count against it. The BEAM checks it when the process collects
 garbage, so `string.rep` and `table.concat`, which build their whole result at

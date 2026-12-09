@@ -4,6 +4,7 @@
 //// adapter for a database or object storage implements the same three
 //// functions.
 
+import fabric_sandbox/internal/ask
 import fabric_sandbox/workspace.{type TreeId}
 import gleam/dict.{type Dict}
 import gleam/erlang/process.{type Name, type Subject}
@@ -62,7 +63,8 @@ const call_timeout_ms = 5000
 
 /// The port over the in-memory store registered under `name`. Start the
 /// store with `start_in_memory` or `in_memory_supervised`. While it is not
-/// running, saves and lookups answer that it is unavailable.
+/// running, or when it does not answer within 5 seconds, saves and lookups
+/// answer that it is unavailable.
 pub fn in_memory(name: Name(Memory)) -> Persistence {
   Persistence(
     save: fn(owner, tree, files) {
@@ -85,7 +87,8 @@ fn call(
   case process.named(name) {
     Error(Nil) -> Error("the in-memory workspace store is not running")
     Ok(_) ->
-      Ok(process.call(process.named_subject(name), call_timeout_ms, message))
+      ask.ask(name, call_timeout_ms, message)
+      |> result.replace_error("the in-memory workspace store did not answer")
   }
 }
 

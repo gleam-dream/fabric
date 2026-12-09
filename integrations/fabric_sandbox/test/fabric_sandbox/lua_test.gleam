@@ -225,6 +225,13 @@ pub fn fs_functions_test() {
   assert workspace.list(after, "") == ["a/b.txt", "a/c.txt"]
 }
 
+pub fn fs_list_normalizes_its_prefix_test() {
+  assert output(
+      "fs.write('notes/a', '') fs.write('b', '') print(#fs.list('./notes'), #fs.list('/notes/'), #fs.list('.'))",
+    )
+    == "1\t1\t2\n"
+}
+
 pub fn fs_refusals_are_lua_errors_test() {
   assert output("fs.read('missing')") == "error: no such file: missing"
   assert output("print(pcall(fs.read, 'missing'))")

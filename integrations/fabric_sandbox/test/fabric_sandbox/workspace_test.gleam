@@ -35,6 +35,20 @@ pub fn list_is_sorted_by_prefix_test() {
   assert workspace.list(ws, "a/") == ["a/1", "a/2"]
 }
 
+/// A prefix is normalized as a path is, keeping a trailing `/`.
+pub fn list_normalizes_its_prefix_test() {
+  let assert Ok(ws) = workspace.write(empty(), "notes/a", <<>>)
+  let assert Ok(ws) = workspace.write(ws, "notes2", <<>>)
+  let assert Ok(ws) = workspace.write(ws, "b", <<>>)
+  assert workspace.list(ws, "./notes") == ["notes/a", "notes2"]
+  assert workspace.list(ws, "/notes") == ["notes/a", "notes2"]
+  assert workspace.list(ws, "./notes/") == ["notes/a"]
+  assert workspace.list(ws, "//notes//") == ["notes/a"]
+  assert workspace.list(ws, ".") == ["b", "notes/a", "notes2"]
+  assert workspace.list(ws, "/") == ["b", "notes/a", "notes2"]
+  assert workspace.list(ws, "../notes") == []
+}
+
 pub fn limits_refuse_and_change_nothing_test() {
   let limits =
     workspace.limits()

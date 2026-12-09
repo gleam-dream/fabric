@@ -56,10 +56,11 @@ pub fn long_output_is_kept_in_a_file_test() {
     fabric_sandbox.new(process.new_name("sandbox-test"))
     |> fabric_sandbox.with_bounds(lua.bounds() |> lua.with_output_bytes(10))
   let assert Ok(Nil) = fabric_sandbox.start(sandbox)
-  let assert [long, back] =
+  let assert [long, back, later] =
     support.run(runs, sandbox, run.new_id(), [
       "for i = 1, 5 do print('line ' .. i) end",
       "print(#fs.read('.sandbox/output.txt'))",
+      "print(#fs.list())",
     ])
   let assert [shown_1, shown_2, note, _tree] = string.split(long, "\n")
   assert shown_1 == "line 1"
@@ -67,6 +68,9 @@ pub fn long_output_is_kept_in_a_file_test() {
   assert note
     == "-- output truncated: the first 10 of 35 bytes are shown; all of it is in .sandbox/output.txt"
   assert string.starts_with(back, "35\n")
+  // The call that read it showed all of its own output, so the file, which
+  // no longer held that call's output, is gone.
+  assert string.starts_with(later, "0\n")
   let assert Ok(Nil) = store.stop(runs)
 }
 
@@ -230,6 +234,26 @@ pub fn unavailable_storage_fails_the_call_and_a_failed_save_is_noted_test() {
   assert string.starts_with(failed, "failed: ")
   assert string.contains(failed, "the workspace could not be read: timeout")
   let assert Ok(Nil) = store.stop(runs)
+}
+
+/// A process under the sandbox's or the store's name that goes down
+/// without answering gives an error, not a crash.
+pub fn an_unanswered_lookup_is_unavailable_test() {
+  let name = process.new_name("sandbox-test")
+  let assert Ok(Nil) = process.register(silent(), name)
+  let sandbox = fabric_sandbox.new(name)
+  let tree = workspace.tree(workspace.new(workspace.limits()))
+  assert fabric_sandbox.tree(sandbox, tree)
+    == Error(LoadUnavailable("the sandbox did not answer"))
+  let memory = process.new_name("sandbox-test-trees")
+  let assert Ok(Nil) = process.register(silent(), memory)
+  assert persistence.in_memory(memory).latest("owner")
+    == Error("the in-memory workspace store did not answer")
+}
+
+/// A process that exits soon after without answering anything.
+fn silent() -> process.Pid {
+  process.spawn_unlinked(fn() { process.sleep(200) })
 }
 
 pub fn result_tree_reads_only_the_last_line_test() {

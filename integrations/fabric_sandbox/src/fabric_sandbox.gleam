@@ -9,6 +9,7 @@
 
 import fabric/run
 import fabric/tool
+import fabric_sandbox/internal/ask
 import fabric_sandbox/lua.{type Bounds}
 import fabric_sandbox/persistence.{
   type Files, type LoadError, type Persistence, LoadUnavailable, NotRetained,
@@ -114,15 +115,17 @@ pub fn release(sandbox: Sandbox, run: run.RunId) -> Nil {
 
 /// The files of a tree a tool result named, from a live workspace or from
 /// persistence. A tree held by neither is `NotRetained`.
+/// A sandbox that does not answer within 5 seconds is `LoadUnavailable`,
+/// since it may hold the tree.
 pub fn tree(sandbox: Sandbox, tree: TreeId) -> Result(Files, LoadError) {
   let live = case process.named(sandbox.name) {
-    Error(Nil) -> None
-    Ok(_) ->
-      process.call(process.named_subject(sandbox.name), 5000, Find(tree, _))
+    Error(Nil) -> Ok(None)
+    Ok(_) -> ask.ask(sandbox.name, 5000, Find(tree, _))
   }
   case live {
-    Some(found) -> Ok(workspace.files(found))
-    None -> sandbox.persistence.load(tree)
+    Ok(Some(found)) -> Ok(workspace.files(found))
+    Ok(None) -> sandbox.persistence.load(tree)
+    Error(Nil) -> Error(LoadUnavailable("the sandbox did not answer"))
   }
 }
 
@@ -168,9 +171,9 @@ fn description(sandbox: Sandbox) -> String {
   <> int.to_string(lua.timeout_ms(bounds) / 1000)
   <> " s; a result shows "
   <> int.to_string(lua.output_bytes(bounds))
-  <> " bytes of output and keeps the rest in "
+  <> " bytes of output and keeps the output in "
   <> output_file
-  <> "."
+  <> ", up to the file limit, until a later call's output fits."
 }
 
 fn call_lua(
@@ -304,7 +307,11 @@ fn shown(
     }
   }
   case output_bytes <= limit {
-    True -> #(after, text(output))
+    // A file kept by an earlier call would read as this call's output.
+    True -> #(
+      workspace.delete(after, output_file) |> result.unwrap(after),
+      text(output),
+    )
     False -> {
       // The evaluator keeps at most the workspace's file limit, which can
       // be below the output bound.

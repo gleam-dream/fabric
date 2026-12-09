@@ -179,11 +179,36 @@ pub fn delete(
   }
 }
 
-/// The sorted paths that start with `prefix`; `""` lists every path.
+/// The sorted paths that start with `prefix`, normalized as a path is:
+/// `./notes` and `/notes` list what `notes` does, and a trailing `/` is
+/// kept, so `notes/` lists only what is inside `notes`. `""`, `.` and `/`
+/// list every path; a prefix with a `..` segment lists none.
 pub fn list(workspace: Workspace, prefix: String) -> List(String) {
-  dict.keys(workspace.files)
-  |> list.filter(string.starts_with(_, prefix))
-  |> list.sort(string.compare)
+  case list_prefix(prefix) {
+    Error(Nil) -> []
+    Ok(prefix) ->
+      dict.keys(workspace.files)
+      |> list.filter(string.starts_with(_, prefix))
+      |> list.sort(string.compare)
+  }
+}
+
+fn list_prefix(prefix: String) -> Result(String, Nil) {
+  case normalize(prefix) {
+    Ok(normal) ->
+      case string.ends_with(prefix, "/") {
+        True -> Ok(normal <> "/")
+        False -> Ok(normal)
+      }
+    Error(_) ->
+      case
+        string.split(prefix, "/")
+        |> list.all(fn(segment) { segment == "" || segment == "." })
+      {
+        True -> Ok("")
+        False -> Error(Nil)
+      }
+  }
 }
 
 /// Every file, sorted by path.

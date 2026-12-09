@@ -9,7 +9,8 @@
 //// - `fs.read(path)` returns the file's contents.
 //// - `fs.write(path, text)` creates or replaces the file.
 //// - `fs.delete(path)` removes the file.
-//// - `fs.list([prefix])` returns the sorted paths that start with `prefix`.
+//// - `fs.list([prefix])` returns the sorted paths that start with `prefix`,
+////   normalized as a path is, keeping a trailing `/`.
 //// - `fs.exists(path)` returns whether the file exists.
 ////
 //// A refused operation (a missing file, a bad path, a passed limit) raises
