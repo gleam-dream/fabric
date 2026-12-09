@@ -83,6 +83,15 @@ pub fn heap_bytes(bounds: Bounds) -> Int {
   bounds.heap_bytes
 }
 
+/// The longest string that `string.rep` or `table.concat` builds, in bytes:
+/// a quarter of the heap bound. The heap bound is checked only when the
+/// process collects garbage, so one call that builds a huge string at once
+/// would pass it before the check; these two refuse such a string before
+/// building it instead, with a Lua error.
+pub fn string_bytes(bounds: Bounds) -> Int {
+  bounds.heap_bytes / 4
+}
+
 /// Runs `code` over `workspace`. Blocks the caller for at most the bound's
 /// time; the evaluation runs in a process of its own.
 pub fn evaluate(
@@ -94,7 +103,7 @@ pub fn evaluate(
     code,
     workspace,
     Files(read:, write:, delete:, list:, exists:),
-    prelude,
+    prelude(string_bytes(bounds)),
     bounds.timeout_ms,
     #(
       bounds.heap_bytes,
@@ -165,15 +174,69 @@ fn exists(ws: Workspace, path_bytes: BitArray) -> Bool {
   }
 }
 
-/// Lua run before the model's code. Luerl 1.5.1 leaves `string.gmatch` a
-/// stub that always fails; this one follows Lua 5.4's: a leading `^` is an
-/// ordinary character, not an anchor, and an empty match right where the
-/// previous match ended is skipped. Drop it once a Luerl release
-/// implements `gmatch`.
-const prelude =
+/// Lua run before the model's code, with `cap` the longest string
+/// `string.rep` and `table.concat` build.
+///
+/// Luerl 1.5.1 leaves `string.gmatch` a stub that always fails; this one
+/// follows Lua 5.4's: a leading `^` is an ordinary character, not an
+/// anchor, and an empty match right where the previous match ended is
+/// skipped. Drop it once a Luerl release implements `gmatch`.
+///
+/// `string.rep` and `table.concat` build their whole result in one
+/// allocation, which the heap bound sees only at the next garbage
+/// collection; the wrappers count the result's bytes first and refuse one
+/// longer than `cap`.
+fn prelude(cap: Int) -> String {
+  "local cap = " <> int.to_string(cap) <> "\n" <> prelude_body
+}
+
+const prelude_body =
   "
 do
   local find, sub, unpack = string.find, string.sub, table.unpack
+  local rep, concat = string.rep, table.concat
+  local type, tostring, tonumber, error = type, tostring, tonumber, error
+
+  local function length(value)
+    if type(value) == 'string' then return #value end
+    if type(value) == 'number' then return #tostring(value) end
+    return nil
+  end
+
+  local function refuse(name, bytes)
+    error(name .. ' would build a string of ' .. bytes
+      .. ' bytes; one string holds at most ' .. cap .. ' bytes')
+  end
+
+  string.rep = function(s, n, sep)
+    local each, count = length(s), tonumber(n)
+    local between = sep == nil and 0 or length(sep)
+    if each and between and count and count > 1 and each + between > 0 then
+      if count > cap then refuse('string.rep', 'more than ' .. cap) end
+      local bytes = each * count + between * (count - 1)
+      if bytes > cap then refuse('string.rep', bytes) end
+    end
+    if sep == nil then return rep(s, n) end
+    return rep(s, n, sep)
+  end
+
+  table.concat = function(t, sep, i, j)
+    if type(t) == 'table' then
+      local between = sep == nil and 0 or length(sep)
+      local first, last = tonumber(i or 1), tonumber(j or #t)
+      if between and first and last then
+        local bytes = 0
+        for k = first, last do
+          local size = length(t[k])
+          if size == nil then break end
+          bytes = bytes + size + (k > first and between or 0)
+          if bytes > cap then refuse('table.concat', 'more than ' .. cap) end
+        end
+      end
+    end
+    return concat(t, sep, i, j)
+  end
+
   string.gmatch = function(s, pattern, init)
     s = tostring(s)
     pattern = tostring(pattern)

@@ -123,7 +123,10 @@ Each bound has a default and a setter. The application passes them with
 Output past the first bound is cut, and the whole output is written to
 `.sandbox/output.txt` in the workspace, which the result names. Output is kept
 up to the file bound. The heap bound counts the binaries the process references,
-so file contents count against it.
+so file contents count against it. The BEAM checks it when the process collects
+garbage, so `string.rep` and `table.concat`, which build their whole result at
+once, refuse a result longer than a quarter of the heap bound with a Lua error
+before building it (`lua.string_bytes`).
 
 ## Persistence
 

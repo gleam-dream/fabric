@@ -289,6 +289,60 @@ pub fn heap_bound_kills_test() {
     == lua.HeapExceeded
 }
 
+/// What a chunk printed, or its error, under a 20 MB heap bound, whose
+/// string cap is 5 MB.
+fn bounded_output(code: String) -> String {
+  let bounds =
+    lua.bounds()
+    |> lua.with_heap_bytes(20_000_000)
+    |> lua.with_timeout(duration.seconds(20))
+  assert lua.string_bytes(bounds) == 5_000_000
+  case lua.evaluate(workspace.new(workspace.limits()), code, bounds) {
+    lua.Finished(output:, error: None, ..) -> lua.lossy_text(output)
+    lua.Finished(output:, error: Some(message), ..) ->
+      lua.lossy_text(output) <> "error: " <> message
+    other -> string.inspect(other)
+  }
+}
+
+/// One `string.rep` would allocate its whole result before the heap bound
+/// is next checked, so a result past the string cap is refused unbuilt.
+pub fn string_rep_past_the_cap_is_refused_test() {
+  assert bounded_output("return #string.rep('x', 5000000)") == "5000000\n"
+  assert bounded_output("return #string.rep('x', 4000000, 'y')")
+    == "error: string.rep would build a string of 7999999 bytes; one string holds at most 5000000 bytes"
+  // A count past the cap is refused before the bytes are multiplied out.
+  assert bounded_output("return #string.rep('x', 200000000)")
+    == "error: string.rep would build a string of more than 5000000 bytes; one string holds at most 5000000 bytes"
+  assert bounded_output("return #('ab'):rep(2000000, ',')")
+    == "error: string.rep would build a string of 5999999 bytes; one string holds at most 5000000 bytes"
+  assert bounded_output("return #string.rep('x', 1e18)")
+    == "error: string.rep would build a string of more than 5000000 bytes; one string holds at most 5000000 bytes"
+  assert bounded_output("print(pcall(string.rep, 'xy', 3000000))")
+    == "false\tstring.rep would build a string of 6000000 bytes; one string holds at most 5000000 bytes\n"
+  // The case that once took 1.65 GB, under the default bounds.
+  assert output(
+      "local s = string.rep('x', 1000000) return #string.rep(s, 1500)",
+    )
+    == "error: string.rep would build a string of 1500000000 bytes; one string holds at most 100000000 bytes"
+}
+
+pub fn table_concat_past_the_cap_is_refused_test() {
+  assert bounded_output(
+      "local s, t = string.rep('x', 100000), {} for i = 1, 4 do t[i] = s end return #table.concat(t, ',')",
+    )
+    == "400003\n"
+  assert bounded_output(
+      "local s, t = string.rep('x', 1000000), {} for i = 1, 6 do t[i] = s end return #table.concat(t)",
+    )
+    == "error: table.concat would build a string of more than 5000000 bytes; one string holds at most 5000000 bytes"
+  // Only the elements asked for count.
+  assert bounded_output(
+      "local s = string.rep('x', 1000000) local t = {s, 'a', 'b', 'c', s, s, s, s, s, s} return table.concat(t, '', 2, 4)",
+    )
+    == "abc\n"
+}
+
 pub fn output_is_kept_up_to_the_file_limit_test() {
   let limits = workspace.limits() |> workspace.with_max_file_bytes(10)
   let assert lua.Finished(output:, output_bytes:, ..) =

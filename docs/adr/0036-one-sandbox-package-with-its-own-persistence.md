@@ -30,6 +30,16 @@ its view and a safe place to compute.
   application: 16 KiB of printed output, beyond which the output is truncated
   with a note naming the file that holds all of it; 10 seconds; about 400 MB of
   process heap.
+- The BEAM checks a process's heap limit only when it collects garbage, so
+  the heap bound is enforced at collection, not at each allocation. Most Lua
+  code allocates in small steps and is killed near the bound. One call that
+  builds a large string in one allocation would pass it first, by as much as
+  it asks for: `string.rep` of a 1 MB string 1,500 times reached 1.65 GB
+  under a 400 MB bound. So `string.rep` and `table.concat` count the bytes of
+  their result before building it and raise a Lua error past a cap of a
+  quarter of the heap bound. Other operations rely on collection alone: `..`
+  builds a string as long as its two operands in one allocation, so repeated
+  doubling can end near twice the bound before it is killed.
 - Luerl 1.5.1, the latest release, leaves `string.gmatch` a stub that always
   fails, though its main branch implements it. The package installs a Lua
   `gmatch` before the model's code runs and tests it, with the standard
