@@ -27,6 +27,7 @@ import fabric/support/restart
 import fabric/support/scripted
 import fabric/testing
 import fabric/tool
+import gleam/erlang/process
 import gleam/int
 import gleam/list
 import gleam/option.{None}
@@ -145,8 +146,8 @@ pub fn recovering_a_sub_agent_by_its_id_is_refused_and_names_its_root_test() {
 }
 
 /// Starts a delegating root on `a`, waits until its sub-agent calls its
-/// model, then loses the sub-agent's runner and expires its lease. The
-/// parked parent holds neither runner nor lease meanwhile.
+/// model and the parent has parked (it holds neither runner nor lease),
+/// then loses the sub-agent's runner and expires its lease.
 fn lose_the_sub_agent(
   memory: conformance.LeasedMemory,
   a: Store,
@@ -163,6 +164,7 @@ fn lose_the_sub_agent(
       correlation: None,
     )
   let _ = probe.arrival(calls)
+  await_parked(memory, a, fabric.id(root), 200)
   let child_id = support.child_id(fabric.id(root), 1, "r")
   let assert Ok(child_runner) = restart.runner(a, child_id)
   restart.kill(child_runner)
@@ -170,9 +172,26 @@ fn lose_the_sub_agent(
   let assert backend.Held(owner, True) = current.holder
   memory.backend.renew(owner, [run.id_to_string(child_id)], 0)
   |> should.equal(Ok([run.id_to_string(child_id)]))
-  restart.runner(a, fabric.id(root)) |> should.equal(Error(Nil))
-  nodes.holder(memory.backend, fabric.id(root)) |> should.equal(backend.Free)
   #(root, child_id)
+}
+
+/// Waits, up to two seconds, until the parent has parked: no runner of `a`
+/// drives `root` and its lease is free. The child can call its model
+/// before the parent commits its release.
+fn await_parked(
+  memory: conformance.LeasedMemory,
+  a: Store,
+  root: run.RunId,
+  tries: Int,
+) -> Nil {
+  case restart.runner(a, root), nodes.holder(memory.backend, root) {
+    Error(Nil), backend.Free -> Nil
+    _, _ if tries > 0 -> {
+      process.sleep(10)
+      await_parked(memory, a, root, tries - 1)
+    }
+    _, _ -> panic as "the delegating parent never parked"
+  }
 }
 
 /// On a leased store, recovering a lost sub-agent by its id through `node`
