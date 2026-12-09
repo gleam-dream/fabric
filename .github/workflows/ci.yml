@@ -27,8 +27,8 @@ jobs:
       - name: Shared formatting checks
         run: nix flake check --no-update-lock-file
       - name: Shared design-layer checks
-        run: nix run .#design-gate-check -- docs/design . --nested-project integrations/fabric_postgres
+        run: nix run .#design-gate-check -- docs/design . --nested-project integrations/fabric_postgres --nested-project integrations/fabric_sandbox
       - name: README snippets
-        run: nix run --no-update-lock-file .#snips -- --check --commands deny README.md integrations/fabric_postgres/README.md
+        run: nix run --no-update-lock-file .#snips -- --check --commands deny README.md integrations/fabric_postgres/README.md integrations/fabric_sandbox/README.md
       - name: Compile and test application behavior
         run: nix develop --no-update-lock-file -c bash scripts/test.sh
