@@ -111,7 +111,7 @@ fn wait_for(handle, settled, remaining) {
 }
 
 pub fn unchanged_children_expire_after_restart_and_remain_retained_until_reconciled_test() {
-  let connection = support.pool(4)
+  use connection <- support.using_pool(4)
   let settings =
     support.migrated(connection, "child-deadline", support.schema())
   let backend = fabric_postgres.backend(settings)

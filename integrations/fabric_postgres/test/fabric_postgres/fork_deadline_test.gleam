@@ -222,7 +222,7 @@ fn wait_for(root, settled, left) {
 }
 
 pub fn nested_expiration_recovers_after_two_store_losses_without_effect_replay_test() {
-  let connection = support.pool(8)
+  use connection <- support.using_pool(8)
   let settings = support.migrated(connection, "fork-deadline", support.schema())
   let backend = fabric_postgres.backend(settings)
   let arrivals = process.new_subject()

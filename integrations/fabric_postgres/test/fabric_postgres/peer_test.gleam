@@ -82,8 +82,9 @@ pub fn a_killed_peer_is_recovered_once_without_replaying_its_tool_test() {
   let id = start_run(peer, schema, lease)
   let gate = agents.gate()
   let agent = agents.agent(gate, 5)
+  use connection <- support.using_pool(4)
   let settings =
-    support.migrated(support.pool(4), "survivor", schema)
+    support.migrated(connection, "survivor", schema)
     |> fabric_postgres.with_lease(duration.milliseconds(lease))
   let assert Ok(runs) =
     fabric_postgres.store(process.new_name("fabric_survivor_runs"), settings)

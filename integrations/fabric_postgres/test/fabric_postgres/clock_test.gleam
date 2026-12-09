@@ -21,7 +21,7 @@ fn database_now(connection: pog.Connection) -> Int {
 }
 
 pub fn stores_read_database_time_without_changing_execution_records_test() {
-  let connection = support.pool(4)
+  use connection <- support.using_pool(4)
   let settings = support.migrated(connection, "clock", support.schema())
   let backend = fabric_postgres.backend(settings)
   let assert Ok(Nil) =

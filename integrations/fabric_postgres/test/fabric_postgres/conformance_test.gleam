@@ -9,7 +9,7 @@ import gleam/list
 import gleeunit/should
 
 pub fn the_postgres_backend_conforms_test() {
-  let connection = support.pool(20)
+  use connection <- support.using_pool(20)
   conformance.checks(fn() {
     fabric_postgres.backend(support.migrated(connection, "a", support.schema()))
   })

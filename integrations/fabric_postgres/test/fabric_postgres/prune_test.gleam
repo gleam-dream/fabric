@@ -125,7 +125,8 @@ fn parent(id) {
 /// A ledger is part of the saved family, including its immutable limits.
 /// It must neither be orphaned nor allow incomplete-family deletion.
 pub fn budget_ledgers_are_pruned_only_with_their_matching_root_test() {
-  let settings = support.migrated(support.pool(2), "a", support.schema())
+  use connection <- support.using_pool(2)
+  let settings = support.migrated(connection, "a", support.schema())
   let backend = fabric_postgres.backend(settings)
   let limits =
     json.object([
@@ -176,7 +177,8 @@ pub fn budget_ledgers_are_pruned_only_with_their_matching_root_test() {
 }
 
 pub fn prune_deletes_only_whole_finished_families_test() {
-  let settings = support.migrated(support.pool(2), "a", support.schema())
+  use connection <- support.using_pool(2)
+  let settings = support.migrated(connection, "a", support.schema())
   let backend = fabric_postgres.backend(settings)
   let rows = [
     // A finished family: the root, a child and a grandchild ended, a
@@ -254,7 +256,8 @@ fn result_ok(result: Result(a, b)) -> Bool {
 
 /// `limit` bounds the families deleted per call, oldest first.
 pub fn prune_deletes_at_most_limit_families_oldest_first_test() {
-  let settings = support.migrated(support.pool(2), "a", support.schema())
+  use connection <- support.using_pool(2)
+  let settings = support.migrated(connection, "a", support.schema())
   let backend = fabric_postgres.backend(settings)
   list.each(["run-a1", "run-a2", "run-a3"], fn(run) {
     let assert Ok(Nil) =
@@ -282,7 +285,8 @@ pub fn prune_deletes_at_most_limit_families_oldest_first_test() {
 
 /// Concurrent prunes delete each family once.
 pub fn concurrent_prunes_delete_each_family_once_test() {
-  let settings = support.migrated(support.pool(8), "a", support.schema())
+  use connection <- support.using_pool(8)
+  let settings = support.migrated(connection, "a", support.schema())
   let backend = fabric_postgres.backend(settings)
   list.each(list.repeat(Nil, 40), fn(_) {
     let run = "run-f" <> int_text(support.unique())
@@ -336,7 +340,8 @@ pub fn concurrent_prunes_delete_each_family_once_test() {
 }
 
 pub fn prune_checks_its_arguments_test() {
-  let settings = support.migrated(support.pool(1), "a", support.schema())
+  use connection <- support.using_pool(1)
+  let settings = support.migrated(connection, "a", support.schema())
   fabric_postgres.prune(
     settings,
     ended_for: duration.milliseconds(-1),
@@ -389,7 +394,8 @@ pub fn missing_unreadable_and_unexpected_children_keep_the_entire_family_test() 
 }
 
 pub fn id_prefixes_do_not_define_families_and_a_blocked_root_does_not_starve_others_test() {
-  let settings = support.migrated(support.pool(2), "a", support.schema())
+  use connection <- support.using_pool(2)
+  let settings = support.migrated(connection, "a", support.schema())
   let backend = fabric_postgres.backend(settings)
   let assert Ok(_) =
     backend.insert(
@@ -426,7 +432,7 @@ pub fn id_prefixes_do_not_define_families_and_a_blocked_root_does_not_starve_oth
 }
 
 pub fn unresolved_agent_effects_and_recent_child_changes_prevent_pruning_test() {
-  let connection = support.pool(2)
+  use connection <- support.using_pool(2)
   let schema = support.schema()
   let settings = support.migrated(connection, "a", schema)
   let backend = fabric_postgres.backend(settings)
@@ -465,7 +471,7 @@ pub fn unresolved_agent_effects_and_recent_child_changes_prevent_pruning_test() 
 }
 
 pub fn migration_refresh_preserves_bytes_and_old_writer_changes_invalidate_metadata_test() {
-  let connection = support.pool(2)
+  use connection <- support.using_pool(2)
   let schema = support.schema()
   let assert Ok(settings) =
     fabric_postgres.settings(connection, "a")
@@ -569,7 +575,7 @@ fn waits_for_lock(connection, schema, left) {
 }
 
 pub fn pruning_cannot_delete_a_child_whose_lease_is_renewed_concurrently_test() {
-  let connection = support.pool(4)
+  use connection <- support.using_pool(4)
   let schema = support.schema()
   let settings = support.migrated(connection, "a", schema)
   let backend = fabric_postgres.backend(settings)
@@ -626,7 +632,8 @@ pub fn pruning_cannot_delete_a_child_whose_lease_is_renewed_concurrently_test() 
 }
 
 pub fn attachment_keys_with_nul_survive_the_metadata_index_test() {
-  let settings = support.migrated(support.pool(2), "a", support.schema())
+  use connection <- support.using_pool(2)
+  let settings = support.migrated(connection, "a", support.schema())
   let backend = fabric_postgres.backend(settings)
   let with_nul = fn(encoded) {
     string.replace(

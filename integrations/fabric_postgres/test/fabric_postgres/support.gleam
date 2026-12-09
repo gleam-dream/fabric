@@ -36,6 +36,10 @@ pub fn url() -> String {
 }
 
 /// A new pool of `size` connections to the cluster, linked to the caller.
+/// EUnit runs a module's tests in one process, so the pool keeps its
+/// connections until the suite ends: a test that can scope its pool uses
+/// `using_pool`, which keeps the suite well under the cluster's
+/// `max_connections`.
 pub fn pool(size: Int) -> pog.Connection {
   pool_with(size, fn(config) { config })
 }

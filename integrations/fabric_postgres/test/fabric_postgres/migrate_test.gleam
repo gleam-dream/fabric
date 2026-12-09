@@ -26,7 +26,7 @@ fn versions(connection: pog.Connection, schema: String) -> List(Int) {
 }
 
 pub fn migrate_creates_the_schema_once_and_again_changes_nothing_test() {
-  let connection = support.pool(2)
+  use connection <- support.using_pool(2)
   let schema = support.schema()
   let assert Ok(settings) =
     fabric_postgres.settings(connection, node: "a")
@@ -44,7 +44,7 @@ pub fn migrate_creates_the_schema_once_and_again_changes_nothing_test() {
 /// Nodes starting together all migrate: one applies the migrations, the
 /// others wait for its lock and find nothing left to do.
 pub fn concurrent_migrations_all_succeed_and_apply_once_test() {
-  let connection = support.pool(12)
+  use connection <- support.using_pool(12)
   let schema = support.schema()
   let assert Ok(settings) =
     fabric_postgres.settings(connection, node: "a")
@@ -67,7 +67,7 @@ pub fn concurrent_migrations_all_succeed_and_apply_once_test() {
 /// A database a newer version of this package migrated further is left
 /// as it is.
 pub fn migrate_leaves_a_newer_schema_alone_test() {
-  let connection = support.pool(2)
+  use connection <- support.using_pool(2)
   let schema = support.schema()
   let settings = support.migrated(connection, "a", schema)
   let assert Ok(_) =
@@ -94,7 +94,7 @@ pub fn migrate_reports_an_unreachable_database_test() {
 
 /// Two schemas in one database hold separate runs.
 pub fn stores_in_separate_schemas_are_apart_test() {
-  let connection = support.pool(2)
+  use connection <- support.using_pool(2)
   let one = support.migrated(connection, "a", support.schema())
   let other = support.migrated(connection, "a", support.schema())
   fabric_postgres.backend(one).insert("run-a1", "one", backend.Release)

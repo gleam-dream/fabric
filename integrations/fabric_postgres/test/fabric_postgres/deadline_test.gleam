@@ -53,7 +53,7 @@ fn runtime(runs) {
 }
 
 pub fn overdue_signal_is_swept_after_store_loss_and_can_be_pruned_test() {
-  let connection = support.pool(4)
+  use connection <- support.using_pool(4)
   let settings = support.migrated(connection, "deadline", support.schema())
   let backend = fabric_postgres.backend(settings)
   let assert Ok(id) = run.parse_id("pg-deadline-run")

@@ -27,7 +27,8 @@ pub fn a_suspended_run_is_approved_after_a_store_restart_and_finishes_test() {
   let agent = agents.agent(gate, 500)
   let schema = support.schema()
   let name = process.new_name("fabric_postgres_runs")
-  let settings = support.migrated(support.pool(4), "a", schema)
+  use connection <- support.using_pool(4)
+  let settings = support.migrated(connection, "a", schema)
   let #(owner, id) =
     agents.owned(fn() {
       let assert Ok(runs) = fabric_postgres.store(name, settings)
@@ -138,7 +139,8 @@ fn stored_version(backend: backend.LeasedBackend, id: run.RunId) -> Int {
 /// Configuration composes with the public PostgreSQL adapter. Old records
 /// stay readable after the application switches its writer to version 4.
 pub fn the_postgres_adapter_supports_the_write_version_window_test() {
-  let settings = support.migrated(support.pool(4), "a", support.schema())
+  use connection <- support.using_pool(4)
+  let settings = support.migrated(connection, "a", support.schema())
   let backend = fabric_postgres.backend(settings)
   let gate = agents.gate()
   let agent = agents.agent(gate, 500)

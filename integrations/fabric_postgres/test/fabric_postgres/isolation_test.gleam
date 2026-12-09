@@ -80,7 +80,7 @@ fn table(schema: String) -> String {
 /// when a concurrent transaction commits a change to its row first, and
 /// changes no row under READ COMMITTED: the difference the backend maps.
 pub fn a_blocked_update_fails_only_under_repeatable_read_test() {
-  let holder = support.pool(2)
+  use holder <- support.using_pool(2)
   let schema = support.schema()
   let backend = fabric_postgres.backend(support.migrated(holder, "a", schema))
   let schema_table = table(schema)
@@ -115,7 +115,7 @@ pub fn a_blocked_update_fails_only_under_repeatable_read_test() {
 /// `Conflict` at both levels, and a claim blocked behind a concurrent
 /// lease taker is `LeaseRefused` with the new holder.
 pub fn blocked_writes_report_the_committed_row_at_both_levels_test() {
-  let holder = support.pool(2)
+  use holder <- support.using_pool(2)
   list.each([support.pool(2), repeatable_read(2)], fn(connection) {
     let schema = support.schema()
     let _ = support.migrated(holder, "a", schema)
@@ -149,7 +149,7 @@ pub fn blocked_writes_report_the_committed_row_at_both_levels_test() {
 /// revision, the lease untouched) still renews it at both levels: under
 /// REPEATABLE READ it is retried after its 40001.
 pub fn a_blocked_renewal_still_renews_at_both_levels_test() {
-  let holder = support.pool(2)
+  use holder <- support.using_pool(2)
   list.each([support.pool(2), repeatable_read(2)], fn(connection) {
     let schema = support.schema()
     let _ = support.migrated(holder, "a", schema)
