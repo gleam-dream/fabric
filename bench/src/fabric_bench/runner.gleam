@@ -1,0 +1,221 @@
+//// Runs one task in one arm with one model and measures the run.
+
+import fabric
+import fabric/agent
+import fabric/model.{AssistantMessage}
+import fabric/policy
+import fabric/run
+import fabric/store
+import fabric/tool
+import fabric/view
+import fabric_bench/arm.{type Arm}
+import fabric_bench/task.{type Task}
+import fabric_sandbox
+import fabric_sandbox/persistence
+import fabric_sandbox/workspace
+import gleam/bit_array
+import gleam/erlang/process.{type Subject}
+import gleam/int
+import gleam/json
+import gleam/list
+import gleam/option.{None}
+import gleam/string
+import gleam/time/duration
+import gleam/time/timestamp
+
+/// How a run is made.
+pub type Settings {
+  Settings(
+    /// The model's window, in tokens.
+    window: Int,
+    /// Which repetition this is; it is part of the run id.
+    round: Int,
+    /// The model's name as results report it.
+    model_name: String,
+    /// The least time between two model calls, in milliseconds.
+    gap_ms: Int,
+  )
+}
+
+/// One run's measurements: a row of the results file.
+pub type Row {
+  Row(
+    task: String,
+    arm: String,
+    model: String,
+    round: Int,
+    window: Int,
+    /// Whether the run completed with an answer the task's check accepts.
+    success: Bool,
+    /// `completed`, or how the run ended otherwise.
+    outcome: String,
+    /// Model attempts.
+    turns: Int,
+    input_tokens: Int,
+    output_tokens: Int,
+    /// The largest request the model received, in estimated tokens.
+    max_view: Int,
+    /// The size of the whole recorded transcript, in estimated tokens.
+    transcript: Int,
+    /// Calls to the view tools.
+    view_calls: Int,
+    /// Time spent in model calls, without the pacing gap.
+    model_ms: Int,
+    wall_ms: Int,
+    answer: String,
+  )
+}
+
+/// Runs `task` in `arm` with `inner` as the model.
+pub fn run(
+  task: Task,
+  arm: Arm,
+  inner: model.Model,
+  settings: Settings,
+) -> Row {
+  let sizes = process.new_subject()
+  let observe = fn(size) { process.send(sizes, size) }
+  let id = arm.run_id(task.name, arm, settings.round)
+  let model =
+    inner
+    |> arm.paced(settings.gap_ms, process.sleep)
+    |> arm.wrap(arm, settings.window, observe)
+  let tools = case task.files {
+    [] -> task.tools
+    files -> [sandbox_tool(id, files), ..task.tools]
+  }
+  let assert Ok(the_agent) =
+    agent.build(fn() {
+      let spec =
+        agent.new(
+          "bench-" <> task.name <> "-" <> arm.name(arm),
+          model,
+          tools,
+          policy.always_allow(),
+        )
+        |> agent.with_system_prompt(arm.system_prompt(arm, settings.window))
+        |> agent.with_max_turns(80)
+        |> agent.with_tool_timeout(run.After(duration.seconds(30)))
+        |> agent.with_model_timeout(run.After(duration.seconds(320)))
+      case arm {
+        arm.View ->
+          spec
+          |> agent.with_view(settings.window)
+          |> agent.with_status_line(fn(meter: view.Meter) {
+            observe(meter.view_tokens)
+            arm.status_line(meter)
+          })
+        _ -> spec
+      }
+    })
+  let runs = store.in_memory(process.new_name("bench_runs"))
+  let assert Ok(Nil) = store.start(runs)
+  let started = timestamp.system_time()
+  let assert Ok(handle) =
+    fabric.start(
+      runs,
+      the_agent,
+      id:,
+      context: Nil,
+      prompt: task.prompt,
+      correlation: None,
+    )
+  let status = fabric.await(handle, within: duration.minutes(25))
+  let wall = timestamp.difference(started, timestamp.system_time())
+  let assert Ok(snapshot) = fabric.snapshot(handle)
+  let assert Ok(Nil) = store.stop(runs)
+  let #(outcome, answer) = case status {
+    Ok(run.Finished(run.Completed(answer))) -> #("completed", answer)
+    Ok(run.Finished(other)) -> #(run.describe_outcome(other), "")
+    Ok(other) -> #(string.inspect(other), "")
+    Error(error) -> #(fabric.describe_error(error), "")
+  }
+  let replies = case snapshot.replies {
+    run.EveryReply(replies) -> replies
+    run.RepliesMissing(replies) -> replies
+  }
+  Row(
+    task: task.name,
+    arm: arm.name(arm),
+    model: settings.model_name,
+    round: settings.round,
+    window: settings.window,
+    success: outcome == "completed" && task.check(answer),
+    outcome: string.slice(outcome, 0, 300),
+    turns: snapshot.turns_used,
+    input_tokens: snapshot.usage.input_tokens,
+    output_tokens: snapshot.usage.output_tokens,
+    max_view: largest(sizes, 0),
+    transcript: arm.estimate(snapshot.transcript),
+    view_calls: list.fold(snapshot.transcript, 0, fn(total, message) {
+      case message {
+        AssistantMessage(turn) ->
+          total
+          + list.count(turn.calls, fn(call) { view.is_view_tool(call.name) })
+        _ -> total
+      }
+    }),
+    // A model call's duration includes the pacing gap; leave it out.
+    model_ms: list.fold(replies, 0, fn(total, reply) {
+      total + duration.to_milliseconds(reply.duration) - settings.gap_ms
+    }),
+    wall_ms: duration.to_milliseconds(wall),
+    answer: string.slice(answer, 0, 300),
+  )
+}
+
+/// The sandbox's `lua` tool over a workspace seeded with `files` for the
+/// run `id`: the seed is saved as the run's latest tree, which the first
+/// call restores.
+fn sandbox_tool(
+  id: run.RunId,
+  files: List(#(String, String)),
+) -> tool.Tool(Nil) {
+  let trees = process.new_name("bench_trees")
+  let assert Ok(Nil) = persistence.start_in_memory(trees)
+  let kept = persistence.in_memory(trees)
+  let seeded =
+    workspace.restore(
+      workspace.limits(),
+      list.map(files, fn(file) { #(file.0, bit_array.from_string(file.1)) }),
+    )
+  let assert Ok(Nil) =
+    kept.save(
+      run.id_to_string(id),
+      workspace.tree(seeded),
+      workspace.files(seeded),
+    )
+  let sandbox =
+    fabric_sandbox.new(process.new_name("bench_sandbox"))
+    |> fabric_sandbox.with_persistence(kept)
+  let assert Ok(Nil) = fabric_sandbox.start(sandbox)
+  fabric_sandbox.tool(sandbox)
+}
+
+fn largest(sizes: Subject(Int), most: Int) -> Int {
+  case process.receive(sizes, 0) {
+    Ok(size) -> largest(sizes, int.max(most, size))
+    Error(Nil) -> most
+  }
+}
+
+pub fn to_json(row: Row) -> json.Json {
+  json.object([
+    #("task", json.string(row.task)),
+    #("arm", json.string(row.arm)),
+    #("model", json.string(row.model)),
+    #("round", json.int(row.round)),
+    #("window", json.int(row.window)),
+    #("success", json.bool(row.success)),
+    #("outcome", json.string(row.outcome)),
+    #("turns", json.int(row.turns)),
+    #("input_tokens", json.int(row.input_tokens)),
+    #("output_tokens", json.int(row.output_tokens)),
+    #("max_view", json.int(row.max_view)),
+    #("transcript", json.int(row.transcript)),
+    #("view_calls", json.int(row.view_calls)),
+    #("model_ms", json.int(row.model_ms)),
+    #("wall_ms", json.int(row.wall_ms)),
+    #("answer", json.string(row.answer)),
+  ])
+}

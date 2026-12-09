@@ -36,6 +36,8 @@
             "test/fixtures/llm/**"
             "docs/evidence/**"
             "consumers/writing/fixtures/**"
+            "bench/test/cassettes/**"
+            "bench/results/**"
           ];
           programs.gleam.enable = true;
           programs.nixfmt.enable = true;

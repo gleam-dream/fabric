@@ -4,11 +4,12 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 native_output="$(mktemp -d)"
 trap 'rm -rf "$native_output"' EXIT
-unset OPENAI_API_KEY TYPESAFE_API_KEY FABRIC_DECISION_MODEL FABRIC_CLASSIFIER_MODEL
+unset OPENAI_API_KEY TYPESAFE_API_KEY GEMINI_API_KEY ANTHROPIC_API_KEY FABRIC_DECISION_MODEL FABRIC_CLASSIFIER_MODEL
+unset BENCH_PROVIDER BENCH_RECORD
 export PYTHONDONTWRITEBYTECODE=1
 for package in . consumers/saga_tool integrations/fabric_postgres integrations/fabric_sandbox consumers/relay_tools \
   consumers/app consumers/graph consumers/decision consumers/jobs consumers/writing \
-  consumers/approvers_hellhound examples/usage experiments/workflow_composition; do (
+  consumers/approvers_hellhound examples/usage experiments/workflow_composition bench; do (
     cd "$package"
     gleam build --warnings-as-errors
     includes=()

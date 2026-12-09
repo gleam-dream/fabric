@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# Live benchmark runs (bench/, ADR 0039). They make real provider requests
+# and spend tokens; no gate runs them. Run inside `nix develop`.
+#
+# Keys come from the environment only: GEMINI_API_KEY (google, the
+# default), OPENAI_API_KEY or ANTHROPIC_API_KEY. This script never reads a
+# file for them; load your own first, for example:
+#
+#   set -a; . ~/.env; set +a
+#   dev/bench-live --rounds 3 --gap-ms 4000
+#   dev/bench-live --record --gap-ms 4000
+#
+# Options:
+#   --provider google|openai|anthropic   (google)
+#   --model ID                           (the provider's default)
+#   --tasks lookup,ledger,logs,sales     (all)
+#   --arms full,compact,view             (all)
+#   --rounds N                           (1)
+#   --window TOKENS                      (24000)
+#   --gap-ms MS    least time between model calls, for rate limits (0)
+#   --out FILE     results, JSON Lines (bench/results/<date>-<model>.jsonl)
+#   --record       record one view run per task into bench/test/cassettes,
+#                  the cassettes the replay tests use; a run whose answer
+#                  fails its task's check leaves that task's cassette as it
+#                  was
+set -euo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd)"
+provider=google
+model=
+tasks=lookup,ledger,logs,sales
+arms=full,compact,view
+rounds=1
+window=24000
+gap_ms=0
+out=
+record=
+while [ $# -gt 0 ]; do
+  case "$1" in
+  --provider) provider="$2" && shift 2 ;;
+  --model) model="$2" && shift 2 ;;
+  --tasks) tasks="$2" && shift 2 ;;
+  --arms) arms="$2" && shift 2 ;;
+  --rounds) rounds="$2" && shift 2 ;;
+  --window) window="$2" && shift 2 ;;
+  --gap-ms) gap_ms="$2" && shift 2 ;;
+  --out) out="$2" && shift 2 ;;
+  --record) record=1 && shift ;;
+  *)
+    echo "bench-live: unknown option $1" >&2
+    exit 2
+    ;;
+  esac
+done
+if [ -n "$record" ]; then
+  arms=view
+  rounds=1
+fi
+if [ -z "$out" ]; then
+  out="$root/bench/results/$(date +%Y-%m-%d)-${model:-$provider}.jsonl"
+fi
+if [ -e "$out" ]; then
+  echo "bench-live: $out exists; each measurement gets its own file" >&2
+  exit 2
+fi
+mkdir -p "$(dirname "$out")"
+out="$(cd "$(dirname "$out")" && pwd)/$(basename "$out")"
+cd "$root/bench"
+export BENCH_PROVIDER="$provider" BENCH_TASKS="$tasks" BENCH_ARMS="$arms" \
+  BENCH_ROUNDS="$rounds" BENCH_WINDOW="$window" BENCH_GAP_MS="$gap_ms" \
+  BENCH_OUT="$out"
+if [ -n "$model" ]; then export BENCH_MODEL="$model"; fi
+if [ -n "$record" ]; then export BENCH_RECORD="$root/bench/test/cassettes"; fi
+gleam run -m fabric_bench
+if [ -n "$record" ]; then
+  # A cassette must never hold a credential; fail loudly if one slipped in.
+  if grep -il -e 'x-goog-api-key' -e '"authorization"' -e 'x-api-key' \
+    -e 'bearer ' test/cassettes/*.json; then
+    echo "bench-live: a cassette names a credential header; do not commit it" >&2
+    exit 1
+  fi
+  # Nor the key itself, in any form: the pattern comes from the environment
+  # through a file descriptor, so it is never printed or put on a command
+  # line. Only the names of the files that hold it are printed.
+  case "$provider" in
+  google) key_variable=GEMINI_API_KEY ;;
+  openai) key_variable=OPENAI_API_KEY ;;
+  anthropic) key_variable=ANTHROPIC_API_KEY ;;
+  esac
+  if [ -n "${!key_variable:-}" ] &&
+    grep -F -l -f <(printf '%s\n' "${!key_variable}") test/cassettes/*.json; then
+    echo "bench-live: a cassette holds the $key_variable value; do not commit it" >&2
+    exit 1
+  fi
+fi
+echo "results: $out"

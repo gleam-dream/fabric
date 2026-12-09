@@ -12,6 +12,7 @@ pub opaque type Ledger {
 
 type LedgerMessage {
   Record(String, Subject(Nil))
+  Tick(String, Subject(Int))
   Entries(Subject(List(String)))
 }
 
@@ -37,6 +38,12 @@ pub fn new() -> Probe {
 
 pub fn record(probe: Probe, entry: String) -> Nil {
   process.call(probe.ledger.subject, 30_000, Record(entry, _))
+}
+
+/// Records `entry` and returns how many such entries the ledger then
+/// holds, in one step, so concurrent callers each get their own count.
+pub fn tick(probe: Probe, entry: String) -> Int {
+  process.call(probe.ledger.subject, 30_000, Tick(entry, _))
 }
 
 pub fn entries(probe: Probe) -> List(String) {
@@ -91,6 +98,11 @@ fn ledger_loop(subject: Subject(LedgerMessage), entries: List(String)) -> Nil {
     Record(entry, reply) -> {
       process.send(reply, Nil)
       ledger_loop(subject, [entry, ..entries])
+    }
+    Tick(entry, reply) -> {
+      let entries = [entry, ..entries]
+      process.send(reply, list.count(entries, fn(e) { e == entry }))
+      ledger_loop(subject, entries)
     }
     Entries(reply) -> {
       process.send(reply, list.reverse(entries))

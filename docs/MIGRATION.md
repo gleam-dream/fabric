@@ -2,9 +2,117 @@
 
 This guide has one part for each breaking release, newest first. An application that skips a release works through the older part first, then the newer one.
 
+- [From 0.8 to 0.9](#migrating-from-08-to-09)
 - [From 0.7 to 0.8](#migrating-from-07-to-08)
 - [From 0.6 to 0.7](#migrating-from-06-to-07)
 - [From 0.5 to 0.6](#migrating-from-05-to-06)
+
+## Migrating from 0.8 to 0.9
+
+Fabric 0.9.0 is a breaking release. Change the dependency to `fabric >= 0.9.0 and < 0.10.0` in `gleam.toml`, then work through the sections below. Neither `fabric_postgres` nor `fabric_sandbox` is released with 0.9.0, as [the last section](#the-postgresql-adapter-stays-on-fabric-08) describes.
+
+| Change                                                                                                            | Who must act                                                                                       |
+| ----------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| [`open` and `recover` refuse a sub-agent's own id](#open-and-recover-refuse-a-sub-agents-own-id)                  | Applications that open or recover a sub-agent run by its id, and code that matches `fabric.Error`  |
+| [`graph.RunnerBusy` is removed](#graphrunnerbusy-is-removed)                                                      | Code that matches `graph.Error` exhaustively or names `RunnerBusy`                                 |
+| [`model.Message` has two new variants](#modelmessage-has-two-new-variants)                                        | Code that matches `model.Message` exhaustively                                                     |
+| [`agent.ConfigError` and `agent.Limit` have new variants](#agentconfigerror-and-agentlimit-have-new-variants)     | Code that matches either exhaustively                                                              |
+| [A string tool output reaches the model as text](#a-string-tool-output-reaches-the-model-as-text)                 | Applications that read transcripts, histories or prompts that hold tool results, and tests that do |
+| [Graph callback failures read "timed out" and "crashed: …"](#graph-callback-failures-read-timed-out-and-crashed-) | Applications that read the text of a graph callback failure                                        |
+| [Records move to version 11 and histories to version 2](#records-move-to-version-11-and-histories-to-version-2)   | Applications that deploy node by node or keep `history.codec` output that older nodes read         |
+| [The PostgreSQL adapter stays on Fabric 0.8](#the-postgresql-adapter-stays-on-fabric-08)                          | Applications that use `fabric_postgres`                                                            |
+
+New in 0.9.0 and not breaking: `model.call`, which runs a model's function in the caller's process, so one model can wrap another to change its requests, observe its replies or route between models ([ADR 0037](https://github.com/gleam-dream/fabric/blob/main/docs/adr/0037-let-applications-call-a-model.md)); and the model-managed view: `agent.with_view(window)` gives the model a view of its transcript that it edits with four view tools (`fabric/view`), `agent.with_status_line` formats the status line that ends each request, and `agent.with_recall_scope` decides which earlier runs a recall may read ([ADR 0033](https://github.com/gleam-dream/fabric/blob/main/docs/adr/0033-let-the-model-manage-its-view.md), [ADR 0034](https://github.com/gleam-dream/fabric/blob/main/docs/adr/0034-continue-a-conversation-from-its-view.md)). An agent without a view runs as in 0.8. Fabric 0.9.0 depends on the same ranges of llm_wire, http_gun, json_blueprint and sinal as Fabric 0.8.1, so no sibling package moves.
+
+### `open` and `recover` refuse a sub-agent's own id
+
+**What changed.** `fabric.open` and `fabric.recover` given the id of a sub-agent run (one started by `agent.with_sub_agent`) return the new error `fabric.SubAgentRun(root)`, naming the family's root run, and change nothing. Its `error_kind` is `Refused`.
+
+**Why.** A handle opened by the sub-agent's own id has no parent, so a runner started through it never told the delegating parent that the sub-agent ended, and the parent stayed parked. The decision is [ADR 0032](https://github.com/gleam-dream/fabric/blob/main/docs/adr/0032-a-sub-agent-recovers-through-its-family.md).
+
+**Who is affected.** Applications that open or recover a sub-agent by its id, and code that matches `fabric.Error` exhaustively: it no longer compiles.
+
+**What to do.** Open or recover the root instead, then reach the sub-agent through the root's handle with `fabric.child`; a store's sweeper for the root recovers the family too. A root that is a graph run is recovered with `graph.recover`. Add a `SubAgentRun(root)` arm, or a catch-all, to exhaustive matches.
+
+### `graph.RunnerBusy` is removed
+
+**What changed.** `graph.Error` no longer has `RunnerBusy`. No graph command returned it: `cancel`, the only command a live graph runner takes, commits the cancellation to the record when the runner does not take it within `with_command_timeout`, and the other commands work on the stored record.
+
+**Who is affected.** Code that matches `graph.Error` exhaustively with a `RunnerBusy` arm, or names it: it no longer compiles.
+
+**What to do.** Delete the arm. `Contended` is still the graph error to retry.
+
+### `model.Message` has two new variants
+
+**What changed.** `model.Message` has two new variants, both carried over from an earlier run's view (`fabric.generated_messages` of an agent with a view):
+
+- `model.ElidedResultMessage(call_id, retained)`: a result that view elided, as a stub.
+- `model.CondensedMessage(call_id, summary, results)`: the result of the condense call that removed a range of exchanges, with its summary and the results the range held.
+
+`model.Retained` names the run whose record keeps such a result, and where in it. `fabric/llm` sends a stub to a model without a view as the result `[result elided]` and a condensation as `[condensed] summary`.
+
+**Who is affected.** Code that matches `model.Message` exhaustively, such as a custom `model.Model` that converts messages for a provider, or a tool that renders a transcript: it no longer compiles.
+
+**What to do.** Add an arm for each, or a catch-all. A converter for a model without a view can send them as `fabric/llm` does:
+
+```gleam
+case message {
+  model.ElidedResultMessage(call_id, _) -> tool_result(call_id, "[result elided]")
+  model.CondensedMessage(call_id, summary, _) ->
+    tool_result(call_id, "[condensed] " <> summary)
+  // the other variants as before
+}
+```
+
+### `agent.ConfigError` and `agent.Limit` have new variants
+
+**What changed.** `agent.build` reports the new view settings' problems with new variants: `agent.StatusLineWithoutView` for `with_status_line` without `with_view`, `agent.RecallScopeWithoutView` for `with_recall_scope` without `with_view`, and `agent.InvalidLimit(agent.ViewWindow, value, 1, maximum)` for a window below 1. A tool of the agent's own named like a view tool is refused with the existing `DuplicateToolName`.
+
+**Who is affected.** Code that matches `agent.ConfigError` or `agent.Limit` exhaustively: it no longer compiles.
+
+**What to do.** Add arms for the new variants, or a catch-all.
+
+### A string tool output reaches the model as text
+
+**What changed.** When a tool's output encodes to a JSON string, the model receives the string's text instead of the quoted JSON literal, and an empty string as `(empty)`, which no provider refuses. Any other output is sent as its JSON, as before. The action's state keeps the encoded JSON, so replay, recovery and the stored action are unchanged. The transcript holds what the model received, so a run's messages carry the text: the transcript of a snapshot, `fabric.generated_messages` and `fabric.handover_history`. A record written by 0.8 keeps the JSON it was written with; nothing rewrites a stored transcript. The decision is [ADR 0038](https://github.com/gleam-dream/fabric/blob/main/docs/adr/0038-send-text-tool-output-as-text.md).
+
+```text
+0.8: "{\"page\":1}"   (with escaped quotes and \n for each newline)
+0.9: {"page":1}
+```
+
+**Who is affected.** Every agent with a tool whose output codec encodes a string: what its model sees changes, and so do the transcript and the messages a follow-on run continues from. Applications that parse tool results out of transcripts or histories, and tests that assert them, see text where they saw JSON. On Gemini, llm_wire sends result text that spells a JSON object as that object.
+
+**What to do.** Read a string tool result as text. A tool that needs the model to tell a string from the number or object it spells returns a structured output instead. A history stored by 0.8 holds JSON literals and stays valid input.
+
+### Graph callback failures read "timed out" and "crashed: …"
+
+**What changed.** A graph callback that runs past `with_callback_timeout` or crashes is now described as `timed out` or `crashed: ` and the reason, wherever its text appears: `graph.CallbackFailed`, `graph.PolicyFailed`, `graph.OperationFailed`, a child read's `graph.Uncertain`, and a blocked run's `graph.InvalidResult` and mapping failures. In 0.8 several of these held the inspected failure instead, such as `Error(TimedOut)`. The design's graph bounds table lists each outcome.
+
+**Who is affected.** Applications or tests that match or display the text of these failures.
+
+**What to do.** Match `timed out` and the `crashed: ` prefix. A record a 0.8 node stored keeps the text it was written with.
+
+### Records move to version 11 and histories to version 2
+
+**What changed.** Fabric 0.9 writes run records as version 11 by default, and reads versions 1 through 11. Version 11 is needed to store original input that holds the stubs and condensations of an earlier run's view; with an earlier writer such a start is refused with `fabric.HistoryUnsupported` before anything is stored. Fabric's own elisions for an agent with a view are kept under an optional key that any version may hold and an older reader ignores. `history.codec` writes `fabric.history.v2` only for a history that holds a stub or a condensation, and `fabric.history.v1` otherwise; it reads both.
+
+**Who is affected.** Applications that deploy node by node or may roll back: a 0.8 node cannot read a version 11 record, or a version 2 history. Applications that start runs from the history of an agent with a view.
+
+**What to do.** Keep writing version 10 until every node that reads the store runs 0.9, then move to 11:
+
+```gleam
+// While any 0.8 node still reads the store
+let assert Ok(store) = store.with_record_version(store, 10)
+```
+
+Start a run from the history of an agent with a view only once every node writes version 11. Store a version 2 history only where 0.9 nodes read it. Stored records and histories need no migration.
+
+### The PostgreSQL adapter stays on Fabric 0.8
+
+**What changed.** No `fabric_postgres` release accompanies Fabric 0.9.0. `fabric_postgres-v0.7.0` requires `fabric >= 0.8.0 and < 0.9.0`, so a project that names it cannot resolve Fabric 0.9. The new `fabric_sandbox` package, the `lua` tool over a bounded workspace ([ADR 0036](https://github.com/gleam-dream/fabric/blob/main/docs/adr/0036-one-sandbox-package-with-its-own-persistence.md)), is not released either.
+
+**What to do.** An application on PostgreSQL stays on Fabric 0.8 until an adapter release for 0.9 is announced. It can prepare by writing version 10 records, as [the section above](#records-move-to-version-11-and-histories-to-version-2) describes, so its stored runs stay readable by both releases.
 
 ## Migrating from 0.7 to 0.8
 
