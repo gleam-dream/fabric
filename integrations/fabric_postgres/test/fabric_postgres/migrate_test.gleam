@@ -124,13 +124,22 @@ pub fn a_schema_name_is_a_plain_lowercase_identifier_test() {
     fabric_postgres.with_schema(settings, string.repeat("a", 63))
 }
 
-/// Each cigogne file's up section is its migration's statements, in order.
+/// The cigogne files are exactly the migrations, and each file's up
+/// section is its migration's statements, in order.
 pub fn the_cigogne_files_hold_the_same_statements_test() {
+  let assert Ok(files) = support.list_directory("priv/migrations")
+  list.sort(files, string.compare)
+  |> should.equal(
+    list.map(migrations.all(), fn(migration) { migration.file })
+    |> list.sort(string.compare),
+  )
   list.each(migrations.all(), fn(migration) {
     let assert Ok(text) =
       support.read_file("priv/migrations/" <> migration.file)
     let assert Ok(#(_, rest)) = string.split_once(text, "--- migration:up")
     let assert Ok(#(up, _)) = string.split_once(rest, "--- migration:down")
+    // Splitting on ";\n" assumes each statement ends its own line and no
+    // statement holds ";\n" inside it.
     up
     |> string.split(";\n")
     |> list.map(string.trim)

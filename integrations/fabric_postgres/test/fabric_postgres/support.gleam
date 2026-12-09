@@ -19,6 +19,11 @@ pub fn unique() -> Int
 @external(erlang, "fabric_postgres_test_ffi", "read_file")
 pub fn read_file(path: String) -> Result(String, Nil)
 
+/// The names of the entries in the directory at `path`, relative to the
+/// package root, in no particular order.
+@external(erlang, "fabric_postgres_test_ffi", "list_directory")
+pub fn list_directory(path: String) -> Result(List(String), Nil)
+
 /// The throwaway cluster's URL. These tests run only through
 /// `scripts/test-postgres.sh`, which sets it; without it they fail rather
 /// than pass untested.

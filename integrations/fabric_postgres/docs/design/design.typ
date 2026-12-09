@@ -52,7 +52,7 @@
 #points([The adapter emits no domain events and stores no deployment callbacks. Fabric originates lifecycle observations after its own confirmed transitions.], [Settings are an immutable value object; diagnostics are an immutable observation. A pruning closure is a transaction-local aggregate view over parent-owned family membership, not a persisted second family entity.])
 ]
 #subsection(title: "Row shape")[
-The runtime migrations and the retained cigogne migrations are the executable schema definitions, and tests compare their statements exactly. The block below states the current row shape.
+The runtime migrations and the retained cigogne migrations are the executable schema definitions, and tests compare their statements exactly and check that priv/migrations holds a file for every migration and no other. The block below states the current row shape.
 #code-block("sql", ```
 CREATE TABLE fabric_runs (
   run_id text PRIMARY KEY CHECK (run_id ~ '^[A-Za-z0-9_-]{1,128}$'),
