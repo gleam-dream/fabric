@@ -240,6 +240,7 @@ flowchart LR
 - The application starts and stops HTTP clients, database pools, verifiers, and store supervision. Context and credentials stay live in the application and are not stored with runs.
 - Dropping a run handle does not cancel its run. `open` reads or commands a run; `recover` takes over work only when its prior runner is gone. On an unleased store, recover after the prior owner has stopped. A leased store checks ownership before takeover. A sub-agent recovers through its family: `recover` and `open` refuse a sub-agent run's own id with `fabric.SubAgentRun`, which names the root run to recover or open instead; `child` reaches the sub-agent through the root's handle.
 - If a tool or operation may have reached an external system without a saved result, Fabric retains it as uncertain and blocks dependent progress until it is reconciled. Declare replay only when repeating that effect is safe.
+- Records carry a format version. Version 11 holds a run whose input carries the stubs and condensations of an earlier run's model-managed view (`fabric.generated_messages` of an agent with `agent.with_view`), and it is the default writer. During a rolling upgrade, keep every node writing version 10 (`store.with_record_version(store, 10)`) until every node reads 11: a version 10 writer refuses such a run with `fabric.HistoryUnsupported` before storing anything, and stores every other run as before.
 - The directory store supports process or VM restart on one host, but does not promise power-loss durability. Use an application backend for production durability; see the [PostgreSQL adapter](https://github.com/gleam-dream/fabric/blob/main/integrations/fabric_postgres/README.md).
 - Set execution bounds before starting work. Model/tool timeouts are not a whole-run
   deadline; token and family budgets are opt-in. See [agent](https://github.com/gleam-dream/fabric/blob/main/src/fabric/agent.gleam)
@@ -382,8 +383,9 @@ fn tell(
 <!-- prettier-ignore-end -->
 
 For a short wait, a follow-on run may instead continue the handed-over
-conversation. `fabric.handover_history` returns the run's transcript with the
-decision as the call's result, and `input.continuation` takes it as the
+conversation. `fabric.handover_history` returns the run's transcript (for an
+agent with a model-managed view, its final view) with the decision as the
+call's result, and `input.continuation` takes it as the
 follow-on run's whole input with no new user message, so the model continues
 from the decision as it would have in the original run. That input carries
 every read the waiting run made, however stale, and `input.continuation`

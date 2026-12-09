@@ -272,6 +272,12 @@ fn wire_message(message: model.Message) -> Result(message.Message, ModelError) {
       restore_turn(turn) |> result.map(message.Assistant)
     model.ToolResultMessage(call_id, content) ->
       Ok(message.ToolResult(call_id, content))
+    // Carried-over view history reaches a model without a view as plain
+    // messages; a model with a view receives its stubs from the view.
+    model.ElidedResultMessage(call_id, _) ->
+      Ok(message.ToolResult(call_id, "[result elided]"))
+    model.CondensedMessage(call_id, summary, _) ->
+      Ok(message.ToolResult(call_id, "[condensed] " <> summary))
   }
 }
 

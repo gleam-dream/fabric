@@ -1801,11 +1801,12 @@ fn admitted(
       case registry.is_delegation(env.registry, call.name) {
         // A view edit changes only the view, which is computed from the
         // record: it is settled here, never dispatched, so it is never
-        // uncertain (ADR 0033).
+        // uncertain (ADR 0033). A recall of content an earlier run's record
+        // keeps reads that record, so it runs as a task (ADR 0034).
         False if env.view != None ->
-          case view.is_view_tool(call.name) {
-            True -> record(run.Succeeded(view_edit_output))
-            False -> read_admitted(env, record(run.Queued), others)
+          case view.is_view_tool(call.name), recalls_elsewhere(state, call) {
+            True, False -> record(run.Succeeded(view_edit_output))
+            _, _ -> read_admitted(env, record(run.Queued), others)
           }
         False -> read_admitted(env, record(run.Queued), others)
         True ->
@@ -1815,6 +1816,18 @@ fn admitted(
           )
       }
   }
+}
+
+/// Whether `call` recalls content that another run's record keeps.
+fn recalls_elsewhere(state: State, call: ToolCall) -> Bool {
+  call.name == view.recall_tool
+  && view_core.retained_target(
+    state.transcript,
+    state.initial_message_count,
+    state.history,
+    call,
+  )
+  != None
 }
 
 /// The output recorded for a view edit: the empty string its tool's
@@ -1995,7 +2008,8 @@ fn lose(
 
 /// A tool body that stopped without a result of its own: it crashed, ran
 /// past its timeout, or its task exited. A replayable tool with attempts
-/// left is queued and started again; any other action becomes uncertain.
+/// left is queued and started again; a view tool without attempts left
+/// failed; any other action becomes uncertain.
 fn interrupted(
   env: Env(context),
   state: State,
@@ -2015,6 +2029,21 @@ fn interrupted(
               replays: action.replays + 1,
             ),
           )
+        // A view tool has no effect beyond reading a record, so a body
+        // that stopped without a result failed, and did nothing.
+        run.Running, False if env.view != None ->
+          case view.is_view_tool(action.call.name) {
+            True ->
+              Ok(
+                ActionRecord(
+                  ..action,
+                  state: run.ToolFailed(invocation.error_content(evidence)),
+                ),
+              )
+            False ->
+              lose(id, evidence)(action.state)
+              |> result.map(fn(next) { ActionRecord(..action, state: next) })
+          }
         _, _ ->
           lose(id, evidence)(action.state)
           |> result.map(fn(next) { ActionRecord(..action, state: next) })
@@ -2160,6 +2189,10 @@ fn call_model(env: Env(context), state: State) -> #(State, List(Effect)) {
                 state.transcript,
                 state.initial_message_count,
                 state.history,
+              ),
+              editable: view_core.editable(
+                state.transcript,
+                state.initial_message_count,
               ),
               by_fabric: state.view_elided,
               reserved: reserved(env, tools),
@@ -2779,6 +2812,17 @@ fn in_flight(actions: List(ActionRecord)) -> Bool {
   })
 }
 
+/// The run's messages as its view shows them now (`view_core.final`): its
+/// final view once it has ended, which a follow-on run continues from.
+pub fn final_view(state: State) -> List(Message) {
+  view_core.final(
+    state.transcript,
+    state.initial_message_count,
+    state.history,
+    state.run,
+  )
+}
+
 pub fn snapshot(state: State) -> run.Snapshot(String) {
   run.Snapshot(
     run: run_id.from_string(state.run),
@@ -2792,5 +2836,6 @@ pub fn snapshot(state: State) -> run.Snapshot(String) {
     transcript: state.transcript,
     actions: list.append(state.history, current(state)),
     replies: state.replies,
+    view: None,
   )
 }

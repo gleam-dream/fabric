@@ -49,6 +49,7 @@ import fabric/internal/registry
 import fabric/internal/run_id
 import fabric/internal/runner_host
 import fabric/internal/store.{type Store}
+import fabric/internal/view as view_core
 import fabric/model.{type Model}
 import fabric/policy
 import fabric/run.{type ActionId}
@@ -58,6 +59,7 @@ import fabric/view
 import gleam/dict.{type Dict}
 import gleam/erlang/process.{type Pid, type Subject}
 import gleam/int
+import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -94,6 +96,9 @@ pub type Setup(context) {
     /// Who may answer the run's approval requests: the agent's approvers,
     /// or for a sub-agent without its own, its parent's.
     approvers: Option(Answerer),
+    /// Which runs a recall may read (`agent.with_recall_scope`); `None`:
+    /// the run's own family.
+    recall_scope: Option(fn(context, run.RunId) -> Bool),
     /// How another process makes this setup again from the agent's
     /// builder, instead of receiving a copy of it (`carried`).
     remake: fn() -> Setup(context),
@@ -148,6 +153,7 @@ fn setup(
     max_result_bytes: admitted.max_result_bytes,
     parent:,
     approvers: admitted.approvers,
+    recall_scope: admitted.recall_scope,
     remake:,
   )
 }
@@ -237,14 +243,29 @@ pub fn clocked(
 /// (`carried`), which committing one needs.
 pub fn work(setup: Setup(context), context: context) -> Work {
   live.Work(
-    invoke: fn(
-      run_id: String,
-      root: String,
-      correlation: Correlation,
-      id: ActionId,
-      call: model.ToolCall,
-    ) {
-      let handler = registry.handler(setup.env.registry, call.name)
+    invoke: fn(state: State, id: ActionId, call: model.ToolCall) {
+      let run_id = state.run
+      let root = state.root
+      let correlation = state.correlation
+      let handler = case
+        setup.env.view,
+        call.name == view.recall_tool,
+        view_core.retained_target(
+          state.transcript,
+          state.initial_message_count,
+          state.history,
+          call,
+        )
+      {
+        Some(_), True, Some(retained) -> {
+          let store = setup.store
+          let scope = setup.recall_scope
+          fn(context, _, _, _) {
+            recall_retained(store, scope, context, root, retained)
+          }
+        }
+        _, _, _ -> registry.handler(setup.env.registry, call.name)
+      }
       let limit = setup.max_result_bytes
       let settles = case
         registry.settles_within(setup.env.registry, call.name)
@@ -288,6 +309,100 @@ pub fn work(setup: Setup(context), context: context) -> Work {
       start_child(setup, context, parent, id, child, call)
     },
   )
+}
+
+/// A recall of content an earlier run's record keeps (ADR 0034): read
+/// through the store when the recall's action runs, and recorded as the
+/// action's result, so the view stays a function of this run's record.
+///
+/// A run outside the recall scope answers that the content is not
+/// available. Without a scope (`agent.with_recall_scope`), the scope is the
+/// family of the run whose root is `root`, which only the other record
+/// shows: a record the store does not hold is not available either, so the
+/// answer never says whether another family's run exists. Within the
+/// scope, a record the store no longer holds answers that the content is no
+/// longer retained, and a store that cannot be read fails the recall, which
+/// the model sees and may repeat.
+fn recall_retained(
+  runs: Store,
+  scope: Option(fn(context, run.RunId) -> Bool),
+  context: context,
+  root: String,
+  retained: model.Retained,
+) -> invocation.Outcome {
+  let other = run_id.to_string(retained.run)
+  let text = fn(text) { invocation.Returned(json.to_string(json.string(text))) }
+  let not_available =
+    text(
+      "not available: run "
+      <> other
+      <> " is outside the runs this run may recall from",
+    )
+  let loaded = case scope {
+    Some(scope) ->
+      case scope(context, retained.run) {
+        True -> Ok(load(runs, other))
+        False -> Error(Nil)
+      }
+    // Without a scope only the run's family is in it. A record that is
+    // missing, of another family or unreadable answers alike, so the answer
+    // says nothing of a run outside the family (ADR 0034); only a store
+    // that failed to answer is reported.
+    None ->
+      case load(runs, other) {
+        Ok(#(_, state)) as loaded if state.root == root -> Ok(loaded)
+        Error(StoreFailed(_)) as failed -> Ok(failed)
+        Ok(_) | Error(_) -> Error(Nil)
+      }
+  }
+  case loaded {
+    Error(Nil) -> not_available
+    Ok(loaded) -> recall_loaded(loaded, retained, other, text)
+  }
+}
+
+fn recall_loaded(
+  loaded: Result(#(store.Entry, State), ReadError),
+  retained: model.Retained,
+  other: String,
+  text: fn(String) -> invocation.Outcome,
+) -> invocation.Outcome {
+  case loaded {
+    Ok(#(_, state)) ->
+      case
+        view_core.retained_content(
+          state.transcript,
+          state.initial_message_count,
+          state.history,
+          retained.exchange,
+          retained.result,
+        )
+      {
+        Ok(content) -> text(content)
+        Error(Nil) ->
+          text(
+            "refused: the record of run "
+            <> other
+            <> " holds no result x"
+            <> int.to_string(retained.exchange)
+            <> "."
+            <> int.to_string(retained.result),
+          )
+      }
+    Error(NotFound) ->
+      text(
+        "no longer retained: the store no longer holds the record of run "
+        <> other
+        <> ", which kept this content",
+      )
+    Error(error) ->
+      invocation.FailedVisibly(invocation.error_content(
+        "the record of run "
+        <> other
+        <> " could not be read: "
+        <> describe_read(error),
+      ))
+  }
 }
 
 /// Applies a late settlement of the action `id` of `run`, a call of the
@@ -1540,7 +1655,7 @@ fn perform(
           let state = runner.state
           executor.Job(
             id,
-            work.invoke(state.run, state.root, state.correlation, id, call),
+            work.invoke(state, id, call),
             registry.timeout(
               runner.setup.env.registry,
               call.name,

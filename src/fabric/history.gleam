@@ -5,14 +5,32 @@
 //// remain with the application. This format is independent of Fabric's
 //// execution records.
 
+import fabric/internal/run_id
 import fabric/internal/tool_call
 import fabric/model
+import fabric/run
+import gleam/list
+import gleam/result
 import json/blueprint/codec
 
+/// The envelope's format: `fabric.history.v2` adds the stubs and
+/// condensations of a view (`model.ElidedResultMessage`,
+/// `model.CondensedMessage`).
+type Format {
+  V1
+  V2
+}
+
 /// Encodes any ordered message list, including empty lists and partial
-/// generated suffixes, in a `fabric.history.v1` envelope. Decoding restores
-/// every field without interpreting opaque strings or normalizing arguments.
-/// `None` and `Some("")` remain distinct.
+/// generated suffixes, in a `fabric.history.v2` envelope when it holds the
+/// stubs or condensations of a view, and otherwise in the
+/// `fabric.history.v1` envelope that Fabric wrote before views, which every
+/// earlier release reads. Both are read. Decoding restores every field
+/// without interpreting opaque strings or normalizing arguments. `None` and
+/// `Some("")` remain distinct; a stub or condensation names its run, the
+/// result's handle in that run's view (exchange and result, each at least
+/// 1) and its size in tokens (at least 0). A `fabric.history.v1` envelope
+/// that holds a stub or a condensation is refused.
 ///
 /// Objects are closed and all fields are required; absent replay metadata is
 /// explicit `null`. Unknown fields, unsupported formats and malformed values
@@ -20,17 +38,45 @@ import json/blueprint/codec
 /// limits apply. Use `input.new` separately to validate restored history for
 /// admission; restoration itself grants no execution authority.
 pub fn codec() -> codec.Codec(List(model.Message)) {
-  use _ <- codec.field(
+  use format <- codec.field(
     "format",
-    codec.string_enum([#("fabric.history.v1", Nil)]),
-    get: fn(_) { Nil },
+    codec.string_enum([#("fabric.history.v1", V1), #("fabric.history.v2", V2)]),
+    get: fn(messages) {
+      case list.any(messages, of_view) {
+        True -> V2
+        False -> V1
+      }
+    },
   )
   use messages <- codec.field(
     "messages",
-    codec.list(message_codec()),
+    messages_codec(format),
     get: fn(messages) { messages },
   )
   codec.success(messages)
+}
+
+fn of_view(message: model.Message) -> Bool {
+  case message {
+    model.ElidedResultMessage(..) | model.CondensedMessage(..) -> True
+    model.UserMessage(_)
+    | model.AssistantMessage(_)
+    | model.ToolResultMessage(..) -> False
+  }
+}
+
+fn messages_codec(format: Format) -> codec.Codec(List(model.Message)) {
+  let check = fn(messages) {
+    case format, list.any(messages, of_view) {
+      V1, True ->
+        Error(
+          "a view's stubs and condensations require format fabric.history.v2",
+        )
+      _, _ -> Ok(messages)
+    }
+  }
+  codec.list(message_codec())
+  |> codec.try_map(decode: check, encode: check, placeholder: [])
 }
 
 fn message_codec() -> codec.Codec(model.Message) {
@@ -44,14 +90,73 @@ fn message_codec() -> codec.Codec(model.Message) {
     use tool_result <- codec.variant("tool_result", result_codec(), fn(r) {
       model.ToolResultMessage(r.0, r.1)
     })
+    use elided <- codec.variant("elided_result", elided_codec(), fn(e) {
+      model.ElidedResultMessage(e.0, e.1)
+    })
+    use condensed <- codec.variant("condensed", condensed_codec(), fn(c) {
+      model.CondensedMessage(c.0, c.1, c.2)
+    })
     codec.match(fn(message) {
       case message {
         model.UserMessage(text) -> user(text)
         model.AssistantMessage(turn) -> assistant(turn)
         model.ToolResultMessage(id, content) -> tool_result(#(id, content))
+        model.ElidedResultMessage(id, retained) -> elided(#(id, retained))
+        model.CondensedMessage(id, summary, results) ->
+          condensed(#(id, summary, results))
       }
     })
   })
+}
+
+fn elided_codec() -> codec.Codec(#(String, model.Retained)) {
+  use id <- codec.field("call_id", codec.string(), get: fn(e) { e.0 })
+  use retained <- codec.field("retained", retained_codec(), get: fn(e) { e.1 })
+  codec.success(#(id, retained))
+}
+
+fn condensed_codec() -> codec.Codec(#(String, String, List(model.Retained))) {
+  use id <- codec.field("call_id", codec.string(), get: fn(c) { c.0 })
+  use summary <- codec.field("summary", codec.string(), get: fn(c) { c.1 })
+  use results <- codec.field(
+    "results",
+    codec.list(retained_codec()),
+    get: fn(c) { c.2 },
+  )
+  codec.success(#(id, summary, results))
+}
+
+const largest = 9_007_199_254_740_991
+
+fn retained_codec() -> codec.Codec(model.Retained) {
+  use run <- codec.field(
+    "run",
+    codec.string()
+      |> codec.try_map(
+        decode: fn(text) {
+          run.parse_id(text) |> result.replace_error("not a run id")
+        },
+        encode: fn(id) { Ok(run_id.to_string(id)) },
+        placeholder: run_id.from_string(""),
+      ),
+    get: fn(r: model.Retained) { r.run },
+  )
+  use exchange <- codec.field(
+    "exchange",
+    codec.integer_between(1, largest),
+    get: fn(r: model.Retained) { r.exchange },
+  )
+  use result <- codec.field(
+    "result",
+    codec.integer_between(1, largest),
+    get: fn(r: model.Retained) { r.result },
+  )
+  use tokens <- codec.field(
+    "tokens",
+    codec.integer_between(0, largest),
+    get: fn(r: model.Retained) { r.tokens },
+  )
+  codec.success(model.Retained(run:, exchange:, result:, tokens:))
 }
 
 fn turn_codec() -> codec.Codec(model.AssistantTurn) {

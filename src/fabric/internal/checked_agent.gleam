@@ -10,7 +10,7 @@ import fabric/internal/registry.{type Registry}
 import fabric/internal/view
 import fabric/model.{type Model}
 import fabric/policy.{type Policy}
-import fabric/run.{type DefinitionId}
+import fabric/run.{type DefinitionId, type RunId}
 import gleam/dict.{type Dict}
 import gleam/int
 import gleam/option.{type Option}
@@ -185,5 +185,8 @@ pub type Admitted(context) {
     max_depth: Int,
     /// The model-managed view (`agent.with_view`), if any.
     view: Option(view.Setting),
+    /// Which runs a recall may read (`agent.with_recall_scope`); `None`:
+    /// the run's own family.
+    recall_scope: Option(fn(context, RunId) -> Bool),
   )
 }

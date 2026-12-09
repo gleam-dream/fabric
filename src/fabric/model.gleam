@@ -63,11 +63,37 @@ pub type AssistantTurn {
   AssistantTurn(text: String, calls: List(ToolCall), data: Option(ProviderData))
 }
 
+/// A message of a conversation. The last two appear only in history carried
+/// over from an earlier run whose agent had a view (`agent.with_view`):
+/// `fabric.generated_messages` and `fabric.handover_history` return that
+/// run's final view, in which content the view elided or condensed is a
+/// reference to the record that keeps it. A run never appends them itself.
 pub type Message {
   UserMessage(text: String)
   /// `turn.calls` is empty for a plain answer.
   AssistantMessage(turn: AssistantTurn)
   ToolResultMessage(call_id: String, content: String)
+  /// The result of the call `call_id`, elided by an earlier run's view: it
+  /// answers the call as a result does, and `retained` names the record
+  /// that keeps its content. A model with a view sees a stub it can recall
+  /// (`view.recall_tool`); any other model a result that says the content
+  /// was elided.
+  ElidedResultMessage(call_id: String, retained: Retained)
+  /// The result of the condense call `call_id` of an earlier run's view:
+  /// the exchanges it condensed are gone, `summary` is what the model wrote
+  /// for them and `results` names the results they held, oldest first. It
+  /// answers the call as a result does. A model with a view sees the
+  /// summary and can recall each result; any other model a result holding
+  /// the summary.
+  CondensedMessage(call_id: String, summary: String, results: List(Retained))
+}
+
+/// Where the record of an earlier run keeps one result its view elided or
+/// condensed: the result `x<exchange>.<result>` of the view of run `run`,
+/// and its approximate size in tokens when it first appeared. Recall reads
+/// that record while the store retains it.
+pub type Retained {
+  Retained(run: RunId, exchange: Int, result: Int, tokens: Int)
 }
 
 /// A tool declaration derived from the tool's input codec.

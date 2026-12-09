@@ -103,7 +103,7 @@ import fabric/internal/view as view_core
 import fabric/model.{type Model}
 import fabric/policy.{type Policy}
 import fabric/run.{
-  type DefinitionId, type Timeout, After, DefinitionId, Infinity,
+  type DefinitionId, type RunId, type Timeout, After, DefinitionId, Infinity,
 }
 import fabric/tool.{type Tool}
 import fabric/view
@@ -146,6 +146,7 @@ pub opaque type Spec(context, answer) {
     /// The model's window, in tokens, for a model-managed view.
     view_window: Option(Int),
     status_line: Option(fn(view.Meter) -> String),
+    recall_scope: Option(fn(context, RunId) -> Bool),
   )
 }
 
@@ -166,6 +167,9 @@ pub type ConfigError {
   /// A status line (`with_status_line`) is set without a view
   /// (`with_view`): the status line is part of the view.
   StatusLineWithoutView
+  /// A recall scope (`with_recall_scope`) is set without a view
+  /// (`with_view`): only a view recalls.
+  RecallScopeWithoutView
   /// The name is empty or the version is not positive.
   InvalidIdentity(name: String, version: Int)
   /// A bound is outside `minimum..maximum` (both included). Durations are
@@ -270,6 +274,7 @@ pub fn new(
     approvers: None,
     view_window: None,
     status_line: None,
+    recall_scope: None,
   )
 }
 
@@ -508,6 +513,7 @@ pub fn with_answer(
     approvers: spec.approvers,
     view_window: spec.view_window,
     status_line: spec.status_line,
+    recall_scope: spec.recall_scope,
   )
 }
 
@@ -567,6 +573,28 @@ pub fn with_view(
   window: Int,
 ) -> Spec(context, answer) {
   Spec(..spec, view_window: Some(window))
+}
+
+/// Which earlier runs an agent with a view (`with_view`) may recall from:
+/// `scope(context, run)` says whether this run, with its context, may read
+/// the record of `run`. History carried over from another run's view
+/// (`fabric.generated_messages`) names the runs whose records keep its
+/// elided and condensed content, and a recall of such content reads that
+/// record through the store, with the store's access to every run.
+///
+/// Without a scope, a run recalls only from runs of its own family: those
+/// with the same root run (`run.Snapshot` `root`), so a conversation that
+/// continues as a new root run needs a scope to recall from the runs before
+/// it. A recall outside the scope is answered, and recorded, as content
+/// that is not available, whether or not the store holds that run, so the
+/// answer says nothing about other runs. The scope runs in the recall's
+/// task; one that crashes fails the recall, which the model sees. `build`
+/// refuses a scope without a view (`RecallScopeWithoutView`).
+pub fn with_recall_scope(
+  spec: Spec(context, answer),
+  scope: fn(context, RunId) -> Bool,
+) -> Spec(context, answer) {
+  Spec(..spec, recall_scope: Some(scope))
 }
 
 /// Formats the status line of each request of an agent with a view
@@ -677,6 +705,8 @@ pub fn describe_config_error(error: ConfigError) -> String {
       "the answer codec given to agent.with_answer has no JSON Schema"
     StatusLineWithoutView ->
       "agent.with_status_line needs a view: set agent.with_view"
+    RecallScopeWithoutView ->
+      "agent.with_recall_scope needs a view: set agent.with_view"
     InvalidIdentity(name, version) ->
       "the agent identity "
       <> name
@@ -815,6 +845,10 @@ fn admit(
     None, Some(_) -> [StatusLineWithoutView, ..problems]
     _, _ -> problems
   }
+  let problems = case spec.view_window, spec.recall_scope {
+    None, Some(_) -> [RecallScopeWithoutView, ..problems]
+    _, _ -> problems
+  }
   let problems = case spec.identity {
     DefinitionId(name, version) if name == "" || version < 1 -> [
       InvalidIdentity(name, version),
@@ -848,6 +882,7 @@ fn admit(
         children: dict.from_list(spec.children),
         max_children: spec.max_children,
         max_depth: spec.max_depth,
+        recall_scope: spec.recall_scope,
         view: option.map(spec.view_window, fn(window) {
           view_core.Setting(
             window:,

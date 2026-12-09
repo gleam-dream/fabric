@@ -108,7 +108,9 @@ fn with_status(message: Message) -> Bool {
   case message {
     ToolResultMessage(_, text) | UserMessage(text) ->
       string.contains(text, "[status]")
-    AssistantMessage(_) -> False
+    AssistantMessage(_)
+    | model.ElidedResultMessage(..)
+    | model.CondensedMessage(..) -> False
   }
 }
 

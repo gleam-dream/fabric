@@ -33,7 +33,10 @@ pub type InputError {
 }
 
 /// Validate completed historical tool exchanges, then append the current
-/// prompt exactly once. Adjacent user messages and repeated call ids in
+/// prompt exactly once. A history may hold the stubs and condensations of
+/// an earlier run's view (`fabric.generated_messages`): a stub answers its
+/// call as a result does, and a condensation stands between complete
+/// exchanges as a user message does. Adjacent user messages and repeated call ids in
 /// different assistant turns are valid. Tool results may arrive in any order;
 /// their supplied order is preserved. Provider-specific replay validity is
 /// checked by the model adapter, not by this generic boundary.
@@ -92,7 +95,10 @@ fn validate(
   case messages, pending {
     [], [] -> Ok(Nil)
     [], remaining -> Error(UnresolvedCalls(remaining))
-    [model.ToolResultMessage(id, _), ..rest], pending ->
+    [model.ToolResultMessage(id, _), ..rest], pending
+    | [model.ElidedResultMessage(id, _), ..rest], pending
+    | [model.CondensedMessage(id, ..), ..rest], pending
+    ->
       case list.contains(pending, id) {
         False -> Error(UnexpectedToolResult(id))
         True -> validate(rest, list.filter(pending, fn(call) { call != id }))

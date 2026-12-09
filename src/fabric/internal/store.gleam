@@ -67,31 +67,39 @@ pub fn supports_family_budget(store: Store) -> Bool {
   || store.write_version == record.V8
   || store.write_version == record.V9
   || store.write_version == record.V10
+  || store.write_version == record.V11
 }
 
 pub fn supports_history(store: Store) -> Bool {
   store.write_version == record.V8
   || store.write_version == record.V9
   || store.write_version == record.V10
+  || store.write_version == record.V11
 }
 
 /// Whether records written through `store` can hold a handover
 /// (`policy.HandOver`): from version 10.
 pub fn supports_handover(store: Store) -> Bool {
-  store.write_version == record.V10
+  store.write_version == record.V10 || store.write_version == record.V11
 }
 
 /// Whether records written through `store` can hold original input that
 /// continues from tool results (`input.continuation`): from version 10.
 pub fn supports_continuation(store: Store) -> Bool {
-  store.write_version == record.V10
+  store.write_version == record.V10 || store.write_version == record.V11
+}
+
+/// Whether records written through `store` can hold original input with
+/// the stubs and condensations of an earlier run's view: from version 11.
+pub fn supports_view_history(store: Store) -> Bool {
+  store.write_version == record.V11
 }
 
 /// How delegations name their child runs in records written through
 /// `store`: derived ids from version 9, numbered ids before.
 pub fn child_ids(store: Store) -> controller.ChildIds {
   case store.write_version {
-    record.V9 | record.V10 -> controller.DerivedChildIds
+    record.V9 | record.V10 | record.V11 -> controller.DerivedChildIds
     _ -> controller.NumberedChildIds
   }
 }
@@ -182,7 +190,7 @@ pub fn new(
     None,
     default_drain,
     None,
-    record.V10,
+    record.V11,
   )
 }
 
@@ -193,7 +201,7 @@ pub fn in_memory(name: Name(Message)) -> Store {
     None,
     default_drain,
     None,
-    record.V10,
+    record.V11,
   )
 }
 
@@ -215,7 +223,7 @@ pub fn directory(name: Name(Message), path: String) -> Store {
     None,
     default_drain,
     None,
-    record.V10,
+    record.V11,
   )
 }
 
@@ -231,7 +239,7 @@ pub fn leased(
     None,
     default_drain,
     Some(Leasing(node, ttl)),
-    record.V10,
+    record.V11,
   )
 }
 

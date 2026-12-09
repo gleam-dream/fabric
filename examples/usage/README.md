@@ -21,6 +21,7 @@ changed signatures fail the gate (`bash scripts/test.sh`).
 | A call handed over to another system           | [`usage/handover`](src/usage/handover.gleam)           |
 | A rested run's calls, replies and totals       | [`usage/run_record`](src/usage/run_record.gleam)       |
 | A read answered from its run's record          | [`usage/reads`](src/usage/reads.gleam)                 |
+| A model-managed view, continued in a later run | [`usage/managed_view`](src/usage/managed_view.gleam)   |
 
 ```sh
 nix develop -c sh -c 'cd examples/usage && gleam test && gleam run'
