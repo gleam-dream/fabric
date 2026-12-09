@@ -297,6 +297,15 @@ pub fn a_killed_caller_takes_its_evaluation_with_it_test() {
   let assert Ok([]) = eventually(fn() { evaluators() == [] }, 1000)
 }
 
+/// The watchdog starts before the chunk runs, so a caller that died before
+/// it started is noticed too: a monitor of a dead process fires at once.
+pub fn a_caller_already_gone_takes_its_evaluation_with_it_test() {
+  assert watched_by_a_dead_caller() == Ok(Nil)
+}
+
+@external(erlang, "fabric_sandbox_test_ffi", "watched_by_a_dead_caller")
+fn watched_by_a_dead_caller() -> Result(Nil, Nil)
+
 @external(erlang, "fabric_sandbox_test_ffi", "evaluators")
 fn evaluators() -> List(Pid)
 

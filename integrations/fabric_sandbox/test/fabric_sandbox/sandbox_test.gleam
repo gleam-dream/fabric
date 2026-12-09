@@ -1,6 +1,7 @@
 import fabric/run
 import fabric/store
 import fabric_sandbox
+import fabric_sandbox/internal/ask
 import fabric_sandbox/lua
 import fabric_sandbox/persistence.{LoadUnavailable, NotRetained, Persistence}
 import fabric_sandbox/support
@@ -10,6 +11,7 @@ import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
 import gleam/time/duration
+import gleam/time/timestamp
 
 pub fn a_run_keeps_its_workspace_between_calls_test() {
   let runs = support.store()
@@ -249,6 +251,20 @@ pub fn an_unanswered_lookup_is_unavailable_test() {
   let assert Ok(Nil) = process.register(silent(), memory)
   assert persistence.in_memory(memory).latest("owner")
     == Error("the in-memory workspace store did not answer")
+}
+
+/// A process under the name that lives on without answering gives an
+/// error once the wait ends, and a reply after it is not read.
+pub fn a_lookup_that_is_not_answered_in_time_is_unavailable_test() {
+  let name = process.new_name("sandbox-test-slow")
+  let mute = process.spawn_unlinked(fn() { process.sleep(5000) })
+  let assert Ok(Nil) = process.register(mute, name)
+  let started = timestamp.system_time()
+  assert ask.ask(name, 50, fn(reply: process.Subject(Int)) { reply })
+    == Error(Nil)
+  let waited = timestamp.difference(started, timestamp.system_time())
+  assert duration.to_milliseconds(waited) < 2000
+  process.kill(mute)
 }
 
 /// A process that exits soon after without answering anything.

@@ -4,6 +4,8 @@
 %% Everything else (bounds, paths, limits, the result text) is Gleam's.
 -module(fabric_sandbox_ffi).
 -export([evaluate/6, lossy_text/1]).
+%% Exported for its test only.
+-export([watch/1]).
 
 -define(WORKSPACE, fabric_sandbox_workspace).
 -define(OUTPUT, fabric_sandbox_output).
