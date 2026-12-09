@@ -18,7 +18,10 @@ evaluate(Code, Workspace, Files, Prelude, TimeoutMs, {HeapBytes, OutputCap}) ->
     Heap = #{size => Words, kill => true, error_logger => false,
              include_shared_binaries => true},
     {Pid, Monitor} = spawn_opt(
-        fun() -> Parent ! {Ref, run(Code, Workspace, Files, Prelude, OutputCap)} end,
+        fun() ->
+            watch(Parent),
+            Parent ! {Ref, run(Code, Workspace, Files, Prelude, OutputCap)}
+        end,
         [monitor, {max_heap_size, Heap}]),
     receive
         {Ref, Result} ->
@@ -34,6 +37,23 @@ evaluate(Code, Workspace, Files, Prelude, TimeoutMs, {HeapBytes, OutputCap}) ->
         receive {Ref, _} -> ok after 0 -> ok end,
         timed_out
     end.
+
+%% The caller's receive enforces the time bound only while the caller lives.
+%% Fabric kills a tool's task on cancellation or on its own tool timeout, so
+%% the evaluator starts a watchdog that kills it when the caller goes down,
+%% and ends when the evaluator does. The evaluator starts it before running
+%% anything, so a caller that is already gone is noticed too (a monitor of a
+%% dead process reports it down at once).
+watch(Caller) ->
+    Evaluator = self(),
+    spawn(fun() ->
+        CallerDown = erlang:monitor(process, Caller),
+        EvaluatorDown = erlang:monitor(process, Evaluator),
+        receive
+            {'DOWN', CallerDown, process, _, _} -> exit(Evaluator, kill);
+            {'DOWN', EvaluatorDown, process, _, _} -> ok
+        end
+    end).
 
 run(Code, Workspace, Files, Prelude, OutputCap) ->
     put(?WORKSPACE, Workspace),

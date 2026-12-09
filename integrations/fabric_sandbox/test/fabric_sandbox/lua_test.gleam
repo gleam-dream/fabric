@@ -1,5 +1,6 @@
 import fabric_sandbox/lua
 import fabric_sandbox/workspace
+import gleam/erlang/process.{type Pid}
 import gleam/option.{None, Some}
 import gleam/string
 import gleam/time/duration
@@ -239,6 +240,40 @@ pub fn timeout_kills_and_keeps_nothing_test() {
       bounds,
     )
     == lua.TimedOut
+}
+
+/// Fabric kills a tool's task on cancellation or on its tool timeout, which
+/// can be shorter than the evaluation's own. The evaluation must not
+/// outlive the process that asked for it.
+pub fn a_killed_caller_takes_its_evaluation_with_it_test() {
+  let assert [] = evaluators()
+  let bounds = lua.bounds() |> lua.with_timeout(duration.seconds(60))
+  let caller =
+    process.spawn_unlinked(fn() {
+      lua.evaluate(
+        workspace.new(workspace.limits()),
+        "while true do end",
+        bounds,
+      )
+    })
+  let assert Ok([_]) = eventually(fn() { evaluators() != [] }, 2000)
+  process.kill(caller)
+  let assert Ok([]) = eventually(fn() { evaluators() == [] }, 1000)
+}
+
+@external(erlang, "fabric_sandbox_test_ffi", "evaluators")
+fn evaluators() -> List(Pid)
+
+/// The evaluators once `ready` holds, polling for up to `within_ms`.
+fn eventually(ready: fn() -> Bool, within_ms: Int) -> Result(List(Pid), Nil) {
+  case ready(), within_ms <= 0 {
+    True, _ -> Ok(evaluators())
+    False, True -> Error(Nil)
+    False, False -> {
+      process.sleep(10)
+      eventually(ready, within_ms - 10)
+    }
+  }
 }
 
 pub fn heap_bound_kills_test() {
