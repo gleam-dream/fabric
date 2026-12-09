@@ -151,8 +151,10 @@ pub type Error {
   /// the store writes agent records older than version 7, which cannot hold
   /// one. Nothing was stored.
   FamilyBudgetUnsupported
-  /// Imported history requires record writer version 8, and a
-  /// continuation (`input.continuation`) version 10. Nothing was stored.
+  /// Imported history requires record writer version 8, a continuation
+  /// (`input.continuation`) version 10, and history that holds the stubs
+  /// or condensations of an earlier run's view version 11. Nothing was
+  /// stored.
   HistoryUnsupported
   RunNotFound
   /// The store failed. A write it reported unavailable has an unknown
@@ -384,13 +386,23 @@ pub fn start_with_input(
     Ok(model.ToolResultMessage(..)) -> True
     _ -> False
   }
+  let of_view =
+    list.any(messages, fn(message) {
+      case message {
+        model.ElidedResultMessage(..) | model.CondensedMessage(..) -> True
+        model.UserMessage(_)
+        | model.AssistantMessage(_)
+        | model.ToolResultMessage(..) -> False
+      }
+    })
   use Nil <- result.try(
     case
       list.length(messages) > 1 && !store_core.supports_history(store),
-      continues && !store_core.supports_continuation(store)
+      continues && !store_core.supports_continuation(store),
+      of_view && !store_core.supports_view_history(store)
     {
-      False, False -> Ok(Nil)
-      _, _ -> Error(HistoryUnsupported)
+      False, False, False -> Ok(Nil)
+      _, _, _ -> Error(HistoryUnsupported)
     },
   )
   use agent <- result.try(built(agent))
@@ -454,8 +466,27 @@ pub fn matches_initial(
   original_messages(state) == input.messages(input)
 }
 
-/// Messages appended by this run, in exact stored order, including tool
-/// calls, results, answer corrections and opaque provider replay data.
+/// The messages the next run of the conversation continues from.
+///
+/// For an agent without a view: the messages appended by this run, in
+/// exact stored order, including tool calls, results, answer corrections
+/// and opaque provider replay data. The application appends them to the
+/// history it stored.
+///
+/// For an agent with a model-managed view (`agent.with_view`): the run's
+/// whole final view, imported history included, which replaces the history
+/// the application stored (ADR 0034). The view may have condensed or
+/// elided imported history as well as the run's own exchanges, so the next
+/// run starts small. A result the view elided is a
+/// `model.ElidedResultMessage` and condensed exchanges are one
+/// `model.CondensedMessage`, each naming the run whose record keeps the
+/// content: the next run's model can recall it from that record while the
+/// store retains it, and is told it is no longer retained once it is
+/// pruned. Every other message is as the model last saw it, without
+/// handles or status line; the result of a view edit is the result the
+/// view showed. Starting a run with such history needs record writer
+/// version 11 (`HistoryUnsupported` otherwise). `snapshot` still returns
+/// the whole record.
 pub fn generated_messages(
   handle: Run(context, answer),
 ) -> Result(List(model.Message), Error) {
@@ -463,7 +494,10 @@ pub fn generated_messages(
     runner.load_checked(handle.setup, handle.id)
     |> result.map_error(record_error),
   )
-  list.drop(state.transcript, state.initial_message_count)
+  case handle.setup.env.view {
+    Some(_) -> controller.final_view(state)
+    None -> list.drop(state.transcript, state.initial_message_count)
+  }
 }
 
 /// Why `handover_history` has no history for a snapshot.
@@ -477,9 +511,10 @@ pub type HandoverHistoryError {
 }
 
 /// The history a follow-on run continues from after the run of `snapshot`
-/// ended with a handover (`run.HandedOver`): its whole transcript, then a
-/// result for every call of the model reply that ended it, in the reply's
-/// call order. The handed-over call (or, for a parent whose sub-agent
+/// ended with a handover (`run.HandedOver`): its whole transcript, or for
+/// an agent with a model-managed view its final view (`snapshot.view`, as
+/// `generated_messages` describes it), then a result for every call of the
+/// model reply that ended it, in the reply's call order. The handed-over call (or, for a parent whose sub-agent
 /// handed over, its delegation) gets `result`: what the other system
 /// decided, as the tool's content, which `tool.reconciliation` encodes
 /// with the tool's output codec. Every result is as the model sees it: a
@@ -543,7 +578,7 @@ pub fn handover_history(
       |> result.map(model.ToolResultMessage(action.call.id, _))
     }),
   )
-  list.append(snapshot.transcript, results)
+  list.append(option.unwrap(snapshot.view, snapshot.transcript), results)
 }
 
 fn original_messages(state: State) -> List(model.Message) {
@@ -1024,13 +1059,22 @@ fn receive_until(
 }
 
 /// The run's own record, with the status of the run and its sub-agents
-/// (see `await`).
+/// (see `await`), and for an agent with a view the view derived from it
+/// (`run.Snapshot.view`).
 pub fn snapshot(run: Run(context, answer)) -> Result(Snapshot(answer), Error) {
   use node <- result.map(
     family.load_settled(run.setup.store, run.id)
     |> result.map_error(record_error),
   )
-  run.Snapshot(..controller.snapshot(node.state), status: family.status(node))
+  let view = case run.setup.env.view {
+    Some(_) -> Some(controller.final_view(node.state))
+    None -> None
+  }
+  run.Snapshot(
+    ..controller.snapshot(node.state),
+    status: family.status(node),
+    view:,
+  )
   |> answers.snapshot(run.answer, _)
 }
 

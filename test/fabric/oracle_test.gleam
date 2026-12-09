@@ -187,6 +187,8 @@ fn observe_snapshot(snapshot: run.Snapshot(String), probe: Probe) -> Observed {
             }),
           ]
         }
+        // The oracle's runs carry no view history.
+        model.ElidedResultMessage(..) | model.CondensedMessage(..) -> []
       }
     })
   observed_effects(transcript, probe.entries(probe))

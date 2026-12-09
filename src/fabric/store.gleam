@@ -98,7 +98,7 @@ pub type UnwritableVersion {
 }
 
 /// Chooses the record format for writes through this Store value. The
-/// default is 10; versions 2 through 10 can be written, and 1 through 10
+/// default is 11; versions 2 through 11 can be written, and 1 through 11
 /// read.
 /// Configure before starting the store and use the returned value for
 /// every handle and sweeper. Existing values and runners are unchanged.
@@ -111,8 +111,11 @@ pub type UnwritableVersion {
 /// a caller cannot pick by accident; earlier writers keep numbered child
 /// ids. Version 10 records a handover (`policy.HandOver`); with an earlier
 /// writer a handover fails the run with `run.PolicyFailed` instead, and the
-/// action still never runs. Upgrade all readers before selecting a newer
-/// writer.
+/// action still never runs. Version 11 holds original input that carries
+/// the stubs and condensations of an earlier run's view
+/// (`fabric.generated_messages` of an agent with a view); an earlier writer
+/// refuses such a run with `fabric.HistoryUnsupported` before storing
+/// anything. Upgrade all readers before selecting a newer writer.
 /// Records are changed only by ordinary writes, never by this setting.
 pub fn with_record_version(
   store: Store,

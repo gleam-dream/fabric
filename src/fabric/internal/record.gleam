@@ -67,6 +67,14 @@
 //// it is stored (`fabric.HistoryUnsupported`), and earlier versions read
 //// such a boundary as corrupt.
 ////
+//// Version 11 lets original input hold the stubs and condensations of an
+//// earlier run's view (`model.ElidedResultMessage`,
+//// `model.CondensedMessage`, ADR 0034), tagged `elided_result` and
+//// `condensed` in the transcript; each names the run whose record keeps
+//// its content. Earlier writers refuse such a run before it is stored
+//// (`fabric.HistoryUnsupported`), and earlier versions read the tags as
+//// corrupt.
+////
 //// A run whose correlation the caller chose (`fabric.start`) or inherited
 //// from its parent stores it as `"correlation"`, in any version; a reader
 //// that ignores the key derives the correlation from the run id, which is
@@ -167,7 +175,7 @@ import sinal/correlation.{type Correlation}
 
 pub const format = "fabric.run"
 
-pub const version = 10
+pub const version = 11
 
 /// The writer window is narrower than the reader's accepted versions.
 pub type WriteVersion {
@@ -180,6 +188,7 @@ pub type WriteVersion {
   V8
   V9
   V10
+  V11
 }
 
 pub fn writer(version: Int) -> Result(WriteVersion, Nil) {
@@ -193,6 +202,7 @@ pub fn writer(version: Int) -> Result(WriteVersion, Nil) {
     8 -> Ok(V8)
     9 -> Ok(V9)
     10 -> Ok(V10)
+    11 -> Ok(V11)
     _ -> Error(Nil)
   }
 }
@@ -211,16 +221,31 @@ pub fn encode_as(
     validate_initial(state, writer_number(target))
     |> result.map_error(Unrepresentable(writer_number(target), _)),
   )
-  use Nil <- result.try(case target != V10 && has_handover(state) {
+  use Nil <- result.try(case target != V11 && has_view_history(state) {
     True ->
       Error(Unrepresentable(
         writer_number(target),
-        "a handover requires version 10",
+        "the stubs and condensations of a view require version 11",
       ))
     False -> Ok(Nil)
   })
   use Nil <- result.try(
-    case target != V10 && target != V9 && has_derived_child_ids(state) {
+    case target != V11 && target != V10 && has_handover(state) {
+      True ->
+        Error(Unrepresentable(
+          writer_number(target),
+          "a handover requires version 10",
+        ))
+      False -> Ok(Nil)
+    },
+  )
+  use Nil <- result.try(
+    case
+      target != V11
+      && target != V10
+      && target != V9
+      && has_derived_child_ids(state)
+    {
       True ->
         Error(Unrepresentable(
           writer_number(target),
@@ -231,7 +256,8 @@ pub fn encode_as(
   )
   use Nil <- result.try(
     case
-      target != V10
+      target != V11
+      && target != V10
       && target != V9
       && target != V8
       && state.initial_message_count > 1
@@ -257,7 +283,7 @@ pub fn encode_as(
     |> result.map_error(Unrepresentable(writer_number(target), _)),
   )
   use Nil <- result.try(case target, state.family_budget {
-    V10, _ | V9, _ | V8, _ | V7, _ | _, None -> Ok(Nil)
+    V11, _ | V10, _ | V9, _ | V8, _ | V7, _ | _, None -> Ok(Nil)
     _, Some(_) ->
       Error(Unrepresentable(
         writer_number(target),
@@ -266,7 +292,8 @@ pub fn encode_as(
   })
   use Nil <- result.try(
     case
-      target == V10
+      target == V11
+      || target == V10
       || target == V9
       || target == V8
       || target == V7
@@ -281,7 +308,7 @@ pub fn encode_as(
     },
   )
   use Nil <- result.try(case target, state.parent {
-    V5, _ | V6, _ | V7, _ | V8, _ | V9, _ | V10, _ -> Ok(Nil)
+    V5, _ | V6, _ | V7, _ | V8, _ | V9, _ | V10, _ | V11, _ -> Ok(Nil)
     _, Some(run.GraphParent(..)) ->
       Error(Unrepresentable(
         writer_number(target),
@@ -290,7 +317,7 @@ pub fn encode_as(
     _, _ -> Ok(Nil)
   })
   use Nil <- result.try(case target {
-    V6 | V7 | V8 | V9 | V10 -> Ok(Nil)
+    V6 | V7 | V8 | V9 | V10 | V11 -> Ok(Nil)
     _ -> {
       let settled =
         list.any(state_actions(state), fn(action) {
@@ -324,7 +351,8 @@ pub fn encode_as(
     _, _ -> Ok(Nil)
   })
   case target, state.phase, state.transcript {
-    V10, _, _ -> Ok(encode(state))
+    V11, _, _ -> Ok(encode(state))
+    V10, _, _ -> Ok(encode_version(state, 10, state.phase))
     V9, _, _ -> Ok(encode_version(state, 9, state.phase))
     V8, _, _ -> Ok(encode_version(state, 8, state.phase))
     V7, _, _ -> Ok(encode_version(state, 7, state.phase))
@@ -356,6 +384,7 @@ fn writer_number(target: WriteVersion) -> Int {
     V8 -> 8
     V9 -> 9
     V10 -> 10
+    V11 -> 11
   }
 }
 
@@ -553,7 +582,39 @@ fn message(message: Message, version: Int) -> Json {
         #("call_id", json.string(call_id)),
         #("content", json.string(content)),
       ])
+    model.ElidedResultMessage(call_id, retained) ->
+      tag("elided_result", [
+        #("call_id", json.string(call_id)),
+        #("retained", retained_json(retained)),
+      ])
+    model.CondensedMessage(summary, results) ->
+      tag("condensed", [
+        #("summary", json.string(summary)),
+        #("results", json.array(results, retained_json)),
+      ])
   }
+}
+
+fn retained_json(retained: model.Retained) -> Json {
+  json.object([
+    #("run", run_id(retained.run)),
+    #("exchange", json.int(retained.exchange)),
+    #("result", json.int(retained.result)),
+    #("tokens", json.int(retained.tokens)),
+  ])
+}
+
+/// Whether the transcript holds the stubs or condensations of a view,
+/// which version 11 introduced.
+fn has_view_history(state: State) -> Bool {
+  list.any(state.transcript, fn(message) {
+    case message {
+      model.ElidedResultMessage(..) | model.CondensedMessage(..) -> True
+      model.UserMessage(_)
+      | model.AssistantMessage(_)
+      | model.ToolResultMessage(..) -> False
+    }
+  })
 }
 
 fn tool_call(call: ToolCall) -> Json {
@@ -1497,7 +1558,34 @@ fn message_decoder(version: Int) -> Decoder(Message) {
         use content <- decode.field("content", decode.string)
         decode.success(model.ToolResultMessage(call_id, content))
       })
+    "elided_result" if version >= 11 ->
+      Ok({
+        use call_id <- decode.field("call_id", decode.string)
+        use retained <- decode.field("retained", retained_decoder())
+        decode.success(model.ElidedResultMessage(call_id, retained))
+      })
+    "condensed" if version >= 11 ->
+      Ok({
+        use summary <- decode.field("summary", decode.string)
+        use results <- decode.field("results", decode.list(retained_decoder()))
+        decode.success(model.CondensedMessage(summary, results))
+      })
     _ -> Error(Nil)
+  }
+}
+
+fn retained_decoder() -> Decoder(model.Retained) {
+  use run <- decode.field("run", run_id_decoder())
+  use exchange <- decode.field("exchange", decode.int)
+  use result <- decode.field("result", decode.int)
+  use tokens <- decode.field("tokens", decode.int)
+  case exchange >= 1 && result >= 1 && tokens >= 0 {
+    True -> decode.success(model.Retained(run:, exchange:, result:, tokens:))
+    False ->
+      decode.failure(
+        model.Retained(run:, exchange: 1, result: 1, tokens: 0),
+        "a retained result's handle and size",
+      )
   }
 }
 

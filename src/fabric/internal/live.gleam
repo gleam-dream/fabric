@@ -10,19 +10,17 @@ import fabric/run.{type ActionId}
 import gleam/erlang/process.{type Pid, type Subject}
 import gleam/option.{type Option}
 import gleam/time/duration.{type Duration}
-import sinal/correlation.{type Correlation}
 
 /// The work a committed transition starts, bound to the context it runs
 /// with: the body a dispatched tool's task runs (prepared in the runner from
-/// run id, its family's root run id, the run's correlation, action, call;
-/// it holds that one tool, never the agent, since it is copied into the
-/// executor and the task),
+/// the run's committed state, action, call; it holds that one tool, never
+/// the agent or the state, since it is copied into the executor and the
+/// task),
 /// and how a delegation's child run (`parent` state, action, child run id,
 /// call) is started, returning the event that reports the start.
 pub type Work {
   Work(
-    invoke: fn(String, String, Correlation, ActionId, ToolCall) ->
-      fn() -> invocation.Outcome,
+    invoke: fn(State, ActionId, ToolCall) -> fn() -> invocation.Outcome,
     start_child: fn(State, ActionId, String, ToolCall) ->
       Result(controller.Event, String),
   )

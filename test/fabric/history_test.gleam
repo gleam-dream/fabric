@@ -1,6 +1,7 @@
 import fabric/history
 import fabric/input
 import fabric/model
+import fabric/run
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
@@ -84,7 +85,7 @@ pub fn unreadable_history_refuses_restoration_test() {
       "null",
       "[]",
       "{}",
-      "{\"format\":\"fabric.history.v2\",\"messages\":[]}",
+      "{\"format\":\"fabric.history.v3\",\"messages\":[]}",
       "{\"format\":1,\"messages\":[]}",
       "{\"messages\":[]}",
       "{\"format\":\"fabric.history.v1\"}",
@@ -149,4 +150,100 @@ pub fn malformed_or_unknown_nested_replay_fields_refuse_restoration_test() {
       codec.decode_json(history.codec(), malformed) |> should.be_error
     },
   )
+}
+
+// --- the stubs and condensations of a view -------------------------------------
+
+fn retained(exchange: Int) -> model.Retained {
+  let assert Ok(id) = run.parse_id("run-earlier")
+  model.Retained(run: id, exchange:, result: 1, tokens: 12)
+}
+
+fn view_history() -> List(model.Message) {
+  [
+    model.UserMessage("first"),
+    model.AssistantMessage(model.AssistantTurn(
+      "",
+      [model.tool_call("a", "lookup", "{}")],
+      None,
+    )),
+    model.ElidedResultMessage("a", retained(1)),
+    model.CondensedMessage("read b and c", [retained(2), retained(3)]),
+    model.CondensedMessage("", []),
+  ]
+}
+
+pub fn a_view_history_restores_in_the_v2_envelope_test() {
+  let assert Ok(encoded) = codec.encode_json(history.codec(), view_history())
+  string.starts_with(encoded, "{\"format\":\"fabric.history.v2\",")
+  |> should.be_true
+  codec.decode_json(history.codec(), encoded)
+  |> should.equal(Ok(view_history()))
+  // A history without stubs or condensations keeps the v1 envelope that
+  // earlier releases read.
+  let assert Ok(plain) =
+    codec.encode_json(history.codec(), [model.UserMessage("q")])
+  string.starts_with(plain, "{\"format\":\"fabric.history.v1\",")
+  |> should.be_true
+}
+
+pub fn malformed_view_history_refuses_restoration_test() {
+  let v2 = fn(messages) {
+    "{\"format\":\"fabric.history.v2\",\"messages\":" <> messages <> "}"
+  }
+  let stub = fn(retained) {
+    "[{\"tag\":\"elided_result\",\"value\":{\"call_id\":\"a\",\"retained\":"
+    <> retained
+    <> "}}]"
+  }
+  let valid =
+    "{\"run\":\"run-earlier\",\"exchange\":1,\"result\":1,\"tokens\":0}"
+  codec.decode_json(history.codec(), v2(stub(valid))) |> should.be_ok
+  list.each(
+    [
+      // A v1 envelope cannot hold a stub or a condensation.
+      stored(stub(valid)),
+      stored(
+        "[{\"tag\":\"condensed\",\"value\":{\"summary\":\"s\",\"results\":[]}}]",
+      ),
+      v2(stub(string.replace(valid, "\"exchange\":1", "\"exchange\":0"))),
+      v2(stub(string.replace(valid, "\"result\":1", "\"result\":0"))),
+      v2(stub(string.replace(valid, "\"tokens\":0", "\"tokens\":-1"))),
+      v2(stub(string.replace(valid, "run-earlier", "not a run id"))),
+      v2(stub(string.replace(valid, ",\"tokens\":0", ""))),
+      v2(
+        stub(string.replace(valid, "\"tokens\":0", "\"tokens\":0,\"future\":1")),
+      ),
+      v2(
+        "[{\"tag\":\"elided_result\",\"value\":{\"retained\":" <> valid <> "}}]",
+      ),
+      v2("[{\"tag\":\"condensed\",\"value\":{\"summary\":\"s\"}}]"),
+    ],
+    fn(encoded) {
+      codec.decode_json(history.codec(), encoded) |> should.be_error
+    },
+  )
+}
+
+pub fn a_view_history_is_admitted_as_input_test() {
+  let assert Ok(admitted) = input.new(view_history(), "next")
+  input.messages(admitted)
+  |> should.equal(list.append(view_history(), [model.UserMessage("next")]))
+  // A stub answers its call as a result does; a condensation stands
+  // between complete exchanges, never inside one.
+  input.new(
+    [
+      model.UserMessage("first"),
+      model.AssistantMessage(model.AssistantTurn(
+        "",
+        [model.tool_call("a", "lookup", "{}")],
+        None,
+      )),
+      model.CondensedMessage("s", []),
+    ],
+    "next",
+  )
+  |> should.equal(Error(input.UnresolvedCalls(["a"])))
+  input.new([model.ElidedResultMessage("a", retained(1))], "next")
+  |> should.equal(Error(input.HistoryMustStartWithUser))
 }

@@ -19,9 +19,22 @@
 //// An edit in exchange `n` sees exactly the exchanges before `n`, the ones
 //// that existed when the model made it, so its result never changes and the
 //// cached prefix of later requests stays stable.
+////
+//// History carried over from an earlier run's view (ADR 0034) holds stubs
+//// (`model.ElidedResultMessage`), which start elided, and condensations
+//// (`model.CondensedMessage`), each of which takes one exchange number and
+//// numbers the results it holds. Their content is in another run's record:
+//// recalling one is resolved through the store when the recall's action
+//// runs (`retained_target`, `retained_content`), and the view shows the
+//// action's recorded result, so the view stays a function of this run's
+//// record. Imported loose messages (earlier prompts and answers) may lie
+//// inside a condensed range; this run's own prompt and the messages it
+//// generated may not.
 
+import fabric/internal/run_id
 import fabric/model.{
-  type AssistantTurn, type Message, type ToolCall, AssistantMessage,
+  type AssistantTurn, type Message, type Retained, type ToolCall,
+  AssistantMessage, CondensedMessage, ElidedResultMessage, Retained,
   ToolResultMessage, UserMessage,
 }
 import fabric/run
@@ -53,20 +66,191 @@ pub type Built {
 /// The view of `messages` within `window` tokens, of which `reserved` (the
 /// system prompt and tool declarations) are taken. `applied` names the view
 /// edits whose action succeeded, by exchange number and call id; any other
-/// view call shows its recorded result. `by_fabric` names the results
-/// Fabric elided for the window in earlier views, which stay elided.
-/// `Error(tokens)` when the view does not fit even with every result
-/// elided.
+/// view call shows its recorded result. The first `editable` messages are
+/// imported history a condensation may span (`editable`). `by_fabric` names
+/// the results Fabric elided for the window in earlier views, which stay
+/// elided. `Error(tokens)` when the view does not fit even with every
+/// result elided.
 pub fn build(
   messages: List(Message),
   applied: Set(#(Int, String)),
+  editable editable: Int,
   by_fabric by_fabric: List(String),
   reserved reserved: Int,
   window window: Int,
 ) -> Result(Built, Int) {
-  let items = parse(messages)
+  let items = parse(messages, editable)
   let state = apply_edits(items, applied)
   fit(items, state, set.from_list(by_fabric), reserved, window)
+}
+
+/// How many of a run's first messages are imported history: its original
+/// input (`initial` messages) without the current prompt it ends with, if
+/// it ends with one.
+pub fn editable(transcript: List(Message), initial: Int) -> Int {
+  case list.drop(transcript, initial - 1) {
+    [UserMessage(_), ..] if initial > 0 -> initial - 1
+    _ -> initial
+  }
+}
+
+/// The run `run`'s view of its record, for the run that continues from it:
+/// every edit applied, no handles, no status line and no overflow elision.
+/// A result the view elided is a stub and condensed exchanges are one
+/// condensation, each naming the run whose record keeps the content: this
+/// run, or the earlier run a carried-over stub or condensation already
+/// named.
+pub fn final(
+  transcript: List(Message),
+  initial: Int,
+  history: List(run.ActionRecord),
+  run: String,
+) -> List(Message) {
+  let items = parse(transcript, editable(transcript, initial))
+  let state = apply_edits(items, applied(transcript, initial, history))
+  let run = run_id.from_string(run)
+  let #(messages, _) =
+    list.fold(items, #([], 0), fn(acc, item) {
+      let #(messages, last) = acc
+      case item {
+        Loose(message, editable) ->
+          case editable && inside(state, last) {
+            True -> #(messages, last)
+            False -> #([message, ..messages], last)
+          }
+        Exchange(number, turn, results) -> {
+          let shown = case starting(state, number) {
+            Ok(range) -> [condensation(items, state, run, range)]
+            Error(Nil) ->
+              case condensed_into(state, number) {
+                Ok(_) -> []
+                Error(Nil) -> [
+                  AssistantMessage(turn),
+                  ..list.map(results, fn(entry) {
+                    let handle = result_handle(number, entry.index)
+                    case set.contains(state.elided, handle) {
+                      True ->
+                        ElidedResultMessage(
+                          entry.call_id,
+                          retained_of(state, run, number, entry.index),
+                        )
+                      False ->
+                        ToolResultMessage(
+                          entry.call_id,
+                          content(state, number, entry),
+                        )
+                    }
+                  })
+                ]
+              }
+          }
+          #(list.append(list.reverse(shown), messages), number)
+        }
+        Folded(number, ..) -> {
+          let shown = case starting(state, number) {
+            Ok(range) -> [condensation(items, state, run, range)]
+            Error(Nil) -> []
+          }
+          #(list.append(shown, messages), number)
+        }
+      }
+    })
+  list.reverse(messages)
+}
+
+fn condensation(
+  items: List(Item),
+  state: State,
+  run: run_id.RunId,
+  range: Range,
+) -> Message {
+  let results =
+    list.flat_map(items, fn(item) {
+      case item {
+        Exchange(number, _, results)
+          if range.from <= number && number <= range.to
+        ->
+          list.map(results, fn(entry) {
+            retained_of(state, run, number, entry.index)
+          })
+        Folded(number, _, results)
+          if range.from <= number && number <= range.to
+        -> results
+        _ -> []
+      }
+    })
+  CondensedMessage(range.summary, results)
+}
+
+/// Where the content of result `x<number>.<index>` is kept: the earlier
+/// run a carried-over stub names, or else this run.
+fn retained_of(
+  state: State,
+  run: run_id.RunId,
+  number: Int,
+  index: Int,
+) -> Retained {
+  let handle = result_handle(number, index)
+  case dict.get(state.retained, handle) {
+    Ok(retained) -> retained
+    Error(Nil) ->
+      Retained(
+        run:,
+        exchange: number,
+        result: index,
+        tokens: dict.get(state.sizes, handle) |> result.unwrap(0),
+      )
+  }
+}
+
+/// The content another run's record must supply for the recall `call`, the
+/// last exchange of `transcript` being the one it belongs to: the
+/// carried-over stub or condensed result its handle names. `None` when the
+/// recall is refused or names content this run's record holds, which the
+/// view computes itself.
+pub fn retained_target(
+  transcript: List(Message),
+  initial: Int,
+  history: List(run.ActionRecord),
+  call: ToolCall,
+) -> Option(Retained) {
+  case codec.decode_json(recall_codec(), call.arguments_json) {
+    Error(_) -> None
+    Ok(Recall(text)) -> {
+      let items = parse(transcript, editable(transcript, initial))
+      let state = apply_edits(items, applied(transcript, initial, history))
+      let current =
+        list.fold(items, 0, fn(last, item) {
+          case item {
+            Exchange(number, ..) | Folded(number, ..) -> number
+            Loose(..) -> last
+          }
+        })
+      case recall_target(state, current, text) {
+        Ok(handle) -> dict.get(state.retained, handle) |> option.from_result
+        Error(_) -> None
+      }
+    }
+  }
+}
+
+/// The content of result `x<exchange>.<result>` as the view of the run
+/// whose record this is first showed it. `Error(Nil)` when that view has no
+/// such result, or keeps it only as a reference to another run.
+pub fn retained_content(
+  transcript: List(Message),
+  initial: Int,
+  history: List(run.ActionRecord),
+  exchange: Int,
+  result: Int,
+) -> Result(String, Nil) {
+  let items = parse(transcript, editable(transcript, initial))
+  let state = apply_edits(items, applied(transcript, initial, history))
+  let handle = result_handle(exchange, result)
+  case dict.has_key(state.retained, handle) {
+    True -> Error(Nil)
+    False -> dict.get(state.contents, handle)
+  }
 }
 
 /// The approximate size of `messages`, in tokens.
@@ -190,37 +374,68 @@ fn view_tool(definition: tool.Definition(input, String)) -> Tool(context) {
 // --- parsing -------------------------------------------------------------------
 
 type Item {
-  Loose(Message)
+  /// A message outside any exchange. `editable` for imported history, which
+  /// a condensation may span; a run's own prompt and generated messages are
+  /// protected.
+  Loose(message: Message, editable: Bool)
   Exchange(number: Int, turn: AssistantTurn, results: List(Entry))
+  /// A condensation carried over from an earlier run's view.
+  Folded(number: Int, summary: String, results: List(Retained))
 }
 
-/// One result of an exchange, addressed as `x<exchange>.<index>`.
+/// One result of an exchange, addressed as `x<exchange>.<index>`. `stub`
+/// is set for a result an earlier run's view elided, whose content another
+/// record keeps.
 type Entry {
-  Entry(index: Int, call_id: String, call: Option(ToolCall), recorded: String)
+  Entry(
+    index: Int,
+    call_id: String,
+    call: Option(ToolCall),
+    recorded: String,
+    stub: Option(Retained),
+  )
 }
 
-fn parse(messages: List(Message)) -> List(Item) {
+fn parse(messages: List(Message), editable: Int) -> List(Item) {
+  let attach = fn(items, call_id, recorded, stub) {
+    case items {
+      [Exchange(number, turn, results), ..rest] -> {
+        let call =
+          list.find(turn.calls, fn(call) { call.id == call_id })
+          |> option.from_result
+        let entry =
+          Entry(list.length(results) + 1, call_id, call, recorded, stub)
+        Ok([Exchange(number, turn, list.append(results, [entry])), ..rest])
+      }
+      _ -> Error(Nil)
+    }
+  }
   let #(items, _) =
-    list.fold(messages, #([], 0), fn(acc, message) {
+    list.index_fold(messages, #([], 0), fn(acc, message, position) {
       let #(items, count) = acc
-      case message, items {
-        AssistantMessage(turn), _ if turn.calls != [] -> #(
+      let loose = fn() {
+        #([Loose(message, position < editable), ..items], count)
+      }
+      case message {
+        AssistantMessage(turn) if turn.calls != [] -> #(
           [Exchange(count + 1, turn, []), ..items],
           count + 1,
         )
-        ToolResultMessage(call_id, content),
-          [Exchange(number, turn, results), ..rest]
-        -> {
-          let call =
-            list.find(turn.calls, fn(call) { call.id == call_id })
-            |> option.from_result
-          let entry = Entry(list.length(results) + 1, call_id, call, content)
-          #(
-            [Exchange(number, turn, list.append(results, [entry])), ..rest],
-            count,
-          )
-        }
-        _, _ -> #([Loose(message), ..items], count)
+        CondensedMessage(summary, results) -> #(
+          [Folded(count + 1, summary, results), ..items],
+          count + 1,
+        )
+        ToolResultMessage(call_id, content) ->
+          case attach(items, call_id, content, None) {
+            Ok(items) -> #(items, count)
+            Error(Nil) -> loose()
+          }
+        ElidedResultMessage(call_id, retained) ->
+          case attach(items, call_id, "", Some(retained)) {
+            Ok(items) -> #(items, count)
+            Error(Nil) -> loose()
+          }
+        _ -> loose()
       }
     })
   list.reverse(items)
@@ -291,44 +506,114 @@ type Seen {
   Seen(finished: Bool, results: List(Int), loose_before: Bool)
 }
 
+/// A condensed range of exchanges. `carried` for a condensation carried
+/// over from an earlier run that no edit of this run has replaced.
+type Range {
+  Range(from: Int, to: Int, summary: String, carried: Bool)
+}
+
 type State {
   State(
     /// Exchanges before the one being applied.
     seen: Dict(Int, Seen),
     /// Each result's content as the model first saw it: the recorded
-    /// content, or for an applied edit the result the view computed.
+    /// content, or for an applied edit the result the view computed. A
+    /// carried-over stub or condensed result has none.
     contents: Dict(String, String),
+    /// Each result's approximate size in tokens, fixed when it first
+    /// appears.
+    sizes: Dict(String, Int),
+    /// The results whose content another run's record keeps.
+    retained: Dict(String, Retained),
     elided: Set(String),
     /// Condensed ranges, each with its summary; never overlapping.
-    condensed: List(#(Int, Int, String)),
+    condensed: List(Range),
     loose_pending: Bool,
   )
 }
 
 fn apply_edits(items: List(Item), applied: Set(#(Int, String))) -> State {
-  let initial = State(dict.new(), dict.new(), set.new(), [], False)
+  let initial =
+    State(
+      seen: dict.new(),
+      contents: dict.new(),
+      sizes: dict.new(),
+      retained: dict.new(),
+      elided: set.new(),
+      condensed: [],
+      loose_pending: False,
+    )
   list.fold(items, initial, fn(state, item) {
     case item {
-      Loose(_) -> State(..state, loose_pending: True)
+      Loose(_, editable: True) -> state
+      Loose(_, editable: False) -> State(..state, loose_pending: True)
+      Folded(number, summary, results) -> {
+        let indices = list.index_map(results, fn(_, index) { index + 1 })
+        let #(sizes, retained) =
+          list.index_fold(
+            results,
+            #(state.sizes, state.retained),
+            fn(acc, retained, index) {
+              let handle = result_handle(number, index + 1)
+              #(
+                dict.insert(acc.0, handle, retained.tokens),
+                dict.insert(acc.1, handle, retained),
+              )
+            },
+          )
+        State(
+          ..state,
+          seen: dict.insert(
+            state.seen,
+            number,
+            Seen(True, indices, state.loose_pending),
+          ),
+          sizes:,
+          retained:,
+          condensed: [Range(number, number, summary, True), ..state.condensed],
+          loose_pending: False,
+        )
+      }
       Exchange(number, turn, results) -> {
         let #(state, contents) =
           list.fold(results, #(state, []), fn(acc, entry) {
             let #(state, contents) = acc
             let handle = result_handle(number, entry.index)
-            case entry.call {
-              Some(call) ->
+            case entry.stub, entry.call {
+              Some(retained), _ -> #(
+                State(
+                  ..state,
+                  retained: dict.insert(state.retained, handle, retained),
+                  elided: set.insert(state.elided, handle),
+                ),
+                contents,
+              )
+              None, Some(call) ->
                 case
                   public.is_view_tool(call.name)
                   && set.contains(applied, #(number, call.id))
                 {
                   True -> {
-                    let #(state, text) = apply_one(state, number, call)
+                    let #(state, text) =
+                      apply_one(state, number, call, entry.recorded)
                     #(state, [#(handle, text), ..contents])
                   }
                   False -> #(state, [#(handle, entry.recorded), ..contents])
                 }
-              None -> #(state, [#(handle, entry.recorded), ..contents])
+              None, None -> #(state, [#(handle, entry.recorded), ..contents])
             }
+          })
+        let sizes =
+          list.fold(results, state.sizes, fn(sizes, entry) {
+            let handle = result_handle(number, entry.index)
+            let size = case entry.stub {
+              Some(retained) -> retained.tokens
+              None ->
+                list.key_find(contents, handle)
+                |> result.unwrap(entry.recorded)
+                |> tokens_of
+            }
+            dict.insert(sizes, handle, size)
           })
         let seen =
           Seen(
@@ -342,6 +627,7 @@ fn apply_edits(items: List(Item), applied: Set(#(Int, String))) -> State {
           contents: list.fold(contents, state.contents, fn(all, pair) {
             dict.insert(all, pair.0, pair.1)
           }),
+          sizes:,
           loose_pending: False,
         )
       }
@@ -353,7 +639,15 @@ fn refused(reason: String) -> String {
   "refused: " <> reason
 }
 
-fn apply_one(state: State, current: Int, call: ToolCall) -> #(State, String) {
+/// The edit `call` of exchange `current` applied, with its result. A recall
+/// of content another run's record keeps shows `recorded`, the content its
+/// action read from that record.
+fn apply_one(
+  state: State,
+  current: Int,
+  call: ToolCall,
+  recorded: String,
+) -> #(State, String) {
   let arguments = call.arguments_json
   let name = call.name
   case name {
@@ -369,7 +663,7 @@ fn apply_one(state: State, current: Int, call: ToolCall) -> #(State, String) {
       }
     _ if name == public.recall_tool ->
       case codec.decode_json(recall_codec(), arguments) {
-        Ok(Recall(handle)) -> #(state, recall(state, current, handle))
+        Ok(Recall(handle)) -> #(state, recall(state, current, handle, recorded))
         Error(_) -> #(state, refused("the arguments do not decode"))
       }
     _ ->
@@ -392,12 +686,21 @@ fn target(state: State, current: Int, number: Int) -> Result(Seen, String) {
   }
 }
 
-fn condensed_into(state: State, number: Int) -> Result(#(Int, Int), Nil) {
-  list.find_map(state.condensed, fn(range) {
-    case range.0 <= number && number <= range.1 {
-      True -> Ok(#(range.0, range.1))
-      False -> Error(Nil)
-    }
+fn condensed_into(state: State, number: Int) -> Result(Range, Nil) {
+  list.find(state.condensed, fn(range) {
+    range.from <= number && number <= range.to
+  })
+}
+
+fn starting(state: State, number: Int) -> Result(Range, Nil) {
+  list.find(state.condensed, fn(range) { range.from == number })
+}
+
+/// Whether a loose message after exchange `last` lies inside a condensed
+/// range.
+fn inside(state: State, last: Int) -> Bool {
+  list.any(state.condensed, fn(range) {
+    range.from <= last && last + 1 <= range.to
   })
 }
 
@@ -413,11 +716,11 @@ fn elision_targets(
   )
   use seen <- result.try(target(state, current, handle.exchange))
   use Nil <- result.try(case condensed_into(state, handle.exchange) {
-    Ok(#(from, to)) ->
+    Ok(range) ->
       Error(
         exchange_handle(handle.exchange)
         <> " is already condensed into "
-        <> span(from, to),
+        <> span(range.from, range.to),
       )
     Error(Nil) -> Ok(Nil)
   })
@@ -491,13 +794,17 @@ fn condense(state: State, current: Int, edit: Condense) -> #(State, String) {
     use Nil <- result.map(
       case
         list.find(state.condensed, fn(range) {
-          let overlaps = range.0 <= to && from <= range.1
-          let inside = from <= range.0 && range.1 <= to
+          let overlaps = range.from <= to && from <= range.to
+          let inside = from <= range.from && range.to <= to
           overlaps && !inside
         })
       {
-        Ok(#(a, b, _)) ->
-          Error(span(from, to) <> " cuts through the condensed " <> span(a, b))
+        Ok(range) ->
+          Error(
+            span(from, to)
+            <> " cuts through the condensed "
+            <> span(range.from, range.to),
+          )
         Error(Nil) -> Ok(Nil)
       },
     )
@@ -508,30 +815,52 @@ fn condense(state: State, current: Int, edit: Condense) -> #(State, String) {
     Ok(#(from, to)) -> {
       let kept =
         list.filter(state.condensed, fn(range) {
-          range.1 < from || range.0 > to
+          range.to < from || range.from > to
         })
       #(
-        State(..state, condensed: [#(from, to, edit.summary), ..kept]),
+        State(..state, condensed: [Range(from, to, edit.summary, False), ..kept]),
         "[" <> span(from, to) <> " condensed] " <> edit.summary,
       )
     }
   }
 }
 
-fn recall(state: State, current: Int, text: String) -> String {
+/// The result handle a recall in exchange `current` names, or why it names
+/// none.
+fn recall_target(
+  state: State,
+  current: Int,
+  text: String,
+) -> Result(String, String) {
+  use handle <- result.try(
+    parse_handle(text)
+    |> result.replace_error(text <> " is not a result handle like x3.1"),
+  )
+  use #(number, index) <- result.try(case handle {
+    ResultHandle(number, index) -> Ok(#(number, index))
+    ExchangeHandle(_) -> Error("recall names one result, like " <> text <> ".1")
+  })
+  use seen <- result.try(target(state, current, number))
+  case list.contains(seen.results, index) {
+    True -> Ok(result_handle(number, index))
+    False -> Error(result_handle(number, index) <> " is unknown")
+  }
+}
+
+fn recall(
+  state: State,
+  current: Int,
+  text: String,
+  recorded: String,
+) -> String {
   let found = {
-    use handle <- result.try(
-      parse_handle(text)
-      |> result.replace_error(text <> " is not a result handle like x3.1"),
-    )
-    use #(number, index) <- result.try(case handle {
-      ResultHandle(number, index) -> Ok(#(number, index))
-      ExchangeHandle(_) ->
-        Error("recall names one result, like " <> text <> ".1")
-    })
-    use _ <- result.try(target(state, current, number))
-    dict.get(state.contents, result_handle(number, index))
-    |> result.replace_error(result_handle(number, index) <> " is unknown")
+    use handle <- result.try(recall_target(state, current, text))
+    case dict.has_key(state.retained, handle) {
+      True -> Ok(recorded)
+      False ->
+        dict.get(state.contents, handle)
+        |> result.replace_error(handle <> " is unknown")
+    }
   }
   case found {
     Ok(content) -> content
@@ -555,33 +884,86 @@ fn render(
   window: Int,
   forced: Set(String),
 ) -> List(Message) {
-  list.flat_map(items, fn(item) {
-    case item {
-      Loose(message) -> [message]
-      // A condensed exchange leaves the view; its summary is the result
-      // of the condense call that made it.
-      Exchange(number, turn, results) ->
-        case condensed_into(state, number) {
-          Ok(_) -> []
-          Error(Nil) -> [
-            AssistantMessage(turn),
-            ..list.map(results, fn(entry) {
-              ToolResultMessage(
-                entry.call_id,
-                show(
-                  state,
-                  number,
-                  turn,
-                  entry,
-                  shown(state, forced, result_handle(number, entry.index)),
-                  window,
-                ),
-              )
-            })
-          ]
+  let #(messages, _) =
+    list.fold(items, #([], 0), fn(acc, item) {
+      let #(messages, last) = acc
+      case item {
+        Loose(message, editable) ->
+          case editable && inside(state, last) {
+            True -> #(messages, last)
+            False -> #([message, ..messages], last)
+          }
+        Exchange(number, turn, results) -> {
+          let shown = case starting(state, number) {
+            Ok(range) -> condensed_message(state, range)
+            Error(Nil) ->
+              case condensed_into(state, number) {
+                Ok(_) -> []
+                Error(Nil) -> [
+                  AssistantMessage(turn),
+                  ..list.map(results, fn(entry) {
+                    let handle = result_handle(number, entry.index)
+                    ToolResultMessage(
+                      entry.call_id,
+                      show(
+                        state,
+                        number,
+                        turn,
+                        entry,
+                        shown(state, forced, handle),
+                        window,
+                      ),
+                    )
+                  })
+                ]
+              }
+          }
+          #(list.append(list.reverse(shown), messages), number)
         }
+        Folded(number, ..) -> {
+          let shown = case starting(state, number) {
+            Ok(range) -> condensed_message(state, range)
+            Error(Nil) -> []
+          }
+          #(list.append(shown, messages), number)
+        }
+      }
+    })
+  list.reverse(messages)
+}
+
+/// What stands for a condensation where it starts: nothing for one this
+/// run made, whose summary is its condense call's result.
+fn condensed_message(state: State, range: Range) -> List(Message) {
+  case range.carried {
+    False -> []
+    True -> {
+      let number = range.from
+      let recallable = case
+        dict.get(state.seen, number)
+        |> result.map(fn(seen) { list.length(seen.results) })
+      {
+        Ok(0) | Error(Nil) -> ""
+        Ok(1) -> ", " <> result_handle(number, 1) <> " recallable"
+        Ok(count) ->
+          ", "
+          <> result_handle(number, 1)
+          <> "–"
+          <> result_handle(number, count)
+          <> " recallable"
+      }
+      [
+        UserMessage(
+          "["
+          <> exchange_handle(number)
+          <> " condensed"
+          <> recallable
+          <> "] "
+          <> range.summary,
+        ),
+      ]
     }
-  })
+  }
 }
 
 fn shown(state: State, forced: Set(String), handle: String) -> Shown {
@@ -597,6 +979,10 @@ fn content(state: State, number: Int, entry: Entry) -> String {
   |> result.unwrap(entry.recorded)
 }
 
+fn size(state: State, handle: String) -> Int {
+  dict.get(state.sizes, handle) |> result.unwrap(0)
+}
+
 fn show(
   state: State,
   number: Int,
@@ -607,7 +993,7 @@ fn show(
 ) -> String {
   let handle = result_handle(number, entry.index)
   let text = content(state, number, entry)
-  let size = fn(count) { " ≈" <> public.tokens(count) <> " tokens" }
+  let sized = fn(count) { " ≈" <> public.tokens(count) <> " tokens" }
   let label = case entry.index {
     1 -> {
       let exchange =
@@ -617,23 +1003,17 @@ fn show(
             |> result.map(fn(seen) { seen.results })
             |> result.unwrap([]),
           0,
-          fn(total, index) {
-            total
-            + tokens_of(
-              dict.get(state.contents, result_handle(number, index))
-              |> result.unwrap(""),
-            )
-          },
+          fn(total, index) { total + size(state, result_handle(number, index)) },
         )
       "["
       <> exchange_handle(number)
-      <> size(exchange)
+      <> sized(exchange)
       <> " · "
       <> handle
-      <> size(tokens_of(text))
+      <> sized(size(state, handle))
       <> "]"
     }
-    _ -> "[" <> handle <> size(tokens_of(text)) <> "]"
+    _ -> "[" <> handle <> sized(size(state, handle)) <> "]"
   }
   let recall_hint = public.recall_tool <> " {\"handle\": \"" <> handle <> "\"}"
   case shown {
@@ -696,7 +1076,7 @@ fn fit(
                 }
               })
           }
-        Loose(_) -> []
+        Loose(..) | Folded(..) -> []
       }
     })
   case fit_loop(tokens, candidates, window, []) {
@@ -738,13 +1118,16 @@ fn message_tokens(message: Message) -> Int {
     UserMessage(text) -> tokens_of(text)
     ToolResultMessage(_, content) -> tokens_of(content)
     AssistantMessage(turn) -> turn_tokens(turn)
+    ElidedResultMessage(_, retained) -> retained.tokens
+    CondensedMessage(summary, _) -> tokens_of(summary)
   }
 }
 
 /// The view edits of `transcript` whose action succeeded, by exchange
 /// number and call id. The first `initial` messages are the run's input:
-/// their exchanges (imported history) have no actions in this run. Each
-/// later exchange is the batch of `history` of the same position.
+/// their exchanges and carried-over condensations (imported history) are
+/// numbered but have no actions in this run. Each later exchange is the
+/// batch of `history` of the same position.
 pub fn applied(
   transcript: List(Message),
   initial: Int,
@@ -758,7 +1141,15 @@ pub fn applied(
       }
     })
   }
-  let imported = list.length(exchanges(list.take(transcript, initial)))
+  let imported =
+    list.count(list.take(transcript, initial), fn(message) {
+      case message {
+        AssistantMessage(turn) -> turn.calls != []
+        CondensedMessage(..) -> True
+        UserMessage(_) | ToolResultMessage(..) | ElidedResultMessage(..) ->
+          False
+      }
+    })
   let batches = list.chunk(history, fn(action) { action.id.turn })
   exchanges(list.drop(transcript, initial))
   |> list.zip(batches)

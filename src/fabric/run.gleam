@@ -635,5 +635,15 @@ pub type Snapshot(answer) {
     /// The model's replies with their usage and duration: every one, or
     /// those the record kept when it lost some.
     replies: Replies,
+    /// For an agent with a model-managed view (`agent.with_view`), the
+    /// messages as the run's view shows them now: every view edit
+    /// applied, a result the view elided as a stub and condensed exchanges
+    /// as a condensation, each naming the run whose record keeps the
+    /// content, without handles, status line or overflow elision. Once
+    /// the run has ended it is the final view a follow-on run continues
+    /// from (ADR 0034). `None` for an agent without a view, and for a
+    /// snapshot read without the agent (`fabric.cancel_stored`,
+    /// `fabric.reconcile_stored`, `fabric.settle_stored`).
+    view: Option(List(Message)),
   )
 }

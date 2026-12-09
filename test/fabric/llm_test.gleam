@@ -5,6 +5,7 @@
 
 import fabric
 import fabric/agent
+import fabric/input
 import fabric/llm
 import fabric/model
 import fabric/policy
@@ -662,5 +663,63 @@ pub fn an_unrecognized_stop_fails_the_run_without_an_answer_test() {
   model.error_kind(error) |> should.equal(model.InvalidReply)
   string.contains(model.describe_error(error), "pause_turn") |> should.be_true
   fake_provider.remaining(fake) |> should.equal(0)
+  fake_provider.stop(fake)
+}
+
+/// A model without a view receives carried-over view history as ordinary
+/// provider messages: a stub as its call's output, a condensation as a
+/// user message.
+pub fn view_history_reaches_a_provider_as_plain_messages_test() {
+  let fake =
+    fake_provider.start([
+      testing.events_for(message.OpenAI, testing.text("noted")),
+    ])
+  let agent =
+    agent.new(
+      "agent",
+      openai_model(fake),
+      [apps.weather_tool()],
+      policy.always_allow(),
+    )
+    |> support.agent
+  let assert Ok(earlier) = run.parse_id("run-earlier")
+  let retained = model.Retained(run: earlier, exchange: 1, result: 1, tokens: 5)
+  let assert Ok(input) =
+    input.new(
+      [
+        model.UserMessage("first"),
+        model.AssistantMessage(model.AssistantTurn(
+          "",
+          [model.tool_call("call_a", "lookup_weather", "{\"city\":\"Paris\"}")],
+          None,
+        )),
+        model.ElidedResultMessage("call_a", retained),
+        model.CondensedMessage("looked up Paris", [retained]),
+      ],
+      "and now?",
+    )
+  let assert Ok(run) =
+    fabric.start_with_input(
+      support.store(),
+      agent,
+      id: run.new_id(),
+      context: Nil,
+      input:,
+      correlation: None,
+    )
+  fabric.await(run, within: duration.milliseconds(10_000))
+  |> should.equal(Ok(run.Finished(run.Completed("noted"))))
+  let assert [body] = fake_provider.bodies(fake)
+  function_output(body, "call_a")
+  |> should.equal("[elided: the record of run run-earlier keeps this result]")
+  input_items(body)
+  |> should.equal([
+    #("message", "user"),
+    #("function_call", "call_a"),
+    #("function_call_output", "call_a"),
+    #("message", "user"),
+    #("message", "user"),
+  ])
+  string.contains(body, "[condensed] looked up Paris") |> should.be_true
   fake_provider.stop(fake)
 }

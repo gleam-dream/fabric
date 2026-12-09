@@ -119,5 +119,6 @@ pub fn snapshot(
     transcript: snapshot.transcript,
     actions: snapshot.actions,
     replies: snapshot.replies,
+    view: snapshot.view,
   )
 }

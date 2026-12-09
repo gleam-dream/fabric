@@ -49,6 +49,7 @@ import fabric/internal/registry
 import fabric/internal/run_id
 import fabric/internal/runner_host
 import fabric/internal/store.{type Store}
+import fabric/internal/view as view_core
 import fabric/model.{type Model}
 import fabric/policy
 import fabric/run.{type ActionId}
@@ -58,6 +59,7 @@ import fabric/view
 import gleam/dict.{type Dict}
 import gleam/erlang/process.{type Pid, type Subject}
 import gleam/int
+import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -237,14 +239,26 @@ pub fn clocked(
 /// (`carried`), which committing one needs.
 pub fn work(setup: Setup(context), context: context) -> Work {
   live.Work(
-    invoke: fn(
-      run_id: String,
-      root: String,
-      correlation: Correlation,
-      id: ActionId,
-      call: model.ToolCall,
-    ) {
-      let handler = registry.handler(setup.env.registry, call.name)
+    invoke: fn(state: State, id: ActionId, call: model.ToolCall) {
+      let run_id = state.run
+      let root = state.root
+      let correlation = state.correlation
+      let handler = case
+        setup.env.view,
+        call.name == view.recall_tool,
+        view_core.retained_target(
+          state.transcript,
+          state.initial_message_count,
+          state.history,
+          call,
+        )
+      {
+        Some(_), True, Some(retained) -> {
+          let store = setup.store
+          fn(_, _, _, _) { recall_retained(store, retained) }
+        }
+        _, _, _ -> registry.handler(setup.env.registry, call.name)
+      }
       let limit = setup.max_result_bytes
       let settles = case
         registry.settles_within(setup.env.registry, call.name)
@@ -288,6 +302,56 @@ pub fn work(setup: Setup(context), context: context) -> Work {
       start_child(setup, context, parent, id, child, call)
     },
   )
+}
+
+/// A recall of content an earlier run's record keeps (ADR 0034): read
+/// through the store when the recall's action runs, and recorded as the
+/// action's result, so the view stays a function of this run's record. A
+/// record the store no longer holds answers that the content is no longer
+/// retained; a store that cannot be read fails the recall, which the model
+/// sees and may repeat.
+fn recall_retained(
+  runs: Store,
+  retained: model.Retained,
+) -> invocation.Outcome {
+  let other = run_id.to_string(retained.run)
+  let text = fn(text) { invocation.Returned(json.to_string(json.string(text))) }
+  case load(runs, other) {
+    Ok(#(_, state)) ->
+      case
+        view_core.retained_content(
+          state.transcript,
+          state.initial_message_count,
+          state.history,
+          retained.exchange,
+          retained.result,
+        )
+      {
+        Ok(content) -> text(content)
+        Error(Nil) ->
+          text(
+            "refused: the record of run "
+            <> other
+            <> " holds no result x"
+            <> int.to_string(retained.exchange)
+            <> "."
+            <> int.to_string(retained.result),
+          )
+      }
+    Error(NotFound) ->
+      text(
+        "no longer retained: the store no longer holds the record of run "
+        <> other
+        <> ", which kept this content",
+      )
+    Error(error) ->
+      invocation.FailedVisibly(invocation.error_content(
+        "the record of run "
+        <> other
+        <> " could not be read: "
+        <> describe_read(error),
+      ))
+  }
 }
 
 /// Applies a late settlement of the action `id` of `run`, a call of the
@@ -1540,7 +1604,7 @@ fn perform(
           let state = runner.state
           executor.Job(
             id,
-            work.invoke(state.run, state.root, state.correlation, id, call),
+            work.invoke(state, id, call),
             registry.timeout(
               runner.setup.env.registry,
               call.name,
