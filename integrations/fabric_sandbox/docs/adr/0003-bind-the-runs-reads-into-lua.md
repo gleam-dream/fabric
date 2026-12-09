@@ -1,0 +1,39 @@
+# Bind the run's reads into Lua
+
+<a id="adr-0003"></a>
+
+Proposed with the change that adds it; the pull request's merge accepts it.
+It implements the parent [ADR 0041](../../../../docs/adr/0041-let-code-call-a-runs-reads.md):
+Lua code calls the reads of its run, so a model can gather and compute in one
+call instead of one turn per read.
+
+## Decision
+
+- The `tools` table holds one function per read code may call:
+  `tools.<name>{...}` calls it with a table as its input and returns its
+  output. `tools.all{{name, args}, ...}` calls several at once, within the
+  run's concurrency, and returns their outputs in order, raising on the first
+  failure.
+- Values cross as JSON. A Lua table with keys 1..n is an array, any other
+  table an object, and an empty table `{}`; JSON null is the single value
+  `tools.null`. A text output is a Lua string. Each output is bound by the
+  call's result limit, 1 MiB by default.
+- A refusal, a failed read or an invalid argument raises a Lua error naming
+  the read, which `pcall` catches; an uncaught one ends the evaluation as any
+  Lua error does.
+- The tool's description lists each read as a compact Lua signature rendered
+  from its input and output schemas, with its description:
+  `tools.account{id = string} -> {name = string}: Returns an account.`
+- The `lua` tool replays (two attempts): a call that crashed or lost its
+  runner runs again over the run's latest tree, and its repeated reads are
+  answered from the run's record.
+
+Rejected: a Lua module per read, which costs a call to discover; and passing
+outputs as JSON text, which leaves every caller to decode.
+
+## Consequences
+
+- A replayed evaluation runs after a save that the crash may have followed,
+  so code that writes and then reads its own writes sees them on the rerun.
+- A changed set of reads changes the tool's description, and so the requests
+  Fabric sends.
