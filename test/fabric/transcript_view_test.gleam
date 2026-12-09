@@ -13,6 +13,7 @@ import fabric/run
 import fabric/support
 import fabric/support/probe
 import fabric/support/restart
+import fabric/telemetry
 import fabric/tool
 import fabric/view
 import gleam/erlang/process.{type Subject}
@@ -23,6 +24,7 @@ import gleam/string
 import gleam/time/duration
 import gleeunit/should
 import json/blueprint/codec
+import sinal
 
 // --- fixtures ------------------------------------------------------------------
 
@@ -464,17 +466,174 @@ pub fn a_fabric_elision_persists_until_the_model_recalls_it_test() {
   |> should.equal(1)
 }
 
+/// The call ids of `run`'s tools that were dispatched to a task while
+/// `body` ran.
+fn dispatched_during(
+  body: fn() -> fabric.Run(Nil, String),
+) -> #(fabric.Run(Nil, String), List(String)) {
+  let seen = process.new_subject()
+  let attachment =
+    sinal.observe(
+      telemetry.tool_dispatched(),
+      fn(_, m: telemetry.ToolDispatched) {
+        process.send(seen, #(m.action.run, m.action.call_id))
+      },
+    )
+  let run = body()
+  let _ = sinal.detach(attachment)
+  let id = run.id_to_string(fabric.id(run))
+  let ids =
+    drain(seen, [])
+    |> list.filter(fn(event) { event.0 == id })
+    |> list.map(fn(event) { event.1 })
+  #(run, ids)
+}
+
+fn drain(seen: Subject(a), acc: List(a)) -> List(a) {
+  case process.receive(seen, 0) {
+    Ok(event) -> drain(seen, [event, ..acc])
+    Error(Nil) -> list.reverse(acc)
+  }
+}
+
 /// A view edit is settled by the controller when the policy allows it: it
-/// is never dispatched to a task, so it can never be uncertain, and an
-/// approved one is settled in the step that approves it.
+/// is never dispatched to a task, so it can never be uncertain.
 pub fn view_edits_are_settled_without_a_task_test() {
   let seen = process.new_subject()
-  let run =
-    start(support.agent(view_agent(eliding_model(seen), policy.always_allow())))
-  finish(run) |> should.equal(run.Finished(run.Completed("done")))
+  let #(run, dispatched) =
+    dispatched_during(fn() {
+      let run =
+        start(
+          support.agent(view_agent(eliding_model(seen), policy.always_allow())),
+        )
+      finish(run) |> should.equal(run.Finished(run.Completed("done")))
+      run
+    })
+  dispatched |> should.equal(["c1"])
   let assert Ok(snapshot) = fabric.snapshot(run)
   let assert [_, elide, recall] = snapshot.actions
   elide.state |> should.equal(run.Succeeded("\"\""))
   recall.state |> should.equal(run.Succeeded("\"\""))
   elide.replays |> should.equal(0)
+}
+
+/// An edit the policy holds for approval is settled in the step that
+/// approves it: once `approve` returns, the edit is recorded as succeeded
+/// while the next model call has not returned, and no task ran it.
+pub fn an_approved_view_edit_settles_in_the_approving_step_test() {
+  let probe = probe.new()
+  let model =
+    model.new(fn(request: model.Request) {
+      case results(request.messages) {
+        0 -> Ok(calling("c1", "fetch", "{\"path\":\"a\"}"))
+        1 -> Ok(calling("c2", view.elide_tool, "{\"handles\":[\"x1.1\"]}"))
+        _ -> {
+          probe.gate(probe, "model")
+          Ok(FinalAnswer("done", None))
+        }
+      }
+    })
+  let reviewed = fn(_context, action: policy.Action) {
+    case action.name == view.elide_tool {
+      True -> Ok(policy.RequireApproval(run.Requirement("view", 1)))
+      False -> Ok(policy.Allow)
+    }
+  }
+  let #(run, dispatched) =
+    dispatched_during(fn() {
+      let run = start(support.agent(view_agent(model, reviewed)))
+      let assert run.Suspended([pending], []) = finish(run)
+      let assert Ok(_) =
+        fabric.approve(
+          run,
+          pending.reference,
+          proof: support.proof(pending.reference, support.reviewer("alice")),
+          context: Nil,
+        )
+      let arrival = probe.arrival(probe)
+      let assert Ok(snapshot) = fabric.snapshot(run)
+      let assert [_, elide] = snapshot.actions
+      elide.state |> should.equal(run.Succeeded("\"\""))
+      list.length(elide.approvals) |> should.equal(1)
+      elide.replays |> should.equal(0)
+      probe.release(arrival)
+      finish(run) |> should.equal(run.Finished(run.Completed("done")))
+      run
+    })
+  dispatched |> should.equal(["c1"])
+  let assert Ok(snapshot) = fabric.snapshot(run)
+  list.map(snapshot.actions, fn(action) { action.call.name })
+  |> should.equal(["fetch", view.elide_tool])
+}
+
+/// A run whose view Fabric overflowed, and whose model then freed space,
+/// loses its runner during its next model call; the recovered run's model
+/// still sees Fabric's stub, because the elision is in the record.
+pub fn recovery_keeps_a_fabric_elision_test() {
+  let dir = restart.temp_dir()
+  let probe = probe.new()
+  let seen = process.new_subject()
+  let by_fabric = fn(messages, id) {
+    string.contains(content_of(messages, id), "elided by Fabric")
+  }
+  let blocking =
+    model.new(fn(request: model.Request) {
+      case results(request.messages) {
+        0 -> Ok(calling("c1", "fetch", "{\"path\":\"p\"}"))
+        1 -> Ok(calling("c2", "fetch", "{\"path\":\"q\"}"))
+        2 -> Ok(calling("c3", view.elide_tool, "{\"handles\":[\"x1\"]}"))
+        _ -> {
+          process.send(seen, request.messages)
+          probe.gate(probe, "model")
+          Ok(FinalAnswer("never committed", None))
+        }
+      }
+    })
+  let viewer = fn(model) {
+    agent.new("viewer", model, [repeating_tool()], policy.always_allow())
+    |> agent.with_view(5000)
+    |> agent.with_status_line(fn(_) { "" })
+  }
+  let #(owner, #(old, id)) =
+    restart.owned(fn() {
+      let store = support.directory(dir)
+      let assert Ok(run) =
+        fabric.start(
+          store,
+          support.agent(viewer(blocking)),
+          id: run.new_id(),
+          context: Nil,
+          prompt: "read a",
+          correlation: None,
+        )
+      #(store, fabric.id(run))
+    })
+  let _ = probe.arrival(probe)
+  let before = receive(seen)
+  string.contains(content_of(before, "c1"), "elided;") |> should.be_true
+  by_fabric(before, "c2") |> should.be_true
+  let runner = restart.runner(old, id)
+  restart.crash(owner, old)
+  case runner {
+    Ok(pid) -> restart.gone(pid)
+    Error(Nil) -> Nil
+  }
+
+  let answering =
+    model.new(fn(request: model.Request) {
+      process.send(seen, request.messages)
+      Ok(FinalAnswer("done", None))
+    })
+  let assert Ok(run) =
+    fabric.recover(
+      support.directory(dir),
+      support.agent(viewer(answering)),
+      Nil,
+      id,
+    )
+  finish(run) |> should.equal(run.Finished(run.Completed("done")))
+  let after = receive(seen)
+  after |> should.equal(before)
+  by_fabric(after, "c2") |> should.be_true
+  restart.remove_dir(dir)
 }
