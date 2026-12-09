@@ -163,7 +163,9 @@ On 9 December 2026, `dev/bench-live --record --gap-ms 4000` recorded one view
 run per task with `bench/` itself, on the same model and window; these runs are
 the cassettes the replay tests use. They were recorded again the same day
 after the status line became a message of its own after the view, Fabric's
-elisions began to persist and view edits began to be settled without a task.
+elisions began to persist and view edits began to be settled without a task;
+the sales cassette was recorded once more after the `lua` tool's description
+changed.
 Raw data:
 [`bench/results/2026-12-09-gemini-4-neon-recording.jsonl`](../bench/results/2026-12-09-gemini-4-neon-recording.jsonl).
 
@@ -172,7 +174,7 @@ Raw data:
 | lookup | yes     |     2 |        1,845 |           340 |             704 |         83 |
 | ledger | yes     |     6 |      102,012 |         8,890 |          13,021 |     47,634 |
 | logs   | yes     |     7 |      154,832 |        13,067 |          16,199 |     46,524 |
-| sales  | yes     |     3 |        5,045 |         1,089 |           1,447 |        763 |
+| sales  | yes     |     3 |        4,793 |           934 |           1,358 |        639 |
 
 One round per task: these runs confirm that the ported benchmark reproduces
 the prototype's view results, and that Gemini accepts the status line as a
