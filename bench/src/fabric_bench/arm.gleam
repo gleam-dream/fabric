@@ -151,6 +151,9 @@ pub fn estimate(messages: List(Message)) -> Int {
     + case message {
       UserMessage(text) -> tokens_of(text)
       ToolResultMessage(_, content) -> tokens_of(content)
+      // A carried stub or condensation, from a run continued from a view.
+      model.ElidedResultMessage(..) -> tokens_of(cleared)
+      model.CondensedMessage(summary, _) -> tokens_of(summary)
       AssistantMessage(turn) ->
         tokens_of(turn.text)
         + list.fold(turn.calls, 0, fn(total, call) {
