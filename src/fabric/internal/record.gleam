@@ -587,8 +587,9 @@ fn message(message: Message, version: Int) -> Json {
         #("call_id", json.string(call_id)),
         #("retained", retained_json(retained)),
       ])
-    model.CondensedMessage(summary, results) ->
+    model.CondensedMessage(call_id, summary, results) ->
       tag("condensed", [
+        #("call_id", json.string(call_id)),
         #("summary", json.string(summary)),
         #("results", json.array(results, retained_json)),
       ])
@@ -1566,9 +1567,10 @@ fn message_decoder(version: Int) -> Decoder(Message) {
       })
     "condensed" if version >= 11 ->
       Ok({
+        use call_id <- decode.field("call_id", decode.string)
         use summary <- decode.field("summary", decode.string)
         use results <- decode.field("results", decode.list(retained_decoder()))
-        decode.success(model.CondensedMessage(summary, results))
+        decode.success(model.CondensedMessage(call_id, summary, results))
       })
     _ -> Error(Nil)
   }

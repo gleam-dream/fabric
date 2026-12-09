@@ -478,13 +478,15 @@ pub fn matches_initial(
 /// the application stored (ADR 0034). The view may have condensed or
 /// elided imported history as well as the run's own exchanges, so the next
 /// run starts small. A result the view elided is a
-/// `model.ElidedResultMessage` and condensed exchanges are one
-/// `model.CondensedMessage`, each naming the run whose record keeps the
+/// `model.ElidedResultMessage`; condensed exchanges are gone, and the
+/// result of the condense call that removed them is a
+/// `model.CondensedMessage`. Each names the run whose record keeps the
 /// content: the next run's model can recall it from that record while the
-/// store retains it, and is told it is no longer retained once it is
-/// pruned. Every other message is as the model last saw it, without
-/// handles or status line; the result of a view edit is the result the
-/// view showed. Starting a run with such history needs record writer
+/// store retains it and its recall scope admits it
+/// (`agent.with_recall_scope`), and is told it is no longer retained once
+/// it is pruned. Every other message is as the model last saw it, without
+/// handles or status line; the result of any other view edit is the
+/// result the view showed. Fabric's elisions for the window are left out. Starting a run with such history needs record writer
 /// version 11 (`HistoryUnsupported` otherwise). `snapshot` still returns
 /// the whole record.
 pub fn generated_messages(

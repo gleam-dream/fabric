@@ -2008,7 +2008,8 @@ fn lose(
 
 /// A tool body that stopped without a result of its own: it crashed, ran
 /// past its timeout, or its task exited. A replayable tool with attempts
-/// left is queued and started again; any other action becomes uncertain.
+/// left is queued and started again; a view tool without attempts left
+/// failed; any other action becomes uncertain.
 fn interrupted(
   env: Env(context),
   state: State,
@@ -2028,6 +2029,21 @@ fn interrupted(
               replays: action.replays + 1,
             ),
           )
+        // A view tool has no effect beyond reading a record, so a body
+        // that stopped without a result failed, and did nothing.
+        run.Running, False if env.view != None ->
+          case view.is_view_tool(action.call.name) {
+            True ->
+              Ok(
+                ActionRecord(
+                  ..action,
+                  state: run.ToolFailed(invocation.error_content(evidence)),
+                ),
+              )
+            False ->
+              lose(id, evidence)(action.state)
+              |> result.map(fn(next) { ActionRecord(..action, state: next) })
+          }
         _, _ ->
           lose(id, evidence)(action.state)
           |> result.map(fn(next) { ActionRecord(..action, state: next) })

@@ -168,8 +168,16 @@ fn view_history() -> List(model.Message) {
       None,
     )),
     model.ElidedResultMessage("a", retained(1)),
-    model.CondensedMessage("read b and c", [retained(2), retained(3)]),
-    model.CondensedMessage("", []),
+    model.AssistantMessage(model.AssistantTurn(
+      "",
+      [
+        model.tool_call("c", "view_condense", "{}"),
+        model.tool_call("d", "view_condense", "{}"),
+      ],
+      None,
+    )),
+    model.CondensedMessage("c", "read b and c", [retained(2), retained(3)]),
+    model.CondensedMessage("d", "", []),
   ]
 }
 
@@ -204,7 +212,7 @@ pub fn malformed_view_history_refuses_restoration_test() {
       // A v1 envelope cannot hold a stub or a condensation.
       stored(stub(valid)),
       stored(
-        "[{\"tag\":\"condensed\",\"value\":{\"summary\":\"s\",\"results\":[]}}]",
+        "[{\"tag\":\"condensed\",\"value\":{\"call_id\":\"c\",\"summary\":\"s\",\"results\":[]}}]",
       ),
       v2(stub(string.replace(valid, "\"exchange\":1", "\"exchange\":0"))),
       v2(stub(string.replace(valid, "\"result\":1", "\"result\":0"))),
@@ -217,7 +225,12 @@ pub fn malformed_view_history_refuses_restoration_test() {
       v2(
         "[{\"tag\":\"elided_result\",\"value\":{\"retained\":" <> valid <> "}}]",
       ),
-      v2("[{\"tag\":\"condensed\",\"value\":{\"summary\":\"s\"}}]"),
+      v2(
+        "[{\"tag\":\"condensed\",\"value\":{\"call_id\":\"c\",\"summary\":\"s\"}}]",
+      ),
+      v2(
+        "[{\"tag\":\"condensed\",\"value\":{\"summary\":\"s\",\"results\":[]}}]",
+      ),
     ],
     fn(encoded) {
       codec.decode_json(history.codec(), encoded) |> should.be_error
@@ -229,8 +242,7 @@ pub fn a_view_history_is_admitted_as_input_test() {
   let assert Ok(admitted) = input.new(view_history(), "next")
   input.messages(admitted)
   |> should.equal(list.append(view_history(), [model.UserMessage("next")]))
-  // A stub answers its call as a result does; a condensation stands
-  // between complete exchanges, never inside one.
+  // A stub and a condensation each answer their call as a result does.
   input.new(
     [
       model.UserMessage("first"),
@@ -239,11 +251,16 @@ pub fn a_view_history_is_admitted_as_input_test() {
         [model.tool_call("a", "lookup", "{}")],
         None,
       )),
-      model.CondensedMessage("s", []),
+      model.CondensedMessage("b", "s", []),
     ],
     "next",
   )
-  |> should.equal(Error(input.UnresolvedCalls(["a"])))
+  |> should.equal(Error(input.UnexpectedToolResult("b")))
+  input.new(
+    [model.UserMessage("first"), model.CondensedMessage("a", "s", [])],
+    "next",
+  )
+  |> should.equal(Error(input.UnexpectedToolResult("a")))
   input.new([model.ElidedResultMessage("a", retained(1))], "next")
   |> should.equal(Error(input.HistoryMustStartWithUser))
 }

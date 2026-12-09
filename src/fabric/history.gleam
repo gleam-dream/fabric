@@ -94,7 +94,7 @@ fn message_codec() -> codec.Codec(model.Message) {
       model.ElidedResultMessage(e.0, e.1)
     })
     use condensed <- codec.variant("condensed", condensed_codec(), fn(c) {
-      model.CondensedMessage(c.0, c.1)
+      model.CondensedMessage(c.0, c.1, c.2)
     })
     codec.match(fn(message) {
       case message {
@@ -102,8 +102,8 @@ fn message_codec() -> codec.Codec(model.Message) {
         model.AssistantMessage(turn) -> assistant(turn)
         model.ToolResultMessage(id, content) -> tool_result(#(id, content))
         model.ElidedResultMessage(id, retained) -> elided(#(id, retained))
-        model.CondensedMessage(summary, results) ->
-          condensed(#(summary, results))
+        model.CondensedMessage(id, summary, results) ->
+          condensed(#(id, summary, results))
       }
     })
   })
@@ -115,14 +115,15 @@ fn elided_codec() -> codec.Codec(#(String, model.Retained)) {
   codec.success(#(id, retained))
 }
 
-fn condensed_codec() -> codec.Codec(#(String, List(model.Retained))) {
-  use summary <- codec.field("summary", codec.string(), get: fn(c) { c.0 })
+fn condensed_codec() -> codec.Codec(#(String, String, List(model.Retained))) {
+  use id <- codec.field("call_id", codec.string(), get: fn(c) { c.0 })
+  use summary <- codec.field("summary", codec.string(), get: fn(c) { c.1 })
   use results <- codec.field(
     "results",
     codec.list(retained_codec()),
-    get: fn(c) { c.1 },
+    get: fn(c) { c.2 },
   )
-  codec.success(#(summary, results))
+  codec.success(#(id, summary, results))
 }
 
 const largest = 9_007_199_254_740_991

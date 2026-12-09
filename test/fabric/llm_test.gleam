@@ -667,8 +667,7 @@ pub fn an_unrecognized_stop_fails_the_run_without_an_answer_test() {
 }
 
 /// A model without a view receives carried-over view history as ordinary
-/// provider messages: a stub as its call's output, a condensation as a
-/// user message.
+/// provider messages: a stub and a condensation as their calls' outputs.
 pub fn view_history_reaches_a_provider_as_plain_messages_test() {
   let fake =
     fake_provider.start([
@@ -694,7 +693,18 @@ pub fn view_history_reaches_a_provider_as_plain_messages_test() {
           None,
         )),
         model.ElidedResultMessage("call_a", retained),
-        model.CondensedMessage("looked up Paris", [retained]),
+        model.AssistantMessage(model.AssistantTurn(
+          "",
+          [
+            model.tool_call(
+              "call_c",
+              "view_condense",
+              "{\"from\":\"x1\",\"to\":\"x1\",\"summary\":\"looked up Paris\"}",
+            ),
+          ],
+          None,
+        )),
+        model.CondensedMessage("call_c", "looked up Paris", [retained]),
       ],
       "and now?",
     )
@@ -711,15 +721,17 @@ pub fn view_history_reaches_a_provider_as_plain_messages_test() {
   |> should.equal(Ok(run.Finished(run.Completed("noted"))))
   let assert [body] = fake_provider.bodies(fake)
   function_output(body, "call_a")
-  |> should.equal("[elided: the record of run run-earlier keeps this result]")
+  |> should.equal("[result elided]")
+  function_output(body, "call_c")
+  |> should.equal("[condensed] looked up Paris")
   input_items(body)
   |> should.equal([
     #("message", "user"),
     #("function_call", "call_a"),
     #("function_call_output", "call_a"),
-    #("message", "user"),
+    #("function_call", "call_c"),
+    #("function_call_output", "call_c"),
     #("message", "user"),
   ])
-  string.contains(body, "[condensed] looked up Paris") |> should.be_true
   fake_provider.stop(fake)
 }

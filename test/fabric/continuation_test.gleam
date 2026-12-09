@@ -75,9 +75,12 @@ fn quiet(spec) {
   spec |> agent.with_view(100_000) |> agent.with_status_line(fn(_) { "" })
 }
 
+/// An agent whose runs continue one conversation, each a root run of its
+/// own, so it may recall from every run of the store.
 fn view_agent(model: model.Model) -> agent.Agent(Nil, String) {
   agent.new("talker", model, [fetch_tool(), pay_tool()], hand_over_pay)
   |> quiet
+  |> agent.with_recall_scope(fn(_, _) { True })
   |> support.agent
 }
 
@@ -197,16 +200,17 @@ pub fn a_run_with_a_view_hands_on_its_final_view_test() {
     UserMessage("read a, b"),
     call("c1", "fetch", "{\"path\":\"a\"}"),
     ElidedResultMessage("c1", kept(1, tokens(alpha))),
-    CondensedMessage("fetched b", [
-      kept(2, tokens(beta)),
-      kept(3, tokens("elided x1.1")),
-    ]),
+    // The condensed exchanges are gone: the condense call's result names
+    // the results they held.
     call(
       "c4",
       view.condense_tool,
       "{\"from\":\"x2\",\"to\":\"x3\",\"summary\":\"fetched b\"}",
     ),
-    ToolResultMessage("c4", "[x2–x3 condensed] fetched b"),
+    CondensedMessage("c4", "fetched b", [
+      kept(2, tokens(beta)),
+      kept(3, tokens("elided x1.1")),
+    ]),
     AssistantMessage(AssistantTurn("done one", [], None)),
   ])
   // The snapshot keeps the whole record beside the view.
@@ -233,11 +237,9 @@ pub fn a_later_run_recalls_the_exact_bytes_from_the_earlier_record_test() {
     "elided; view_recall {\"handle\": \"x1.1\"} brings it back",
   )
   |> should.be_true
-  list.contains(
-    first_request,
-    UserMessage("[x2 condensed, x2.1–x2.2 recallable] fetched b"),
-  )
-  |> should.be_true
+  content_of(first_request, "c4")
+  |> body
+  |> should.equal("[x2 condensed, x2.1–x2.2 recallable] fetched b")
 
   let _ = receive(seen)
   let last = receive(seen)
@@ -437,4 +439,118 @@ pub fn recovery_of_a_continued_run_restores_the_same_view_test() {
   let assert Ok(snapshot) = fabric.snapshot(run)
   list.length(snapshot.actions) |> should.equal(1)
   restart.remove_dir(dir)
+}
+
+// --- the recall scope ----------------------------------------------------------
+
+/// A stub forged to name a run the recalling run may not read: run 1 of
+/// another family, and a run the store does not hold. Each recall answers
+/// the same, so the answer says nothing about which runs exist.
+fn forged(target: run.RunId) -> input.Input {
+  let assert Ok(next) =
+    input.new(
+      [
+        UserMessage("earlier"),
+        call("c1", "fetch", "{\"path\":\"a\"}"),
+        ElidedResultMessage(
+          "c1",
+          Retained(run: target, exchange: 1, result: 1, tokens: 3),
+        ),
+      ],
+      "what did a say?",
+    )
+  next
+}
+
+fn recalled(
+  store: store.Store,
+  spec: fn(model.Model) -> agent.Agent(Nil, String),
+  target: run.RunId,
+) -> String {
+  let seen = process.new_subject()
+  let recalling =
+    model.new(fn(request: model.Request) {
+      process.send(seen, request.messages)
+      Ok(case request.turn {
+        1 -> calling("d1", view.recall_tool, "{\"handle\":\"x1.1\"}")
+        _ -> FinalAnswer("done", None)
+      })
+    })
+  let run = start(store, spec(recalling), forged(target))
+  finish(run) |> should.equal(run.Finished(run.Completed("done")))
+  let _ = receive(seen)
+  content_of(receive(seen), "d1") |> body
+}
+
+fn not_available(target: run.RunId) -> String {
+  "not available: run "
+  <> run.id_to_string(target)
+  <> " is outside the runs this run may recall from"
+}
+
+pub fn without_a_scope_a_run_recalls_only_from_its_family_test() {
+  let store = support.store()
+  let #(first, _) = first_run(store)
+  let assert Ok(absent) = run.parse_id("run-absent")
+  let family_only = fn(model) {
+    agent.new("talker", model, [fetch_tool(), pay_tool()], hand_over_pay)
+    |> quiet
+    |> support.agent
+  }
+  recalled(store, family_only, first) |> should.equal(not_available(first))
+  recalled(store, family_only, absent) |> should.equal(not_available(absent))
+}
+
+pub fn a_scope_decides_which_runs_a_recall_reads_test() {
+  let store = support.store()
+  let #(first, _) = first_run(store)
+  let assert Ok(absent) = run.parse_id("run-absent")
+  let only = fn(allowed: run.RunId) {
+    fn(model) {
+      agent.new("talker", model, [fetch_tool(), pay_tool()], hand_over_pay)
+      |> quiet
+      |> agent.with_recall_scope(fn(_, target) { target == allowed })
+      |> support.agent
+    }
+  }
+  recalled(store, only(first), first) |> should.equal(alpha)
+  recalled(store, only(absent), first) |> should.equal(not_available(first))
+  recalled(store, only(first), absent) |> should.equal(not_available(absent))
+}
+
+pub fn a_recall_scope_needs_a_view_test() {
+  let model = model.new(fn(_) { Ok(FinalAnswer("x", None)) })
+  support.build(
+    agent.new("a", model, [], policy.always_allow())
+    |> agent.with_recall_scope(fn(_, _) { True }),
+  )
+  |> should.equal(Error([agent.RecallScopeWithoutView]))
+}
+
+/// A recall whose task stops without a result, here a scope that crashes
+/// on every attempt, fails: a view tool reads at most, so it is never
+/// uncertain.
+pub fn a_recall_that_keeps_crashing_fails_test() {
+  let store = support.store()
+  let #(first, _) = first_run(store)
+  let crashing = fn(model) {
+    agent.new("talker", model, [fetch_tool(), pay_tool()], hand_over_pay)
+    |> quiet
+    |> agent.with_recall_scope(fn(_, _) { panic as "scope broke" })
+    |> support.agent
+  }
+  let seen = process.new_subject()
+  let recalling =
+    model.new(fn(request: model.Request) {
+      process.send(seen, request.messages)
+      Ok(case request.turn {
+        1 -> calling("d1", view.recall_tool, "{\"handle\":\"x1.1\"}")
+        _ -> FinalAnswer("done", None)
+      })
+    })
+  let run = start(store, crashing(recalling), forged(first))
+  finish(run) |> should.equal(run.Finished(run.Completed("done")))
+  let assert Ok(snapshot) = fabric.snapshot(run)
+  let assert [run.ActionRecord(state: run.ToolFailed(_), replays: 2, ..)] =
+    snapshot.actions
 }

@@ -118,10 +118,15 @@ pub fn continue_the_conversation() -> Continued {
   // ... later, when the user writes again:
   let assert Ok(restored) = codec.decode_json(history.codec(), stored)
   let assert Ok(next) = input.new(restored, "Quote the page.")
+  // The next run is a root run of its own, so it recalls from the earlier
+  // run only when its recall scope admits it: here, the conversation's
+  // earlier run.
+  let earlier = fabric.id(first)
   let assert Ok(quoter) =
     agent.build(fn() {
       agent.new("quoter", recall_the_page(), [], policy.always_allow())
       |> agent.with_view(50_000)
+      |> agent.with_recall_scope(fn(_, run) { run == earlier })
     })
   let assert Ok(second) =
     fabric.start_with_input(
@@ -142,7 +147,10 @@ pub fn continue_the_conversation() -> Continued {
 /// the carried history keeps its exchanges' order), then answers with it.
 fn recall_the_page() -> model.Model {
   model.new(fn(request: model.Request) {
-    case request.turn, list.last(request.messages) {
+    // The status line is the request's last message; the recall's result
+    // comes before it.
+    let view = list.take(request.messages, list.length(request.messages) - 1)
+    case request.turn, list.last(view) {
       1, _ ->
         Ok(model.ToolRequest(
           model.AssistantTurn(
@@ -160,8 +168,7 @@ fn recall_the_page() -> model.Model {
         ))
       _, Ok(ToolResultMessage(_, labelled)) -> {
         // The recalled content follows the result's handle line.
-        let assert Ok(#(_, recalled)) = string.split_once(labelled, "\n")
-        let assert Ok(#(page, _)) = string.split_once(recalled, "\n\n[status]")
+        let assert Ok(#(_, page)) = string.split_once(labelled, "\n")
         Ok(model.FinalAnswer(page, None))
       }
       _, _ -> Ok(model.FinalAnswer("nothing recalled", None))

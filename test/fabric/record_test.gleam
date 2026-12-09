@@ -1017,7 +1017,7 @@ pub fn view_history_requires_version_11_test() {
     )
   }
   let state =
-    controller.State(..base(), initial_message_count: 5, transcript: [
+    controller.State(..base(), initial_message_count: 6, transcript: [
       model.UserMessage("first"),
       model.AssistantMessage(model.AssistantTurn(
         "",
@@ -1025,7 +1025,12 @@ pub fn view_history_requires_version_11_test() {
         None,
       )),
       model.ElidedResultMessage("a", retained(1, 40)),
-      model.CondensedMessage("read b", [retained(2, 7), retained(3, 0)]),
+      model.AssistantMessage(model.AssistantTurn(
+        "",
+        [call("c", "view_condense")],
+        None,
+      )),
+      model.CondensedMessage("c", "read b", [retained(2, 7), retained(3, 0)]),
       model.UserMessage("pay bob\nplease"),
       model.AssistantMessage(model.AssistantTurn(
         "thinking",

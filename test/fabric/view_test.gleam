@@ -539,25 +539,44 @@ fn retained(exchange: Int, result: Int, tokens: Int) -> model.Retained {
 }
 
 /// History carried over from an earlier run: a stub, a condensation of two
-/// results, an earlier prompt and answer, then this run's prompt.
+/// results as its condense call's result, an earlier answer, then this
+/// run's prompt.
 fn carried() -> List(Message) {
   [
     UserMessage("first"),
     AssistantMessage(AssistantTurn("", [call("a", "read", "{}")], None)),
     ElidedResultMessage("a", retained(1, 1, 40)),
-    CondensedMessage("read b and c", [retained(2, 1, 7), retained(3, 1, 9)]),
+    AssistantMessage(AssistantTurn(
+      "",
+      [
+        call(
+          "c",
+          public.condense_tool,
+          "{\"from\":\"x2\",\"to\":\"x3\",\"summary\":\"read b and c\"}",
+        ),
+      ],
+      None,
+    )),
+    CondensedMessage("c", "read b and c", [
+      retained(2, 1, 7),
+      retained(3, 1, 9),
+    ]),
     AssistantMessage(AssistantTurn("answer one", [], None)),
     UserMessage("second"),
   ]
 }
 
+const carried_summary = "[x2 condensed, x2.1–x2.2 recallable] read b and c"
+
+/// The stub is x1. The condensed results are x2, an exchange of their own
+/// just before x3, whose condense call's result names them.
 pub fn carried_stubs_and_condensations_take_handles_test() {
   let messages = carried()
   let assert Ok(Built(messages: shown, ..)) =
     view.build(
       messages,
       set.new(),
-      editable: 5,
+      editable: 6,
       by_fabric: [],
       reserved: 0,
       window: big,
@@ -566,16 +585,20 @@ pub fn carried_stubs_and_condensations_take_handles_test() {
   |> should.equal(
     "[x1 ≈42 tokens · x1.1 ≈40 tokens] elided; view_recall {\"handle\": \"x1.1\"} brings it back",
   )
-  list.contains(
-    shown,
-    UserMessage("[x2 condensed, x2.1–x2.2 recallable] read b and c"),
-  )
-  |> should.be_true
+  result_of(shown, "c") |> body |> should.equal(carried_summary)
+  string.starts_with(result_of(shown, "c"), "[x3 ") |> should.be_true
+  list.any(shown, fn(message) {
+    case message {
+      UserMessage(text) -> string.contains(text, "condensed")
+      _ -> False
+    }
+  })
+  |> should.be_false
   paired(shown) |> should.be_true
 }
 
 pub fn a_recall_of_carried_content_shows_what_its_action_read_test() {
-  let prompt = 6
+  let prompt = 7
   let messages =
     list.flatten([
       carried(),
@@ -585,11 +608,11 @@ pub fn a_recall_of_carried_content_shows_what_its_action_read_test() {
     ])
   let history = [action(1, "r", public.recall_tool, run.Succeeded("\"\""))]
   let applied = view.applied(messages, prompt, history)
-  applied |> should.equal(set.from_list([#(3, "r")]))
+  applied |> should.equal(set.from_list([#(4, "r")]))
   view.build(
     messages,
     applied,
-    editable: 5,
+    editable: 6,
     by_fabric: [],
     reserved: 0,
     window: big,
@@ -602,19 +625,47 @@ pub fn a_recall_of_carried_content_shows_what_its_action_read_test() {
   // The recall's action reads the earlier run's record: the target is the
   // condensed result, which that record keeps.
   view.retained_target(
-    list.take(messages, 7),
+    list.take(messages, 8),
     prompt,
     [],
     call("r", public.recall_tool, "{\"handle\":\"x2.2\"}"),
   )
   |> should.equal(Some(retained(3, 1, 9)))
   view.retained_target(
-    list.take(messages, 7),
+    list.take(messages, 8),
     prompt,
     [],
     call("r", public.recall_tool, "{\"handle\":\"x9.1\"}"),
   )
   |> should.equal(None)
+}
+
+/// A condensation that would remove the exchange holding another's summary
+/// but not the range it summarizes is refused.
+pub fn a_condensation_keeps_the_summaries_it_leaves_test() {
+  let messages =
+    list.flatten([
+      carried(),
+      edit(
+        "y",
+        public.condense_tool,
+        "{\"from\":\"x3\",\"to\":\"x3\",\"summary\":\"s\"}",
+      ),
+    ])
+  let assert Ok(Built(messages: shown, ..)) =
+    view.build(
+      messages,
+      set.from_list([#(4, "y")]),
+      editable: 6,
+      by_fabric: [],
+      reserved: 0,
+      window: big,
+    )
+  result_of(shown, "y")
+  |> body
+  |> should.equal(
+    "refused: x3 holds the summary of the condensed x2, which x3 leaves out",
+  )
 }
 
 pub fn a_condensation_may_span_imported_prompts_and_answers_test() {
@@ -684,13 +735,13 @@ pub fn a_condensation_may_span_imported_prompts_and_answers_test() {
 }
 
 pub fn the_final_view_names_where_its_content_is_kept_test() {
-  let condense = "{\"from\":\"x1\",\"to\":\"x2\",\"summary\":\"all\"}"
+  let condense = "{\"from\":\"x1\",\"to\":\"x3\",\"summary\":\"all\"}"
   let messages =
     list.flatten([
       carried(),
       read("d", "delta"),
       read("e", "epsilon"),
-      edit("x", public.elide_tool, "{\"handles\":[\"x3\"]}"),
+      edit("x", public.elide_tool, "{\"handles\":[\"x4\"]}"),
       edit("y", public.condense_tool, condense),
       [AssistantMessage(AssistantTurn("answer two", [], None))],
     ])
@@ -704,42 +755,45 @@ pub fn the_final_view_names_where_its_content_is_kept_test() {
   let mine = fn(exchange, result, tokens) {
     Retained(run: this, exchange:, result:, tokens:)
   }
-  view.final(messages, 6, history, run.id_to_string(this))
+  view.final(messages, 7, history, run.id_to_string(this))
   |> should.equal([
     UserMessage("first"),
-    // The carried stub (x1) and condensation (x2), condensed again: the
-    // condensation keeps naming the earlier run.
-    CondensedMessage("all", [
-      retained(1, 1, 40),
-      retained(2, 1, 7),
-      retained(3, 1, 9),
-    ]),
+    // The carried stub (x1), condensation (x2) and the exchange holding its
+    // summary (x3), condensed again, are gone: the new condensation keeps
+    // naming the earlier run for what that run's record keeps.
     AssistantMessage(AssistantTurn("answer one", [], None)),
     UserMessage("second"),
     AssistantMessage(AssistantTurn("", [call("d", "read", "{}")], None)),
     // This run's own elided result names this run.
-    ElidedResultMessage("d", mine(3, 1, 2)),
+    ElidedResultMessage("d", mine(4, 1, 2)),
     AssistantMessage(AssistantTurn("", [call("e", "read", "{}")], None)),
     ToolResultMessage("e", "epsilon"),
     AssistantMessage(AssistantTurn(
       "",
-      [call("x", public.elide_tool, "{\"handles\":[\"x3\"]}")],
+      [call("x", public.elide_tool, "{\"handles\":[\"x4\"]}")],
       None,
     )),
-    ToolResultMessage("x", "elided x3"),
+    ToolResultMessage("x", "elided x4"),
     AssistantMessage(AssistantTurn(
       "",
       [call("y", public.condense_tool, condense)],
       None,
     )),
-    ToolResultMessage("y", "[x1–x2 condensed] all"),
+    CondensedMessage("y", "all", [
+      retained(1, 1, 40),
+      retained(2, 1, 7),
+      retained(3, 1, 9),
+      mine(3, 1, view.tokens_of(carried_summary)),
+    ]),
     AssistantMessage(AssistantTurn("answer two", [], None)),
   ])
   // This run's record gives the content of its own results, and none for
   // a result it keeps only as a reference.
-  view.retained_content(messages, 6, history, 3, 1) |> should.equal(Ok("delta"))
-  view.retained_content(messages, 6, history, 1, 1) |> should.equal(Error(Nil))
-  view.retained_content(messages, 6, history, 9, 1) |> should.equal(Error(Nil))
+  view.retained_content(messages, 7, history, 4, 1) |> should.equal(Ok("delta"))
+  view.retained_content(messages, 7, history, 3, 1)
+  |> should.equal(Ok(carried_summary))
+  view.retained_content(messages, 7, history, 1, 1) |> should.equal(Error(Nil))
+  view.retained_content(messages, 7, history, 9, 1) |> should.equal(Error(Nil))
 }
 
 // --- the default status line ---------------------------------------------------

@@ -97,15 +97,14 @@ fn validate(
     [], remaining -> Error(UnresolvedCalls(remaining))
     [model.ToolResultMessage(id, _), ..rest], pending
     | [model.ElidedResultMessage(id, _), ..rest], pending
+    | [model.CondensedMessage(id, ..), ..rest], pending
     ->
       case list.contains(pending, id) {
         False -> Error(UnexpectedToolResult(id))
         True -> validate(rest, list.filter(pending, fn(call) { call != id }))
       }
     [_, ..], [_, ..] -> Error(UnresolvedCalls(pending))
-    [model.UserMessage(_), ..rest], []
-    | [model.CondensedMessage(..), ..rest], []
-    -> validate(rest, [])
+    [model.UserMessage(_), ..rest], [] -> validate(rest, [])
     [model.AssistantMessage(turn), ..rest], [] -> {
       use ids <- result.try(call_ids(turn.calls, set.new(), []))
       validate(rest, ids)

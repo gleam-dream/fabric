@@ -56,7 +56,6 @@
 //// status the provider will answer again), `InvalidRequest` (nothing was
 //// sent), `InvalidReply` or `Other`, and stops the run.
 
-import fabric/internal/run_id
 import fabric/model.{type Model, type ModelError, type Reply, type Request}
 import gleam/int
 import gleam/json
@@ -275,15 +274,10 @@ fn wire_message(message: model.Message) -> Result(message.Message, ModelError) {
       Ok(message.ToolResult(call_id, content))
     // Carried-over view history reaches a model without a view as plain
     // messages; a model with a view receives its stubs from the view.
-    model.ElidedResultMessage(call_id, retained) ->
-      Ok(message.ToolResult(
-        call_id,
-        "[elided: the record of run "
-          <> run_id.to_string(retained.run)
-          <> " keeps this result]",
-      ))
-    model.CondensedMessage(summary, _) ->
-      Ok(message.User("[condensed] " <> summary))
+    model.ElidedResultMessage(call_id, _) ->
+      Ok(message.ToolResult(call_id, "[result elided]"))
+    model.CondensedMessage(call_id, summary, _) ->
+      Ok(message.ToolResult(call_id, "[condensed] " <> summary))
   }
 }
 

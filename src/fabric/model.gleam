@@ -79,12 +79,13 @@ pub type Message {
   /// (`view.recall_tool`); any other model a result that says the content
   /// was elided.
   ElidedResultMessage(call_id: String, retained: Retained)
-  /// Whole exchanges an earlier run's view condensed into `summary`, with
-  /// the results they held, oldest first. It stands where the exchanges
-  /// stood and, like a user message, between complete exchanges. A model
-  /// with a view sees the summary and can recall each result; any other
-  /// model a user message with the summary.
-  CondensedMessage(summary: String, results: List(Retained))
+  /// The result of the condense call `call_id` of an earlier run's view:
+  /// the exchanges it condensed are gone, `summary` is what the model wrote
+  /// for them and `results` names the results they held, oldest first. It
+  /// answers the call as a result does. A model with a view sees the
+  /// summary and can recall each result; any other model a result holding
+  /// the summary.
+  CondensedMessage(call_id: String, summary: String, results: List(Retained))
 }
 
 /// Where the record of an earlier run keeps one result its view elided or
