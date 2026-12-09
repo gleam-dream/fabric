@@ -47,6 +47,10 @@ pub fn a_retried_start_is_refused_and_says_whether_it_is_the_same_start_test() {
   failures.retried_start() |> should.equal(#(fabric.Refused, True))
 }
 
+pub fn recovering_a_sub_agent_by_its_id_is_refused_and_names_its_root_test() {
+  failures.sub_agent_recovery() |> should.equal(#(fabric.Refused, True))
+}
+
 pub fn a_model_failure_says_whether_to_retry_test() {
   let #(retryable, text) = failures.model_failure()
   let assert True = retryable

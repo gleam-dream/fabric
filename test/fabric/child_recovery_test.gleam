@@ -1,10 +1,11 @@
-//// Direct recovery of a managed child through public imports. Every public
-//// path that starts a child (an agent's sub-agent, a graph's managed agent,
-//// a graph's subgraph) is lost while the child works; the child is then
-//// recovered through its own public handle rather than through its root,
-//// and its parent must receive exactly the child's outcome, without the
-//// child's work running again. Registered root recovery (the sweeper) of
-//// the same paths is covered in family_lease_test and graph_sweeper_test.
+//// Recovery of a managed child whose owner was lost, through public
+//// imports. A sub-agent recovers through its family: `fabric.recover` by its
+//// own id is refused and names its root, and the root's recovery completes
+//// it. A graph's managed agent or subgraph can be recovered through its own
+//// handle, and its parent then receives exactly the child's outcome without
+//// the child's work running again. Registered root recovery (the sweeper)
+//// of the same paths is covered in family_lease_test and
+//// graph_sweeper_test.
 
 import fabric
 import fabric/agent.{type Agent}
@@ -82,13 +83,26 @@ fn delegating(
   |> support.agent
 }
 
-/// Every process is lost while a sub-agent's model call is in flight. The
-/// sub-agent is recovered directly, by its id under its own agent: it
-/// issues its lost call again and completes. Its parent, which nothing
-/// recovered, has no runner: the child's end waits in the store and the
-/// parent's delegation is still open. Recovering the parent then applies
-/// the child's stored answer without starting or calling the child again.
-pub fn a_directly_recovered_sub_agent_completes_its_parent_once_test() {
+/// The stored snapshots of the root `root_id` and of its sub-agent
+/// `child_id`, read through the root.
+fn family_snapshots(
+  store: Store,
+  parent: Agent(Nil, String),
+  root_id: run.RunId,
+  child_id: run.RunId,
+) {
+  let assert Ok(root) = fabric.open(store, parent, Nil, root_id)
+  let assert Ok(child) = fabric.child(root, child_id)
+  #(fabric.snapshot(root), fabric.snapshot(child))
+}
+
+/// Every process is lost while a sub-agent's model call is in flight. A
+/// sub-agent recovers through its family: recovering it by its own id is
+/// refused, under its own agent or its parent's, the refusal names the
+/// root, and nothing stored changes or runs. Recovering the root then
+/// recovers the sub-agent, whose lost call is issued once more, and the
+/// root completes with its answer.
+pub fn recovering_a_sub_agent_by_its_id_is_refused_and_names_its_root_test() {
   let dir = restart.temp_dir()
   let calls = probe.new()
   let researcher = gated_researcher(calls)
@@ -113,55 +127,20 @@ pub fn a_directly_recovered_sub_agent_completes_its_parent_once_test() {
   restart.crash(owner, store)
 
   let store = support.directory(dir)
-  let assert Ok(child_run) = fabric.recover(store, researcher, Nil, child_id)
-  fabric.await(child_run, within: duration.milliseconds(5000))
-  |> should.equal(Ok(run.Finished(run.Completed("found"))))
-
-  let assert Ok(root) = fabric.open(store, parent, Nil, root_id)
-  fabric.await(root, within: duration.milliseconds(0))
-  |> should.equal(Ok(run.Unattended))
-  let assert Ok(snapshot) = fabric.snapshot(root)
-  let assert [delegated] = snapshot.actions
-  delegated.child |> should.equal(option.Some(child_id))
-  delegated.state |> should.equal(run.Delegated)
+  let before = family_snapshots(store, parent, root_id, child_id)
+  fabric.recover(store, researcher, Nil, child_id)
+  |> should.equal(Error(fabric.SubAgentRun(root: root_id)))
+  fabric.recover(store, parent, Nil, child_id)
+  |> should.equal(Error(fabric.SubAgentRun(root: root_id)))
+  family_snapshots(store, parent, root_id, child_id)
+  |> should.equal(before)
+  probe.count(calls, "child") |> should.equal(1)
 
   let assert Ok(root) = fabric.recover(store, parent, Nil, root_id)
   fabric.await(root, within: duration.milliseconds(5000))
   |> should.equal(Ok(run.Finished(run.Completed("\"found\""))))
   probe.count(calls, "child") |> should.equal(2)
   probe.count(calls, "parent") |> should.equal(2)
-  restart.remove_dir(dir)
-}
-
-/// A sub-agent's id names the child, not its root: recovering it under the
-/// root's agent is refused and changes nothing.
-pub fn a_sub_agent_is_not_recovered_under_its_parents_agent_test() {
-  let dir = restart.temp_dir()
-  let calls = probe.new()
-  let researcher = gated_researcher(calls)
-  let parent = delegating(calls, researcher)
-  let #(owner, #(store, root)) =
-    restart.owned(fn() {
-      let store = support.directory(dir)
-      let assert Ok(root) =
-        fabric.start(
-          store,
-          parent,
-          id: run.new_id(),
-          context: Nil,
-          prompt: "go",
-          correlation: None,
-        )
-      #(store, root)
-    })
-  let _ = probe.arrival(calls)
-  let child_id = support.child_id(fabric.id(root), 1, "r")
-  restart.crash(owner, store)
-
-  let store = support.directory(dir)
-  let assert Error(fabric.IncompatibleAgent(_)) =
-    fabric.recover(store, parent, Nil, child_id)
-  probe.count(calls, "child") |> should.equal(1)
   restart.remove_dir(dir)
 }
 
@@ -196,44 +175,33 @@ fn lose_the_sub_agent(
   #(root, child_id)
 }
 
-/// On a leased store, a parked parent's sub-agent loses its runner and
-/// the sub-agent is recovered directly through the parent's own store; it
-/// issues its lost call again and completes. Recovering the parent then
-/// applies the sub-agent's stored answer without calling it again.
-pub fn a_parked_parent_applies_a_directly_recovered_sub_agent_once_test() {
-  let memory = conformance.leased_memory()
-  let a = nodes.node(memory.backend, "a", nodes.long)
-  let calls = probe.new()
-  let researcher = gated_researcher(calls)
-  let parent = delegating(calls, researcher)
-  let #(root, child_id) = lose_the_sub_agent(memory, a, calls, parent)
+/// On a leased store, recovering a lost sub-agent by its id through `node`
+/// is refused and names the root, leaving both records, their revisions
+/// and their leases as they were. Recovering the root through `node` then
+/// recovers the sub-agent and completes once.
+fn refuse_then_recover_the_root(
+  memory: conformance.LeasedMemory,
+  node: Store,
+  calls: Probe,
+  researcher: Agent(Nil, String),
+  parent: Agent(Nil, String),
+  root: fabric.Run(Nil, String),
+  child_id: run.RunId,
+) -> Nil {
+  let root_id = fabric.id(root)
+  let entries = fn() {
+    [
+      memory.backend.get(run.id_to_string(root_id)),
+      memory.backend.get(run.id_to_string(child_id)),
+    ]
+  }
+  let before = entries()
+  fabric.recover(node, researcher, Nil, child_id)
+  |> should.equal(Error(fabric.SubAgentRun(root: root_id)))
+  entries() |> should.equal(before)
+  probe.count(calls, "child") |> should.equal(1)
 
-  let assert Ok(child_run) = fabric.recover(a, researcher, Nil, child_id)
-  fabric.await(child_run, within: duration.milliseconds(5000))
-  |> should.equal(Ok(run.Finished(run.Completed("found"))))
-  let assert Ok(root) = fabric.recover(a, parent, Nil, fabric.id(root))
-  fabric.await(root, within: duration.milliseconds(5000))
-  |> should.equal(Ok(run.Finished(run.Completed("\"found\""))))
-  probe.count(calls, "child") |> should.equal(2)
-  probe.count(calls, "parent") |> should.equal(2)
-}
-
-/// The same loss, with the sub-agent recovered directly through another
-/// node's store and the parent then recovered there: one call per lost
-/// attempt, and the parent's one delegation takes the child's answer.
-pub fn a_sub_agent_recovered_on_another_node_is_applied_by_its_parents_recovery_test() {
-  let memory = conformance.leased_memory()
-  let a = nodes.node(memory.backend, "a", nodes.long)
-  let b = nodes.node(memory.backend, "b", nodes.long)
-  let calls = probe.new()
-  let researcher = gated_researcher(calls)
-  let parent = delegating(calls, researcher)
-  let #(root, child_id) = lose_the_sub_agent(memory, a, calls, parent)
-
-  let assert Ok(child_run) = fabric.recover(b, researcher, Nil, child_id)
-  fabric.await(child_run, within: duration.milliseconds(5000))
-  |> should.equal(Ok(run.Finished(run.Completed("found"))))
-  let assert Ok(root) = fabric.recover(b, parent, Nil, fabric.id(root))
+  let assert Ok(root) = fabric.recover(node, parent, Nil, root_id)
   fabric.await(root, within: duration.milliseconds(5000))
   |> should.equal(Ok(run.Finished(run.Completed("\"found\""))))
   let assert Ok(snapshot) = fabric.snapshot(root)
@@ -241,6 +209,47 @@ pub fn a_sub_agent_recovered_on_another_node_is_applied_by_its_parents_recovery_
   delegated.child |> should.equal(option.Some(child_id))
   probe.count(calls, "child") |> should.equal(2)
   probe.count(calls, "parent") |> should.equal(2)
+}
+
+/// A parked parent's sub-agent loses its runner; recovering the sub-agent
+/// through the parent's own node is refused, and the root's recovery there
+/// completes the family once.
+pub fn a_lost_sub_agent_recovers_through_its_root_on_the_same_node_test() {
+  let memory = conformance.leased_memory()
+  let a = nodes.node(memory.backend, "a", nodes.long)
+  let calls = probe.new()
+  let researcher = gated_researcher(calls)
+  let parent = delegating(calls, researcher)
+  let #(root, child_id) = lose_the_sub_agent(memory, a, calls, parent)
+  refuse_then_recover_the_root(
+    memory,
+    a,
+    calls,
+    researcher,
+    parent,
+    root,
+    child_id,
+  )
+}
+
+/// The same loss, refused and recovered through another node's store.
+pub fn a_lost_sub_agent_recovers_through_its_root_on_another_node_test() {
+  let memory = conformance.leased_memory()
+  let a = nodes.node(memory.backend, "a", nodes.long)
+  let b = nodes.node(memory.backend, "b", nodes.long)
+  let calls = probe.new()
+  let researcher = gated_researcher(calls)
+  let parent = delegating(calls, researcher)
+  let #(root, child_id) = lose_the_sub_agent(memory, a, calls, parent)
+  refuse_then_recover_the_root(
+    memory,
+    b,
+    calls,
+    researcher,
+    parent,
+    root,
+    child_id,
+  )
 }
 
 // --- graph-managed agent -------------------------------------------------------

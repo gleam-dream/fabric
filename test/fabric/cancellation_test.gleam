@@ -493,9 +493,8 @@ fn store_orphaned_child(
   support.id(child)
 }
 
-/// A child whose root is stopping is recovered with a queued payment: at
-/// its fence it finds the root stopping, starts nothing, and cancels
-/// itself.
+/// A child whose root is stopping is recovered, through its root, with a
+/// queued payment: it starts nothing and ends cancelled.
 pub fn a_tool_under_a_stopping_ancestor_never_starts_test() {
   let probe = probe.new()
   let store = support.store()
@@ -515,21 +514,22 @@ pub fn a_tool_under_a_stopping_ancestor_never_starts_test() {
       ]),
     )
 
-  let assert Ok(recovered) =
+  let assert Ok(root) =
     fabric.recover(
       store,
-      two_payments(probe, policy.always_allow()),
+      delegating(two_payments(probe, policy.always_allow())),
       Nil,
-      child,
+      support.id("run-ancestor"),
     )
+  let assert Ok(recovered) = fabric.child(root, child)
   fabric.await(recovered, within: duration.milliseconds(5000))
   |> should.equal(Ok(run.Finished(run.Cancelled)))
   states(recovered) |> should.equal([run.NotStarted])
   probe.entries(probe) |> should.equal([])
 }
 
-/// A recovered child sees its stopping root before calling the model. No
-/// new delegation is requested or reserved, and the child cancels itself.
+/// A child recovered through its stopping root never calls the model. No
+/// new delegation is requested or reserved, and the child ends cancelled.
 pub fn a_model_under_a_stopping_ancestor_never_starts_test() {
   let probe = probe.new()
   let store = support.store()
@@ -542,9 +542,12 @@ pub fn a_model_under_a_stopping_ancestor_never_starts_test() {
       [model.UserMessage("x")],
       controller.AwaitingModel(1),
     )
-  let delegating = delegating(two_payments(probe, policy.always_allow()))
+  let root_agent =
+    delegating(delegating(two_payments(probe, policy.always_allow())))
 
-  let assert Ok(recovered) = fabric.recover(store, delegating, Nil, child)
+  let assert Ok(root) =
+    fabric.recover(store, root_agent, Nil, support.id("run-elder"))
+  let assert Ok(recovered) = fabric.child(root, child)
   fabric.await(recovered, within: duration.milliseconds(5000))
   |> should.equal(Ok(run.Finished(run.Cancelled)))
   states(recovered) |> should.equal([])
@@ -659,9 +662,9 @@ pub fn a_start_racing_an_ancestor_cancellation_never_runs_test() {
   probe.entries(probe) |> should.equal([])
 }
 
-/// A child whose root is stopping is recovered with a delegation whose
-/// grandchild was never stored: reattaching it finds the root stopping,
-/// stores no grandchild, and the child cancels itself.
+/// A child whose root is stopping is recovered, through its root, with a
+/// delegation whose grandchild was never stored: the grandchild is buried
+/// as never started, and the child ends cancelled.
 pub fn a_reattached_sub_agent_under_a_stopping_ancestor_never_starts_test() {
   let probe = probe.new()
   let store = support.store()
@@ -688,9 +691,12 @@ pub fn a_reattached_sub_agent_under_a_stopping_ancestor_never_starts_test() {
         ),
       ]),
     )
-  let delegating = delegating(two_payments(probe, policy.always_allow()))
+  let root_agent =
+    delegating(delegating(two_payments(probe, policy.always_allow())))
 
-  let assert Ok(recovered) = fabric.recover(store, delegating, Nil, child)
+  let assert Ok(root) =
+    fabric.recover(store, root_agent, Nil, support.id("run-elders"))
+  let assert Ok(recovered) = fabric.child(root, child)
   fabric.await(recovered, within: duration.milliseconds(5000))
   |> should.equal(Ok(run.Finished(run.Cancelled)))
   probe.entries(probe) |> should.equal([])

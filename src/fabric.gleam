@@ -163,6 +163,12 @@ pub type Error {
   CorruptRecord(detail: String)
   /// The run cannot continue under this agent.
   IncompatibleAgent(List(Incompatibility))
+  /// `recover` was given the id of a sub-agent run
+  /// (`agent.with_sub_agent`). A sub-agent recovers through its family:
+  /// recover `root`, the family's root run, which recovers its sub-agents in
+  /// turn (or let the sweeper registered for that root do it). Nothing was
+  /// changed.
+  SubAgentRun(root: RunId)
   /// The run has finished (completed, failed, or cancelled); execution
   /// cannot continue. Terminal evidence can still be settled through
   /// `reconcile_stored` and `settle_stored`. A pending approval is void. Also
@@ -226,7 +232,8 @@ pub type ErrorKind {
   /// The run's state refuses the request; trying it again unchanged does
   /// not help: `AlreadyStarted`, `RunEnded`, `RunNotFinished`,
   /// `StaleReference`, `AlreadyAnswered`, `ApprovalExpired`,
-  /// `RequirementChanged`, `ProofRefused`, `NotReconcilable`.
+  /// `RequirementChanged`, `ProofRefused`, `NotReconcilable`,
+  /// `SubAgentRun`.
   Refused
   /// A transient conflict: the same call may succeed soon (`RunnerBusy`,
   /// `Contended`).
@@ -252,7 +259,8 @@ pub fn error_kind(error: Error) -> ErrorKind {
     | ApprovalExpired
     | RequirementChanged(_)
     | ProofRefused(_)
-    | NotReconcilable -> Refused
+    | NotReconcilable
+    | SubAgentRun(_) -> Refused
     RunnerBusy | Contended -> Retry
     StartUnconfirmed(..) | StoreUnavailable(_) | RunUnattended -> Unavailable
     UnsupportedVersion(_)
@@ -295,6 +303,8 @@ pub fn describe_error(error: Error) -> String {
       "the run cannot continue under this agent ("
       <> int.to_string(list.length(problems))
       <> " incompatibilities)"
+    SubAgentRun(root) ->
+      "the run is a sub-agent run: recover its root run " <> id_to_string(root)
     RunEnded -> "the run has ended"
     RunNotFinished -> "the run has not finished"
     WrongReference -> "no action of the run matches the reference"
@@ -559,6 +569,9 @@ fn original_messages(state: State) -> List(model.Message) {
 /// stored is started, a child whose end the parent missed is applied to
 /// it, an active child is recovered in turn, and a child that cannot be
 /// read or continued becomes an uncertain effect of the delegation.
+/// `id` must name a root run (or a run a graph manages): a sub-agent run's
+/// own id is refused with `SubAgentRun`, which names the root to recover
+/// instead.
 ///
 /// A run handed off by a drained shutdown (`store.supervised`) has nothing
 /// running: its results are committed, a model call it never issued is
@@ -591,12 +604,23 @@ pub fn recover(
 ) -> Result(Run(context, answer), Error) {
   let id = id_to_string(id)
   use agent <- result.try(built(agent))
+  use Nil <- result.try(not_a_sub_agent(store, id))
   let setup = runner.agent_setup(store, agent, context)
   case family.take_over(setup, id, retries) {
     Ok(Nil) -> Ok(Run(id:, setup:, answer: checked_agent.answer(agent)))
     Error(family.TakeOverContended) -> Error(Contended)
     Error(family.TakeOverUnreadable(problem)) -> Error(record_error(problem))
     Error(family.TakeOverUnbuildable(reason)) -> Error(AgentUnbuildable(reason))
+  }
+}
+
+/// `SubAgentRun` when the stored run `id` is a sub-agent run. A record that
+/// cannot be read is left to the recovery that follows, which reports it.
+fn not_a_sub_agent(store: Store, id: String) -> Result(Nil, Error) {
+  case runner.load(store, id) {
+    Ok(#(_, controller.State(parent: Some(run.AgentParent(..)), root:, ..))) ->
+      Error(SubAgentRun(root: run_id.from_string(root)))
+    _ -> Ok(Nil)
   }
 }
 
