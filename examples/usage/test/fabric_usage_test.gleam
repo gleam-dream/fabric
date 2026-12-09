@@ -24,6 +24,7 @@ import usage/run_record
 import usage/summarize
 import usage/support
 import usage/waiting
+import usage/wrapping as usage_wrapping
 
 pub fn main() -> Nil {
   gleeunit.main()
@@ -216,4 +217,10 @@ pub fn a_repeated_read_is_answered_from_the_run_test() {
 
 pub fn the_reads_example_stops_its_ledger_test() {
   reads.ledger_stops() |> should.be_true
+}
+
+pub fn a_wrapped_model_sends_the_changed_request_test() {
+  let #(answer, prompt) = usage_wrapping.answer_and_prompt()
+  assert answer == "done"
+  assert prompt == "You help.\nAnswer in one word."
 }
