@@ -367,3 +367,22 @@ pub fn a_concurrent_write_and_refresh_leave_current_statistics_test() {
   report.approval.count |> should.equal(1)
   fabric_postgres.refresh_statistics(settings, 10) |> should.equal(Ok(0))
 }
+
+/// A record written "in the future", as after the database clock moved
+/// backward, shows age zero rather than a negative age.
+pub fn ages_clamp_to_zero_when_the_clock_moves_backward_test() {
+  use connection <- support.using_pool(1)
+  let schema = support.schema()
+  let settings = support.migrated(connection, "clock", schema)
+  let backend = fabric_postgres.backend(settings)
+  let assert Ok(Nil) = backend.insert("ahead", "{}", backend.Release)
+  execute(
+    connection,
+    "UPDATE "
+      <> schema
+      <> ".fabric_runs SET updated_at = clock_timestamp() + interval '1 hour'",
+  )
+  let assert Ok(report) = fabric_postgres.stats(settings)
+  report.unknown.count |> should.equal(1)
+  report.unknown.oldest_record_age_ms |> should.equal(Some(0))
+}
