@@ -60,7 +60,6 @@ pub type Error {
   /// An ancestor of the run is stopping or has ended: it accepts no child
   /// work.
   AncestorClosed
-  Busy
   Contended
   OwnerUnknown
 }
@@ -137,10 +136,14 @@ pub fn load(
   use #(entry, state) <- result.try(load_raw(runs, id))
   use checked <- result.try(
     bounded.call(options.callback_timeout, fn() { work().validate(state) })
-    |> result.map_error(fn(error) { CallbackFailed(string.inspect(error)) }),
+    |> result.map_error(callback_failed),
   )
   use _ <- result.try(checked |> result.map_error(Incompatible))
   Ok(#(entry, state))
+}
+
+fn callback_failed(failure: bounded.Failure) -> Error {
+  CallbackFailed(bounded.describe(failure))
 }
 
 pub fn load_raw(
@@ -220,7 +223,7 @@ pub fn admit(
       })
       work().admit(state, activation)
     })
-    |> result.map_error(string.inspect)
+    |> result.map_error(bounded.describe)
     |> result.flatten
     |> result.map_error(PolicyRejected),
   )
@@ -578,7 +581,7 @@ fn perform(runner: Runner, effects: List(g.Effect)) -> Result(Runner, Error) {
             use driver <- result.try(checked_fork(runner.runs, runner.work, a))
             driver.prepare(a.prepared.input)
           })
-          |> result.map_error(string.inspect)
+          |> result.map_error(bounded.describe)
           |> result.flatten
         use <- with_wait_deadline(runner, a, False)
         apply(runner, g.ForkPrepared(g.reference(runner.state, a), prepared))
@@ -669,9 +672,7 @@ fn perform(runner: Runner, effects: List(g.Effect)) -> Result(Runner, Error) {
             use _ <- result.try(runner.work().validate(runner.state))
             Ok(runner.work().cancel_job(runner.state, activation))
           })
-          |> result.map_error(fn(error) {
-            CallbackFailed(string.inspect(error))
-          })
+          |> result.map_error(callback_failed)
           |> result.try(fn(reply) { reply |> result.map_error(Incompatible) }),
         )
         perform(Runner(..runner, body: Some(body)), [g.Dispatch(activation)])
@@ -762,9 +763,7 @@ fn receive(runner: Runner) -> Nil {
             bounded.call(runner.options.callback_timeout, fn() {
               runner.work().validate(runner.state)
             })
-            |> result.map_error(fn(error) {
-              CallbackFailed(string.inspect(error))
-            })
+            |> result.map_error(callback_failed)
             |> result.try(fn(reply) { reply |> result.map_error(Incompatible) })
           _ -> check_ancestry(runner.runs, runner.state)
         })
@@ -857,7 +856,7 @@ fn poll_child(runner: Runner) -> Result(Runner, Error) {
         False -> child_driver.Observe
       })
     })
-    |> result.map_error(string.inspect)
+    |> result.map_error(bounded.describe)
     |> result.flatten
   use <- with_wait_deadline(runner, a, stopping)
   let ref = g.reference(state, a)
@@ -890,10 +889,15 @@ fn poll_child(runner: Runner) -> Result(Runner, Error) {
       case accepted {
         Ok(Ok(decision)) ->
           apply(runner, g.ChildReturned(ref, id, output, decision))
-        error ->
+        Ok(Error(error)) ->
           apply(
             runner,
             g.ChildMappingFailed(ref, id, output, string.inspect(error)),
+          )
+        Error(failure) ->
+          apply(
+            runner,
+            g.ChildMappingFailed(ref, id, output, bounded.describe(failure)),
           )
       }
     }
@@ -1004,7 +1008,7 @@ fn poll_fork(runner: Runner) -> Result(Runner, Error) {
         bounded.call(runner.options.callback_timeout, fn() {
           fork_driver.encode_join(scope.snapshot(members), driver.output)
         })
-        |> result.map_error(string.inspect)
+        |> result.map_error(bounded.describe)
         |> result.flatten
       use <- with_wait_deadline(runner, a, False)
       case encoded {
@@ -1025,13 +1029,22 @@ fn poll_fork(runner: Runner) -> Result(Runner, Error) {
                 runner,
                 g.ForkReturned(g.reference(runner.state, a), output, decision),
               )
-            error ->
+            Ok(Error(error)) ->
               apply(
                 runner,
                 g.ForkMappingFailed(
                   g.reference(runner.state, a),
                   output,
                   string.inspect(error),
+                ),
+              )
+            Error(failure) ->
+              apply(
+                runner,
+                g.ForkMappingFailed(
+                  g.reference(runner.state, a),
+                  output,
+                  bounded.describe(failure),
                 ),
               )
           }
@@ -1158,7 +1171,7 @@ fn observe_fork_member(
         False -> child_driver.Observe
       })
     })
-    |> result.map_error(string.inspect)
+    |> result.map_error(bounded.describe)
     |> result.flatten
     |> result.map_error(CallbackFailed),
   )
@@ -1263,7 +1276,7 @@ fn wake_fork(
         bounded.call(options.callback_timeout, fn() {
           fork_has_activity(runs, work, state, a)
         })
-        |> result.map_error(string.inspect)
+        |> result.map_error(bounded.describe)
         |> result.flatten
         |> result.map_error(CallbackFailed),
       )
@@ -1355,8 +1368,10 @@ pub fn completion_event(
         })
       case checked {
         Ok(Ok(Nil)) -> g.CancelledResult(ref, output)
-        error ->
+        Ok(Error(error)) ->
           g.Unresolved(ref, g.InvalidResult(output, string.inspect(error)))
+        Error(failure) ->
+          g.Unresolved(ref, g.InvalidResult(output, bounded.describe(failure)))
       }
     }
     False -> {
@@ -1371,8 +1386,10 @@ pub fn completion_event(
               g.Reconciled(activation.id, activation.attempt, output, decision)
             False -> g.Returned(ref, output, decision)
           }
-        error ->
+        Ok(Error(error)) ->
           g.Unresolved(ref, g.InvalidResult(output, string.inspect(error)))
+        Error(failure) ->
+          g.Unresolved(ref, g.InvalidResult(output, bounded.describe(failure)))
       }
     }
   }
@@ -1450,7 +1467,7 @@ pub fn discover(
                 child_driver.Observe,
               )
             })
-            |> result.map_error(string.inspect)
+            |> result.map_error(bounded.describe)
             |> result.flatten
             |> result.map_error(CallbackFailed),
           )
@@ -1548,7 +1565,7 @@ fn discover_fork(
         False -> fork_has_activity(runs, work, state, a)
       }
     })
-    |> result.map_error(string.inspect)
+    |> result.map_error(bounded.describe)
     |> result.flatten
     |> result.map_error(CallbackFailed),
   )
@@ -1803,7 +1820,7 @@ fn read_job(
 ) -> Result(g.State, Error) {
   let observed =
     bounded.call(options.callback_timeout, fn() { work().observe_job(state, a) })
-    |> result.map_error(string.inspect)
+    |> result.map_error(bounded.describe)
     |> result.try(fn(reply) { reply |> result.map_error(string.inspect) })
     |> result.map_error(CallbackFailed)
   use due <- result.try(case stopping {
@@ -1868,7 +1885,7 @@ fn checked_job_output(
   output: String,
 ) -> Result(Nil, Error) {
   bounded.call(options.callback_timeout, fn() { work().check_output(a, output) })
-  |> result.map_error(string.inspect)
+  |> result.map_error(bounded.describe)
   |> result.try(fn(reply) { reply |> result.map_error(string.inspect) })
   |> result.map_error(CallbackFailed)
 }
@@ -1894,7 +1911,7 @@ fn job_event(
         bounded.call(options.callback_timeout, fn() {
           work().accept(state, a, output)
         })
-        |> result.map_error(string.inspect)
+        |> result.map_error(bounded.describe)
         |> result.try(fn(reply) { reply |> result.map_error(string.inspect) })
         |> result.map_error(CallbackFailed),
       )
@@ -1995,7 +2012,7 @@ fn recover_driven_child(
                 mode,
               )
             })
-            |> result.map_error(string.inspect)
+            |> result.map_error(bounded.describe)
             |> result.flatten
             |> result.map_error(CallbackFailed),
           )
@@ -2087,7 +2104,7 @@ fn recover_abandoned(
                 child_driver.Start,
               )
             })
-            |> result.map_error(string.inspect)
+            |> result.map_error(bounded.describe)
             |> result.flatten
             |> result.map_error(CallbackFailed),
           )
@@ -2228,7 +2245,7 @@ fn wake_parent(
             child_driver.Observe,
           )
         })
-        |> result.map_error(string.inspect)
+        |> result.map_error(bounded.describe)
         |> result.flatten
         |> result.map_error(CallbackFailed),
       )
@@ -2285,7 +2302,7 @@ fn settle_child(
         child_driver.Settle,
       )
     })
-    |> result.map_error(string.inspect)
+    |> result.map_error(bounded.describe)
     |> result.flatten
     |> result.map_error(CallbackFailed),
   )
@@ -2419,22 +2436,30 @@ pub fn cancel(
     Some(mailbox) ->
       case send_cancel(mailbox, options.command_timeout) {
         Ok(state) -> Ok(state)
-        Error(Busy) -> cancel_stored()
-        Error(OwnerUnknown) if tries > 1 ->
+        Error(NotTaken) -> cancel_stored()
+        Error(CancelFailed(OwnerUnknown)) if tries > 1 ->
           cancel(runs, work, options, id, tries - 1)
-        Error(error) -> Error(error)
+        Error(CancelFailed(error)) -> Error(error)
       }
   }
+}
+
+/// Why a live runner did not apply a cancellation: it did not take the
+/// command within the command timeout (`NotTaken`, so the caller commits the
+/// cancellation to the record instead), or the command failed.
+type CancelFailure {
+  NotTaken
+  CancelFailed(Error)
 }
 
 fn send_cancel(
   mailbox: Subject(live.Message),
   within: Int,
-) -> Result(g.State, Error) {
+) -> Result(g.State, CancelFailure) {
   let caller = process.self()
   case process.subject_owner(mailbox) {
-    Error(Nil) -> Error(OwnerUnknown)
-    Ok(pid) if pid == caller -> Error(Busy)
+    Error(Nil) -> Error(CancelFailed(OwnerUnknown))
+    Ok(pid) if pid == caller -> Error(NotTaken)
     Ok(pid) -> {
       let reply = process.new_subject()
       let monitor = process.monitor(pid)
@@ -2448,7 +2473,7 @@ fn send_cancel(
         Ok(first) -> Ok(first)
         Error(Nil) ->
           case claim.withdraw(command) {
-            True -> Error(Busy)
+            True -> Error(NotTaken)
             False -> Ok(process.selector_receive_forever(selector))
           }
       }
@@ -2456,11 +2481,11 @@ fn send_cancel(
         Ok(Ok(live.Accepted)) ->
           case process.selector_receive_forever(selector) {
             Ok(live.Applied(state)) -> Ok(state)
-            Ok(live.Refused(reason)) -> Error(Refused(reason))
-            _ -> Error(OwnerUnknown)
+            Ok(live.Refused(reason)) -> Error(CancelFailed(Refused(reason)))
+            _ -> Error(CancelFailed(OwnerUnknown))
           }
         Error(error) -> Error(error)
-        _ -> Error(OwnerUnknown)
+        _ -> Error(CancelFailed(OwnerUnknown))
       }
       process.demonitor_process(monitor)
       result

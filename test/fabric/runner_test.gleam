@@ -178,6 +178,36 @@ pub fn approval_suspends_the_run_as_data_test() {
   fabric.cancel(run) |> should.equal(Error(fabric.RunEnded))
 }
 
+/// An action waiting for its approval holds no tool-body slot: with one slot,
+/// a later allowed call of the same reply still runs while the first waits.
+pub fn an_idle_approval_holds_no_tool_body_slot_test() {
+  let agent =
+    agent.new(
+      "agent",
+      scripted.plan([
+        scripted.call("t", "transfer_funds", "{\"to\":\"bob\",\"amount\":10}"),
+        scripted.call("w", "lookup_weather", "{\"city\":\"Paris\"}"),
+      ]),
+      [apps.transfer_tool(), apps.weather_tool()],
+      transfers_need_approval,
+    )
+    |> agent.with_max_concurrency(1)
+    |> support.agent
+  let assert Ok(run) =
+    fabric.start(
+      support.store(),
+      agent,
+      id: run.new_id(),
+      context: Nil,
+      prompt: "pay bob",
+      correlation: None,
+    )
+  let assert Ok(run.Suspended([pending], [])) =
+    fabric.await(run, within: duration.milliseconds(5000))
+  pending.reference.id |> should.equal(ActionId(1, "t"))
+  let assert [run.AwaitingApproval(_, 1, _), run.Succeeded(_)] = states(run)
+}
+
 pub fn cancel_kills_running_tools_and_records_them_uncertain_test() {
   let probe = probe.new()
   let agent =

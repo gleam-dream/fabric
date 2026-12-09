@@ -10,6 +10,15 @@ pub type Failure {
   Crashed(reason: String)
 }
 
+/// The failure as callers report it: "timed out", or "crashed: " and the
+/// reason.
+pub fn describe(failure: Failure) -> String {
+  case failure {
+    TimedOut -> "timed out"
+    Crashed(reason) -> "crashed: " <> reason
+  }
+}
+
 /// Runs `body` behind a guardian unlinked from the caller. The guardian
 /// gives it `timeout` milliseconds and kills it directly on timeout or
 /// caller death, even when the body traps exit signals.

@@ -710,6 +710,50 @@ pub fn cancelled_reconciliation_retains_output_without_calling_a_broken_route_te
   receipt.route |> should.equal(graph.Stopped)
 }
 
+pub fn an_acceptance_past_the_callback_bound_blocks_as_timed_out_test() {
+  let op =
+    operation.new(
+      run.DefinitionId("body", 1),
+      codec.int(),
+      codec.int(),
+      fn(_, _, n) { Ok(n + 1) },
+      no_error,
+    )
+  let node =
+    definition.node(
+      id("slow-route"),
+      op,
+      fn(n) { Ok(n) },
+      fn(_, _) {
+        process.sleep_forever()
+        Error("unreachable")
+      },
+      [],
+    )
+  let assert Ok(spec) =
+    definition.build(definition.new(
+      run.DefinitionId("slow-route", 1),
+      entry: id("slow-route"),
+      nodes: [node],
+      state: codec.int(),
+      answer: codec.int(),
+    ))
+  let runtime =
+    graph.new(spec, support.store(), fn(_) { Nil }, fn(_, _) {
+      Ok(policy.Allow)
+    })
+    |> graph.with_callback_timeout(duration.milliseconds(50))
+    |> graph.with_approvers(testing.trusting_approvers())
+    |> graph.build
+    |> should.be_ok
+  let assert Ok(handle) =
+    graph.start(runtime, run_id("slow-route"), 0, correlation: None)
+  let assert Ok(blocked) =
+    graph.await(handle, within: duration.milliseconds(5000))
+  let assert graph.Blocked(_, graph.InvalidResult("1", reason)) = blocked
+  reason |> should.equal("timed out")
+}
+
 pub fn replay_after_process_loss_is_bounded_and_keeps_the_logical_identity_test() {
   let dir = restart.temp_dir()
   let gate = probe.new()
