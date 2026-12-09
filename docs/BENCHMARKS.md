@@ -20,6 +20,9 @@ records the decision to retain these captures, and
   ([`fixtures/cases.json`](../consumers/writing/fixtures/cases.json)) through each
   reviewer. Each case supplies source text, a brief and a draft; the reviewer
   chooses approve, revise or reject with its native provider protocol.
+- **Model-managed view** (`bench/`): four tool tasks with automatic answer
+  checks, each run with the full transcript, application compaction and the
+  view; see [its section](#model-managed-view-comparison).
 
 ## Method
 
@@ -77,3 +80,106 @@ for a synthetic statement; the capture keeps the observed values and usage.
   [ADR 0012](adr/0012-keep-review-producers-interchangeable.md); the original
   comparison is retrievable at Fabric revision
   `ab678abe3b49b2d8dedc8b63845c35a60e6f918f`.
+
+## Model-managed view comparison
+
+[ADR 0039](adr/0039-keep-the-benchmark-beside-the-code.md) keeps this
+benchmark in `bench/`, a nested project the gate compiles. The gate runs its
+scripted runs and replays one recorded live view run per task, offline; the
+live runs below are explicit commands.
+
+### Method
+
+- **Tasks** (`bench/src/fabric_bench/task.gleam`), each with generated data and
+  an automatic answer check:
+  - `lookup`: two short calls, no context pressure; the overhead check.
+  - `ledger`: twelve ledger pages of about 4k tokens each; find every invoice
+    approved by its requester.
+  - `logs`: eighteen log pages (three services, six hours); find the one trace
+    with an ERROR in every service.
+  - `sales`: a 3,000-row workspace file summarised with the sandbox's `lua`
+    tool; the file never enters the transcript.
+- **Arms** (`bench/src/fabric_bench/arm.gleam`), all with one model window:
+  - `full`: the whole transcript; a request over the window ends the run as a
+    provider refusal would.
+  - `compact`: application compaction outside Fabric; at 90% of the window
+    the oldest tool results are cleared until the request is under half of it.
+    The model takes no part.
+  - `view`: Fabric's model-managed view (`agent.with_view`) with a status line
+    of turn, view size and token totals.
+- Sizes are estimated as the view estimates them, a quarter of a token per
+  byte, system prompt and tool declarations included. Token totals are the
+  provider's reports. Each run is one row of JSON Lines: success, outcome,
+  turns, input and output tokens, the largest request (`max_view`), the whole
+  transcript, view tool calls, model time and the answer.
+- Failures are kept, not retried. Billing is left unknown.
+
+### Run
+
+Live runs spend provider tokens. Keys come from the environment only
+(`GEMINI_API_KEY`, `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`); the script reads
+no file for them, so load your own first. Each run writes a new dated file
+under `bench/results/`.
+
+```sh
+set -a; . ~/.env; set +a
+# the comparison: four tasks, three arms, three rounds on Gemini
+nix develop -c dev/bench-live --rounds 3 --gap-ms 4000
+# re-record the cassettes the replay tests use: one view run per task
+nix develop -c dev/bench-live --record --gap-ms 4000
+```
+
+`--gap-ms` paces model calls for a provider's request rate. Recording replaces
+`bench/test/cassettes/<task>.json`; HTTP Gun's default redaction drops the key
+header, and the script refuses a cassette that names a credential header. A
+change to the requests Fabric sends fails the replay tests until the cassettes
+are recorded again. `nix develop -c sh -c 'cd bench && gleam run'` runs the
+scripted model offline.
+
+### Retained results
+
+Taken on 8 December 2026 with the prototype harness that preceded `bench/`, on
+Gemini (`gemini-4-neon`), a 24k-token window and three rounds per task and arm.
+Raw data:
+[`bench/results/2026-12-08-gemini-4-neon-prototype.jsonl`](../bench/results/2026-12-08-gemini-4-neon-prototype.jsonl).
+Input tokens are the mean over the three rounds.
+
+| Task   | Full         | Compact      | View          |
+| ------ | ------------ | ------------ | ------------- |
+| lookup | 3/3, 633 in  | 3/3, 836 in  | 3/3, 1,540 in |
+| ledger | 0/3 (window) | 3/3, 239k in | 3/3, 96k in   |
+| logs   | 1/3          | 3/3, 414k in | 3/3, 146k in  |
+| sales  | not run      | not run      | 3/3, 3,703 in |
+
+The prototype differed from `bench/`: it built its own view and status line
+over Fabric's model port, showed tool results unquoted, and its status line
+reported elapsed time. Its tasks, answer checks and arms are the ones `bench/`
+ports.
+
+On 9 December 2026, `dev/bench-live --record --gap-ms 4000` recorded one view
+run per task with `bench/` itself, on the same model and window; these runs are
+the cassettes the replay tests use. Raw data:
+[`bench/results/2026-12-09-gemini-4-neon-recording.jsonl`](../bench/results/2026-12-09-gemini-4-neon-recording.jsonl)
+(the `lookup` row's model time still includes 8 s of pacing, recorded before the
+runner left pacing out).
+
+| Task   | Success | Turns | Input tokens | Output tokens | Largest request | Transcript |
+| ------ | ------- | ----: | -----------: | ------------: | --------------: | ---------: |
+| lookup | yes     |     2 |        1,713 |           343 |             666 |         60 |
+| ledger | yes     |     6 |       97,834 |         7,610 |          12,863 |     47,522 |
+| logs   | yes     |     7 |      112,223 |        18,904 |          11,202 |     46,455 |
+| sales  | yes     |     3 |        4,985 |         1,267 |           1,574 |        900 |
+
+One round per task: these runs confirm that the ported benchmark reproduces
+the prototype's view results, and nothing more.
+
+### Limits
+
+- One model and one provider; other models may manage their view differently
+  or not at all.
+- The 24k window is small on purpose, to force edits; at a provider's real
+  window the long tasks fit the full transcript.
+- Four tasks with generated data and three rounds are a small sample. The
+  numbers describe these runs and set no threshold.
+- Sizes are byte estimates, not provider token counts, and the status line,
+  view labels and system prompt add tokens of their own.
