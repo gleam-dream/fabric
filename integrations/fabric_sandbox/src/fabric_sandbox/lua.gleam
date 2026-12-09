@@ -179,8 +179,10 @@ fn exists(ws: Workspace, path_bytes: BitArray) -> Bool {
 ///
 /// Luerl 1.5.1 leaves `string.gmatch` a stub that always fails; this one
 /// follows Lua 5.4's: a leading `^` is an ordinary character, not an
-/// anchor, and an empty match right where the previous match ended is
-/// skipped. Drop it once a Luerl release implements `gmatch`.
+/// anchor, an empty match right where the previous match ended is
+/// skipped, an `init` past the end starts just after it, and a subject or
+/// pattern that is neither a string nor a number is a `string expected`
+/// error. Drop it once a Luerl release implements `gmatch`.
 ///
 /// `string.rep` and `table.concat` build their whole result in one
 /// allocation, which the heap bound sees only at the next garbage
@@ -196,6 +198,7 @@ do
   local find, sub, unpack = string.find, string.sub, table.unpack
   local rep, concat = string.rep, table.concat
   local type, tostring, tonumber, error = type, tostring, tonumber, error
+  local tointeger = math.tointeger
 
   local function length(value)
     if type(value) == 'string' then return #value end
@@ -237,13 +240,30 @@ do
     return concat(t, sep, i, j)
   end
 
+  local function text(value, n)
+    if type(value) == 'number' then return tostring(value) end
+    if type(value) ~= 'string' then
+      error('bad argument #' .. n .. [[ to 'gmatch' (string expected, got ]]
+        .. type(value) .. ')')
+    end
+    return value
+  end
+
   string.gmatch = function(s, pattern, init)
-    s = tostring(s)
-    pattern = tostring(pattern)
+    s = text(s, 1)
+    pattern = text(pattern, 2)
     if sub(pattern, 1, 1) == '^' then pattern = '%' .. pattern end
-    local position = init or 1
+    local position = 1
+    if init ~= nil then
+      position = tointeger(tonumber(init))
+      if position == nil then
+        error([[bad argument #3 to 'gmatch' (number expected, got ]]
+          .. type(init) .. ')')
+      end
+    end
     if position < 0 then position = #s + position + 1 end
     if position < 1 then position = 1 end
+    if position > #s + 1 then position = #s + 1 end
     local last = nil
     return function()
       while position <= #s + 1 do

@@ -157,7 +157,9 @@ system. `os.time`, `os.clock` and `os.date` remain.
 
 Luerl 1.5.1 leaves `string.gmatch` a stub, so the package installs a Lua
 `string.gmatch` that behaves as Lua 5.4's: a leading `^` is an ordinary
-character, and an empty match where the previous match ended is skipped.
+character, an empty match where the previous match ended is skipped, an `init`
+past the end starts just after it, and a subject that is neither a string nor a
+number raises `string expected`.
 Luerl 1.5.1 also lacks `table.move`, `string.pack` and the `coroutine` library,
 answers `tonumber("42")` and `select("#", ...)` with floats, and stops the
 evaluator on `goto`. The tests in `test/fabric_sandbox/lua_test.gleam` check the

@@ -75,6 +75,35 @@ pub fn gmatch_numbers_and_init_test() {
     == "cd\nef\n"
 }
 
+/// Lua 5.4 moves an init past the end back to just after it, where an
+/// empty pattern still matches once.
+pub fn gmatch_init_past_the_end_test() {
+  assert output(
+      "local n = 0 for m in ('abc'):gmatch('', 10) do n = n + 1 print('[' .. m .. ']') end print(n)",
+    )
+    == "[]\n1\n"
+  assert output(
+      "local n = 0 for m in ('abc'):gmatch('%a', 10) do n = n + 1 end print(n)",
+    )
+    == "0\n"
+  assert output("for w in ('ab cd'):gmatch('%a+', -2) do print(w) end")
+    == "cd\n"
+}
+
+pub fn gmatch_wants_a_string_subject_test() {
+  assert output("print(pcall(string.gmatch, nil, '%a'))")
+    == "false\tbad argument #1 to 'gmatch' (string expected, got nil)\n"
+  assert output("print(pcall(string.gmatch, 'a', {}))")
+    == "false\tbad argument #2 to 'gmatch' (string expected, got table)\n"
+  assert output("print(pcall(string.gmatch, 'a', '%a', {}))")
+    == "false\tbad argument #3 to 'gmatch' (number expected, got table)\n"
+  // A number is a string to gmatch, as in Lua.
+  assert output(
+      "local last for d in string.gmatch(2024, '%d') do last = d end print(last)",
+    )
+    == "4\n"
+}
+
 pub fn gmatch_without_match_test() {
   assert output(
       "local n = 0 for w in ('abc'):gmatch('%d') do n = n + 1 end print(n)",

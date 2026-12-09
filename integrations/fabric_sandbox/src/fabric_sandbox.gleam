@@ -159,7 +159,8 @@ fn input() -> codec.Codec(String) {
 
 fn description(sandbox: Sandbox) -> String {
   let bounds = sandbox.bounds
-  "Runs Lua 5.3 code over this run's workspace of files, which persists between calls. "
+  "Runs Lua code over this run's workspace of files, which persists between calls. "
+  <> "The Lua is Luerl's Lua 5.3, without coroutines, goto, table.move or string.pack. "
   <> "fs.read(path) returns a file's text; fs.write(path, text) creates or replaces it; "
   <> "fs.delete(path); fs.exists(path); fs.list([prefix]) returns the sorted paths. "
   <> "Paths are relative, like notes/todo.md. The result is what print() writes, then the "
