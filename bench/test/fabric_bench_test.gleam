@@ -3,7 +3,6 @@ import fabric_bench/provider
 import fabric_bench/runner
 import fabric_bench/scripted
 import fabric_bench/task
-import gleam/io
 import gleam/list
 import gleam/string
 import gleeunit
@@ -137,34 +136,27 @@ pub fn the_recorded_sales_replay_test() {
   replayed("sales")
 }
 
-// The code_only cassettes are recorded live (`dev/bench-live --record`).
-// Until one is, its test says so and passes; once it is, the test replays it.
+// The code_only cassettes are recorded live (`dev/bench-live --record`);
+// each must exist. The `code` arm (reads callable both ways) has none.
 
-fn replayed_if_recorded(name: String, arm: Arm) -> Nil {
+fn replayed_recorded(name: String, arm: Arm) -> Nil {
   let path = "test/cassettes/" <> arm.cassette(name, arm)
-  case simplifile.is_file(path) {
-    Ok(True) -> replayed_in(name, arm, path)
-    _ ->
-      io.println(
-        "\nskipped: "
-        <> path
-        <> " is not recorded yet (dev/bench-live --record)",
-      )
-  }
+  let assert Ok(True) = simplifile.is_file(path)
+  replayed_in(name, arm, path)
 }
 
 pub fn the_recorded_lookup_replays_in_code_only_test() {
-  replayed_if_recorded("lookup", CodeOnly)
+  replayed_recorded("lookup", CodeOnly)
 }
 
 pub fn the_recorded_ledger_replays_in_code_only_test() {
-  replayed_if_recorded("ledger", CodeOnly)
+  replayed_recorded("ledger", CodeOnly)
 }
 
 pub fn the_recorded_logs_replay_in_code_only_test() {
-  replayed_if_recorded("logs", CodeOnly)
+  replayed_recorded("logs", CodeOnly)
 }
 
 pub fn the_recorded_sales_replay_in_code_only_test() {
-  replayed_if_recorded("sales", CodeOnly)
+  replayed_recorded("sales", CodeOnly)
 }
