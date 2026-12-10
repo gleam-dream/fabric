@@ -29,13 +29,22 @@ earlier request only up to the line, and the marks of ADR 0043 cannot cover it.
   exchange of the reply that answered it. A condensation of that exchange
   drops the line with it; an elision empties results and keeps the line. The
   line has no handle of its own, so no edit names it, and it counts toward the
-  view's size. Without edits, each request is a prefix of the next, its line
-  included.
+  view's size. Once a reply has recorded its line, the next request repeats
+  that request whole, line included, unless an edit changes the view. Between
+  an attempt that got no reply and its retry the line can differ, and a writer
+  below version 12 records none, so the guarantee holds only from a recorded
+  reply on.
 - **Lines stay in the run that sent them.** The final view an earlier run
   returns (`fabric.generated_messages`, `fabric.handover_history`) leaves its
   status lines out, and input admission leaves any status line in imported
-  history out, since another run's standing would mislead the model. The
-  history codec carries the message like any other.
+  history out, since another run's standing would mislead the model.
+- **The history codec carries the line in a new format.** An application can
+  still hold a status line, for example from the transcript, and
+  `fabric/history.codec` must keep it (ADR 0014). A message list with a status
+  line is written as `fabric.history.v3`; a list without one keeps the lowest
+  format that holds it (`v1`, or `v2` for a view's stubs and condensations),
+  so earlier releases still read it. Every format is read, and a `v1` or `v2`
+  envelope that holds a status line is refused.
 - **An older writer records no lines.** With a writer selected below version
   12, the controller sends the line unrecorded, as Fabric 0.9 did, so nothing
   is refused at a commit; the precedent is a handover under a writer below
@@ -58,3 +67,20 @@ request (ADR 0033).
   its next reply on.
 - Every request with a view changes from the second turn on, so the
   benchmark's view cassettes are recorded again.
+- A reader before Fabric 0.10 refuses a `fabric.history.v3` envelope as an
+  unsupported format.
+
+## Verification
+
+- A reply's record holds its request's line exactly as sent, before its
+  assistant message; a formatter that prints nothing records nothing.
+- An attempt that fails with no reply records no line, and its retry sends a
+  newly formatted one.
+- Condensing an exchange drops its line; eliding it keeps the line.
+- `fabric.generated_messages`, `fabric.handover_history` and input admission
+  leave status lines out.
+- A writer selected below version 12 records no line and refuses nothing; a
+  version 11 reader refuses a version 12 record; a version 11 record recovers
+  under version 12 with no past lines.
+- The history codec round-trips a status line in `fabric.history.v3`, keeps
+  `v1` and `v2` for lists without one, and refuses a status line in either.
