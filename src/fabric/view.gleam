@@ -89,7 +89,8 @@ pub type Meter {
 /// misses some shows as at least its sum. Where the provider reported cache
 /// reads, the share of the input read from its cache follows the input, as
 /// in `in 12k (75% cached)`: a whole percent, rounded down, and left out
-/// when it rounds down to 0.
+/// when it rounds down to 0. The share is over all input, so when some
+/// replies report no cache count it is a lower bound.
 pub fn default_status_line(meter: Meter) -> String {
   let Meter(turn:, view_tokens:, window:, usage:, replies:) = meter
   let kept = case replies {
