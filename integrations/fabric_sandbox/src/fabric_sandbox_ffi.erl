@@ -6,7 +6,7 @@
 %% by the same rules the `tools` table's arguments and outputs follow.
 %% Everything else (bounds, paths, limits, the result text) is Gleam's.
 -module(fabric_sandbox_ffi).
--export([evaluate/6, lossy_text/1]).
+-export([evaluate/6, lossy_text/1, tell/2]).
 %% Exported for its test only.
 -export([watch/1]).
 
@@ -515,4 +515,18 @@ lossy(Bytes, Acc) ->
         Valid when is_binary(Valid) -> iolist_to_binary(lists:reverse([Valid | Acc]));
         {error, Valid, <<_, Rest/binary>>} -> lossy(Rest, [<<"\x{FFFD}"/utf8>>, Valid | Acc]);
         {incomplete, Valid, _} -> iolist_to_binary(lists:reverse([<<"\x{FFFD}"/utf8>>, Valid | Acc]))
+    end.
+
+%% tell(Name, Message) -> nil
+%%
+%% Sends Message as gleam_erlang sends to the named subject Name, when a
+%% process is registered under Name; with none, it sends nothing. The lookup
+%% and the send are one step, so a name that disappears in between is not a
+%% crash, as it is for gleam_erlang's send to a named subject.
+tell(Name, Message) ->
+    case erlang:whereis(Name) of
+        undefined -> nil;
+        Pid ->
+            Pid ! {Name, Message},
+            nil
     end.

@@ -202,6 +202,9 @@ tool. A released sub-agent's final tree stays held for the parent that delegated
 it, while the sandbox holds that parent, so the parent can still read it with
 `fs.read_tree`, until the parent is released. Any other run's final tree, such
 as a continuation's source or an agent a graph node ran, goes with it.
+Releasing on a sandbox that is not running, or that restarted since the run's
+calls, does nothing: it holds nothing for the run, and `release` never crashes
+the caller.
 
 A workspace outlives the sandbox process only through the persistence port in
 `fabric_sandbox/persistence`: `save` a tree with the call that left it (its

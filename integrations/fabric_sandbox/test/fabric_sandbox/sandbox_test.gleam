@@ -130,6 +130,26 @@ pub fn a_stopped_sandbox_fails_the_call_test() {
   let assert Ok(Nil) = store.stop(runs)
 }
 
+pub fn releasing_on_a_stopped_sandbox_does_nothing_test() {
+  let sandbox = fabric_sandbox.new(process.new_name("sandbox-test"))
+  assert fabric_sandbox.release(sandbox, run.new_id()) == Nil
+}
+
+pub fn releasing_on_a_restarted_sandbox_does_nothing_test() {
+  let runs = support.store()
+  let name = process.new_name("sandbox-test")
+  let sandbox = fabric_sandbox.new(name)
+  let assert Ok(Nil) = fabric_sandbox.start(sandbox)
+  let id = run.new_id()
+  let assert [_] = support.run(runs, sandbox, id, ["fs.write('a', 'x')"])
+  assert fabric_sandbox.held(sandbox) == [#(run.id_to_string(id), 0)]
+  restart(sandbox, name)
+  assert fabric_sandbox.held(sandbox) == []
+  assert fabric_sandbox.release(sandbox, id) == Nil
+  assert fabric_sandbox.held(sandbox) == []
+  let assert Ok(Nil) = store.stop(runs)
+}
+
 pub fn without_persistence_a_released_tree_is_not_retained_test() {
   let runs = support.store()
   let sandbox = support.sandbox()
@@ -292,4 +312,22 @@ pub fn result_tree_reads_only_the_last_line_test() {
   assert fabric_sandbox.result_tree("-- workspace tree zz: 1 files")
     == Error(Nil)
   assert fabric_sandbox.result_tree("no tree") == Error(Nil)
+}
+
+/// Kills the sandbox process and starts a new one under the same name, as
+/// its supervisor would: the new one holds no live workspace.
+fn restart(
+  sandbox: fabric_sandbox.Sandbox,
+  name: process.Name(message),
+) -> Nil {
+  let assert Ok(pid) = process.named(name)
+  process.unlink(pid)
+  let monitor = process.monitor(pid)
+  process.kill(pid)
+  let assert Ok(_) =
+    process.new_selector()
+    |> process.select_specific_monitor(monitor, fn(down) { down })
+    |> process.selector_receive(1000)
+  let assert Ok(Nil) = fabric_sandbox.start(sandbox)
+  Nil
 }

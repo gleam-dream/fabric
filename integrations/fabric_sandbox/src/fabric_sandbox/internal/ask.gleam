@@ -1,4 +1,4 @@
-//// A call to a named process that gives up instead of panicking.
+//// A call and a send to a named process that give up instead of panicking.
 
 import gleam/erlang/process.{type Name, type Subject}
 import gleam/result
@@ -26,3 +26,9 @@ pub fn ask(
   process.demonitor_process(monitor)
   answer
 }
+
+/// Sends `message` to the process registered under `name`, if there is one.
+/// With none, nothing is sent: unlike `process.send` to a named subject, a
+/// missing or restarted process is not a crash.
+@external(erlang, "fabric_sandbox_ffi", "tell")
+pub fn tell(name: Name(message), message: message) -> Nil
