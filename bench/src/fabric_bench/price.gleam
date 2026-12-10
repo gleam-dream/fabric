@@ -12,6 +12,7 @@ import gleam/float
 import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/string
 
 pub type Price {
   Price(
@@ -79,7 +80,17 @@ pub fn cost(
   /. 1_000_000.0
 }
 
-/// Dollars to the cent's hundredth, for a summary line.
+/// Dollars with four decimals, to the cent's hundredth, for a summary
+/// line: `0.0005`, `2.7900`.
 pub fn dollars(amount: Float) -> String {
-  float.to_string(float.to_precision(amount, 4))
+  let ten_thousandths = float.round(amount *. 10_000.0)
+  let sign = case ten_thousandths < 0 {
+    True -> "-"
+    False -> ""
+  }
+  let magnitude = int.absolute_value(ten_thousandths)
+  sign
+  <> int.to_string(magnitude / 10_000)
+  <> "."
+  <> string.pad_start(int.to_string(magnitude % 10_000), to: 4, with: "0")
 }

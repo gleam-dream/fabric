@@ -1,3 +1,4 @@
+import fabric/model
 import fabric_bench/arm.{type Arm, Code, CodeOnly, Compact, Full, View}
 import fabric_bench/price
 import fabric_bench/provider
@@ -5,7 +6,7 @@ import fabric_bench/runner
 import fabric_bench/scripted
 import fabric_bench/task
 import gleam/list
-import gleam/option
+import gleam/option.{None}
 import gleam/string
 import gleeunit
 import http_gun
@@ -102,8 +103,35 @@ pub fn cached_input_costs_its_own_rate_test() {
   )
   |> price.dollars
   |> fn(cost) {
-    assert cost == "2.79"
+    assert cost == "2.7900"
   }
+}
+
+pub fn dollars_have_four_decimals_test() {
+  assert price.dollars(0.0005) == "0.0005"
+  assert price.dollars(0.00049) == "0.0005"
+  assert price.dollars(0.0) == "0.0000"
+  assert price.dollars(12.3) == "12.3000"
+}
+
+pub fn a_run_with_an_unreported_reply_has_no_cost_test() {
+  let assert Ok(task) = task.named("lookup")
+  // The scripted model's replies, the last without its usage.
+  let unreported =
+    model.new(fn(request) {
+      case model.call(scripted.model(), request) {
+        Ok(model.FinalAnswer(text, _)) -> Ok(model.FinalAnswer(text, None))
+        other -> other
+      }
+    })
+  let row = runner.run(task, View, unreported, settings("gemini-4-neon"))
+  assert row.success
+  assert row.unreported_replies == 1
+  assert row.cost == None
+  let priced =
+    runner.run(task, View, scripted.model(), settings("gemini-4-neon"))
+  assert priced.unreported_replies == 0
+  assert priced.cost != None
 }
 
 pub fn a_model_without_a_price_has_no_cost_test() {

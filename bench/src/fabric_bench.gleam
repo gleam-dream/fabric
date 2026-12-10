@@ -11,7 +11,8 @@
 //// - `BENCH_ROUNDS` (1), `BENCH_WINDOW` (24000), `BENCH_GAP_MS` (0).
 //// - `BENCH_OUT`: the JSON Lines file rows are appended to. After the
 ////   runs, each arm's total cost at the price table (`fabric_bench/price`)
-////   is printed, for a model the table prices.
+////   is printed, for a model the table prices, unless a run of the arm has
+////   a reply without usage (`unreported_replies`), whose cost is unknown.
 //// - `BENCH_RECORD`: a directory; each run records its exchanges to
 ////   `<task>.json` there for the view arm and `<task>-<arm>.json` for a
 ////   code arm (`cassette`). Recording takes one round of the view and code
