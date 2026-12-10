@@ -406,6 +406,7 @@ fn description(sandbox: Sandbox) -> String {
   <> "fs.read(path) returns a file's text; fs.write(path, text) creates or replaces it; "
   <> "fs.delete(path); fs.exists(path); fs.list([prefix]) returns the sorted paths. "
   <> "fs.read_tree(tree, path) and fs.list_tree(tree, [prefix]) read another tree, read only, by the id a result names, such as a sub-agent's. "
+  <> "json.decode(text) and json.encode(value) convert between JSON text and Lua values natively, far faster than Lua code; JSON null is json.null. "
   <> "A sub-agent's workspace starts as a copy of yours as your previous turn left it: write the files it needs, then delegate in a later turn. "
   <> "Paths are relative, like notes/todo.md. The result is what print() writes, then the "
   <> "values the code returns. No network, OS or real files. Each call's code may run for "

@@ -129,6 +129,13 @@ table `{}`, and JSON null is `tools.null`. A failure raises a Lua error, which
 signatures, rendered from their schemas. A `lua` call that crashed or lost its
 runner runs again, and its repeated reads are answered from the run's record.
 
+Every evaluation also has `json.decode(text)` and `json.encode(value)`, which
+convert between JSON text and Lua values natively, outside Lua, by the rules
+above, so a read that answers JSON text needs no parser written in Lua. JSON
+null is `json.null`, the same value as `tools.null`; an encoded object's keys are
+sorted; a conversion counts as the code's time and heap, and `json.encode`
+refuses a result past the string bound below.
+
 A refused operation (a missing file, a `..` path, a passed limit) raises a Lua
 error naming the reason. The result is what `print` wrote, then the values the
 code returned, then notes starting with `--`, and last a line naming the
@@ -170,7 +177,7 @@ up to the file bound. The heap bound counts the binaries the process references,
 so file contents count against it. The BEAM checks it when the process collects
 garbage, so the library calls that can build a string many times longer than
 their arguments in one allocation (`string.rep`, `table.concat`, `string.gsub`,
-`string.format` and `os.date`) refuse a result longer than a quarter of the heap
+`string.format`, `os.date` and `json.encode`) refuse a result longer than a quarter of the heap
 bound with a Lua error before building it (`lua.string_bytes`), and `print`
 builds only the output it keeps. `..` joins two strings and relies on
 collection.

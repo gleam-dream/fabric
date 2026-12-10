@@ -215,6 +215,22 @@ pub fn the_description_lists_the_reads_as_lua_signatures_test() {
     lua.description,
     "tools.account{id = string} -> {name = string, tags = {string...}, owner = string|null}: An account by its id.",
   )
+  assert string.contains(lua.description, "json.decode(text)")
+  assert string.contains(lua.description, "json.encode(value)")
+}
+
+/// A read whose output is JSON text, as many real tools answer, reaches Lua
+/// as a string, and `json.decode` reads it.
+pub fn json_text_from_a_read_decodes_test() {
+  let #(text, _) =
+    run_lua(
+      "local page = tools.echo{value = '{\"rows\":[{\"id\":\"a\",\"n\":2},{\"id\":\"b\",\"n\":null}]}'}
+       local v = json.decode(page)
+       print(type(page), #v.rows, v.rows[1].id, v.rows[1].n, v.rows[2].n == tools.null)",
+      process.new_subject(),
+      4,
+    )
+  assert output(text) == ["string\t2\ta\t2\ttrue"]
 }
 
 /// Runs `code` as one `lua` call over `sandbox` with `tools` beside the

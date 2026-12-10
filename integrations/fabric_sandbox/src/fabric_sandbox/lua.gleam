@@ -1,6 +1,7 @@
 //// The evaluator: one Lua chunk, run by Luerl in its own process over a
 //// workspace. The chunk reaches nothing outside its Lua state except the
-//// workspace, through the `fs` table, and `print`. Luerl's sandbox removes
+//// workspace, through the `fs` table, and `print`; the `json` table only
+//// converts values. Luerl's sandbox removes
 //// `io`, `file`, `require`, `load`, `dofile` and the `os` functions that
 //// reach the system; `os.time`, `os.clock` and `os.date` remain.
 ////
@@ -25,6 +26,19 @@
 //// `tools.<name>(arguments)` calls one, `tools.all{{name, arguments}, ...}`
 //// several at once. The time limit (`with_timeout`) counts only the time
 //// the code runs: its clock stops while the code waits for reads.
+////
+//// The `json` table, in every evaluation, converts natively, outside Lua,
+//// by the rules values follow to and from the reads (`with_tools`):
+////
+//// - `json.decode(text)` returns the value JSON text holds.
+//// - `json.encode(value)` returns the value as JSON text, object keys in
+////   sorted order; `nil` is `null`. A result longer than `string_bytes`
+////   is refused unbuilt.
+//// - `json.null` is the one value JSON null reads as; `tools.null` is the
+////   same value.
+////
+//// A conversion runs in the evaluation's own time and heap, as Lua code
+//// building the same values would, only faster.
 ////
 //// A refused operation (a missing file, a bad path, a passed limit) raises
 //// a Lua error that names the reason; `pcall` catches it.
@@ -103,8 +117,9 @@ pub fn heap_bytes(bounds: Bounds) -> Int {
 /// quarter of the heap bound. The heap bound is checked only when the
 /// process collects garbage, so one call that builds a huge string in a
 /// single allocation would pass it before the check. `string.rep`,
-/// `table.concat`, `string.gsub`, `string.format` and `os.date` can each
-/// build a string many times longer than their arguments; they refuse such
+/// `table.concat`, `string.gsub`, `string.format`, `os.date` and
+/// `json.encode` can each build a string many times longer than their
+/// arguments; they refuse such
 /// a string before building it instead, with a Lua error. `print` builds
 /// only the output it keeps. `..` joins two strings, so its result is at
 /// most twice the longest string the heap bound let live; that bound is
@@ -123,7 +138,8 @@ pub opaque type Reach {
 }
 
 /// Nothing beyond the workspace: `fs.read_tree` and `fs.list_tree` raise,
-/// and the `tools` table holds only `tools.all` and `tools.null`.
+/// and the `tools` table holds only `tools.all` and `tools.null`
+/// (`json.null`).
 pub fn reach() -> Reach {
   Reach(
     trees: fn(_) { Error("no other tree is reachable here") },
@@ -143,7 +159,8 @@ pub fn reach() -> Reach {
 ///
 /// Arguments go to JSON as tables do: a table with keys 1..n is an array,
 /// one with string keys an object, an empty one `{}`, and `nil` or
-/// `tools.null` `null`; no arguments are `{}`. A table with only number
+/// `tools.null` `null`; no arguments are `{}`. These are `json.encode`'s
+/// rules too. A table with only number
 /// keys that are not 1..n (an array with gaps), with one key both as a
 /// number and as a string, or that holds itself, a string that is not
 /// UTF-8, a function and a number that is not finite raise a Lua error
@@ -152,7 +169,8 @@ pub fn reach() -> Reach {
 /// array, a string, number or boolean, and `tools.null` for null; an
 /// integer beyond 64 bits comes back as a float, as Lua reads such a
 /// numeral, and an output that is not JSON, or holds a number beyond any
-/// float, raises a Lua error naming the read.
+/// float, raises a Lua error naming the read. `json.decode` reads text
+/// the same way.
 pub fn with_tools(
   reach: Reach,
   names: List(String),
@@ -208,6 +226,7 @@ pub fn evaluate_reaching(
     #(
       bounds.heap_bytes,
       workspace.max_file_bytes(workspace.workspace_limits(workspace)),
+      string_bytes(bounds),
     ),
   )
 }
@@ -251,7 +270,7 @@ fn ffi_evaluate(
   files: Files,
   prelude: String,
   timeout_ms: Int,
-  memory: #(Int, Int),
+  memory: #(Int, Int, Int),
 ) -> Evaluation
 
 fn path(bytes: BitArray) -> Result(String, String) {
