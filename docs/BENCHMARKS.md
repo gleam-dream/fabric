@@ -21,8 +21,10 @@ records the decision to retain these captures, and
   reviewer. Each case supplies source text, a brief and a draft; the reviewer
   chooses approve, revise or reject with its native provider protocol.
 - **Model-managed view** (`bench/`): four tool tasks with automatic answer
-  checks, each run with the full transcript, application compaction and the
-  view; see [its section](#model-managed-view-comparison).
+  checks, each run with the full transcript, application compaction, the
+  view and the view with code that calls the reads; see
+  [its section](#model-managed-view-comparison) and the latest results,
+  [the five arms with cost](#five-arms-with-cost).
 
 ## Method
 
@@ -241,6 +243,70 @@ tasks.
   tool declarations and status line.
 - Cached input was not counted, so billing, where a stable prefix matters, is
   unmeasured. No harness outside Fabric was run.
+
+### Five arms, with cost
+
+Taken on 9 December 2026 with `bench/` at the top of the 0.9 stack, once
+cached input was counted and runs were priced, by
+`nix develop -c dev/bench-live --model gemini-4-neon --rounds 3 --gap-ms 4000 --out bench/results/2026-12-09-gemini-4-neon-five-arms.jsonl`:
+four tasks, five arms, three rounds, a 24k-token window, 60 runs. Raw data:
+[`bench/results/2026-12-09-gemini-4-neon-five-arms.jsonl`](../bench/results/2026-12-09-gemini-4-neon-five-arms.jsonl).
+Each row gives the successes, then the mean over the three rounds of input
+tokens (with the range for the long tasks), the input read from Gemini's
+cache (with its share of the input), turns and cost per run in US dollars.
+
+| Task   | Arm         | Success      | Input tokens     | Cached      | Turns |   Cost |
+| ------ | ----------- | ------------ | ---------------- | ----------- | ----: | -----: |
+| lookup | `full`      | 3/3          | 652              | 0           |   2.0 | 0.0077 |
+| lookup | `compact`   | 3/3          | 635              | 0           |   2.0 | 0.0071 |
+| lookup | `view`      | 3/3          | 1,759            | 0           |   2.0 | 0.0112 |
+| lookup | `code`      | 3/3          | 2,832            | 0           |   2.0 | 0.0174 |
+| lookup | `code_only` | 3/3          | 2,439            | 0           |   2.0 | 0.0129 |
+| ledger | `full`      | 0/3 (window) | 146k (122k–159k) | 101k (69%)  |   7.3 | 0.2087 |
+| ledger | `compact`   | 3/3          | 264k (256k–273k) | 66k (25%)   |  12.7 | 0.7080 |
+| ledger | `view`      | 3/3          | 99k (96k–100k)   | 1.3k (1.4%) |   6.0 | 0.4030 |
+| ledger | `code`      | 3/3          | 14k (7.4k–21k)   | 3.6k (26%)  |   4.0 | 0.0838 |
+| ledger | `code_only` | 3/3          | 9.4k (7.5k–13k)  | 1.3k (14%)  |   3.3 | 0.0734 |
+| logs   | `full`      | 0/3 (window) | 230k (191k–259k) | 175k (76%)  |   8.7 | 0.3736 |
+| logs   | `compact`   | 3/3          | 386k (41k–599k)  | 103k (27%)  |  12.3 | 1.1063 |
+| logs   | `view`      | 3/3          | 140k (138k–143k) | 2.5k (1.8%) |   6.7 | 0.6814 |
+| logs   | `code`      | 3/3          | 3.6k (3.5k–3.8k) | 0           |   2.0 | 0.0283 |
+| logs   | `code_only` | 3/3          | 6.2k (5.7k–7.1k) | 329 (5.3%)  |   3.0 | 0.0371 |
+| sales  | `full`      | 3/3          | 2,782            | 0           |   2.7 | 0.0224 |
+| sales  | `compact`   | 3/3          | 2,710            | 0           |   2.7 | 0.0213 |
+| sales  | `view`      | 3/3          | 2,911            | 0           |   2.0 | 0.0224 |
+| sales  | `code`      | 3/3          | 2,754            | 0           |   2.0 | 0.0192 |
+| sales  | `code_only` | 3/3          | 4,360            | 0           |   2.7 | 0.0293 |
+
+Total cost over each arm's 12 runs: `full` $1.84 (its six failed runs
+included), `compact` $5.53, `view` $3.35, `code` $0.45, `code_only` $0.46.
+
+- Code that calls the reads cuts the long tasks' cost against the view by
+  about 5 times on `ledger` ($0.08 and $0.07 a run against $0.40) and 18 to
+  24 times on `logs` ($0.03 and $0.04 against $0.68), in fewer turns, and
+  both code arms finished all six long-task runs. The pages stay in the
+  sandbox; only what the code returns reaches the model. The full
+  transcript passed the window on every long-task run.
+- The view costs 43% less than application compaction on `ledger` and 38%
+  less on `logs`, though it sends 63% and 64% fewer input tokens. Compact
+  gets about a quarter of its input from Gemini's implicit cache, at a
+  twentieth of the price, while the view gets 1 to 2%.
+- The view's cache hit rate is near zero: on `ledger` the full transcript
+  read 69% of its input from the cache, the view 1.4%. Its elisions and
+  condensations rewrite earlier messages, which breaks the cached prefix from
+  the first edit on. Keeping that prefix stable is an optimisation target,
+  not yet built.
+- The short tasks cost under 3 cents a run in every arm. The view and code
+  arms send their tool declarations and status line, about 1k to 2k more
+  input tokens on `lookup`, which no cache absorbs at this size.
+
+Caveats: three rounds, one model and one day. Costs come from the dated price
+table in `bench/src/fabric_bench/price.gleam`, read from Google's pricing page
+on 9 December 2026, and change with it. The cached share depends on Gemini's
+implicit caching, which the benchmark does not control; another provider, or
+explicit caching, would change the compact and full arms most. The rows
+predate the `unreported_replies` column, so they do not say whether every
+reply reported usage; a reply without usage would make its run's cost low.
 
 ### Limits
 
