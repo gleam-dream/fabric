@@ -2,6 +2,11 @@
 
 <a id="adr-0033"></a>
 
+> **Superseded in part by [ADR 0044](0044-record-the-status-line-as-sent.md).**
+> The status line is recorded as sent and stays in the view with its
+> exchange; it is no longer kept out of the record and the latest request
+> only.
+
 Proposed with the change that adds it; the pull request's merge accepts it.
 Fabric sends a run's whole transcript on every model turn, and a run whose
 transcript outgrows the model's window ends. Context compaction was deferred
