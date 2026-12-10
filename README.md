@@ -1,17 +1,16 @@
 # Fabric
 
-> **Fabric 0.8.0 is a breaking release.** Read the [migration guide](https://github.com/gleam-dream/fabric/blob/main/docs/MIGRATION.md) before you upgrade from 0.7. The guide also covers the upgrades from 0.6 to 0.7 and from 0.5 to 0.6.
+> **Fabric 0.9.0 is a breaking release.** Read the [migration guide](https://github.com/gleam-dream/fabric/blob/main/docs/MIGRATION.md) before you upgrade from 0.8. The guide also covers the upgrades from 0.7, 0.6 and 0.5.
 >
-> - `run.ActionRecord` has a new field, `recalled_from`: the action of the same run whose body produced this action's result, for a call of a read whose body did not run. Code that constructs an `ActionRecord` with every field or matches it by position must add the field.
-> - New: `tool.read` binds a tool that only reads. Within one run, a call with the same arguments as an earlier successful call of that tool gets the recorded result, and identical calls of one model turn run the body once. A tool bound with `tool.bind` still runs on every call.
-> - An approved call of a replayable tool (`tool.with_replay`, or a read) that crashed or ran past its timeout asks for its approval again before it is replayed, as it already did after a lost runner.
-> - Stored records need no migration. One run reads one world only for a run that Fabric 0.8 alone has started and continued: a run that a 0.7 node wrote can hold two results for one read.
-> - Fabric 0.8.0 depends on the same ranges as 0.7.0: `llm_wire >= 0.3.0 and < 0.4.0`, `http_gun >= 0.4.0 and < 0.5.0`, `json_blueprint >= 3.0.0 and < 4.0.0` and `sinal >= 0.2.0 and < 0.4.0`.
-> - The PostgreSQL adapter for Fabric 0.8 is `fabric_postgres-v0.7.0`: it requires `fabric >= 0.8.0 and < 0.9.0` and changes no adapter API and no table. `fabric_postgres-v0.6.0` remains the adapter for Fabric 0.7.
+> - New: an agent can manage its own context (`agent.with_view`): it elides, condenses and recalls earlier messages with view tools, and Fabric elides the oldest results when the window overflows.
+> - New: a tool body can call the run's reads (`tool.call_reads`), so code the model writes calls many reads in one turn while each stays recorded and decided by policy. `tool.callable_from` says who may call a tool: the model, code, or both.
+> - New: `model.Usage` and `run.TokenUsage` count cached input (`cache_read_tokens`, `cache_write_tokens`); `input_tokens` includes them.
+> - Records move to version 11. A 0.8 node cannot read one: keep writing version 10 (`store.with_record_version(store, 10)`) until every node runs 0.9.
+> - Fabric 0.9.0 depends on `llm_wire >= 0.4.0 and < 0.5.0` and `http_gun >= 0.4.0 and < 0.5.0`.
+> - The PostgreSQL adapter for Fabric 0.9 is `fabric_postgres-v0.8.0`: it requires `fabric >= 0.9.0 and < 0.10.0` and changes no adapter API and no table. `fabric_postgres-v0.7.0` remains the adapter for Fabric 0.8.
 >   The optional [sandbox](https://github.com/gleam-dream/fabric/blob/main/integrations/fabric_sandbox/README.md)
->   gives an agent a workspace of files and a `lua` tool over it; it also installs
->   from a Git subdirectory.
-> - Depend on `fabric >= 0.8.0 and < 0.9.0`.
+>   gives an agent a workspace of files and a `lua` tool over it, and sub-agents a copy of their parent's files; its first release is `fabric_sandbox-v0.1.0`, which also installs from a Git subdirectory.
+> - Depend on `fabric >= 0.9.0 and < 0.10.0`.
 
 [![CI](https://github.com/gleam-dream/fabric/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/gleam-dream/fabric/actions/workflows/ci.yml)
 [![fabric on Hex](https://img.shields.io/hexpm/v/fabric?label=Hex%3A%20fabric)](https://hex.pm/packages/fabric)
@@ -51,14 +50,16 @@ gleam add fabric
 ```
 
 Commit `gleam.toml` and `manifest.toml` to retain the resolved versions.
-The examples below are for Fabric 0.8. The
+The examples below are for Fabric 0.9. The
 [migration guide](https://github.com/gleam-dream/fabric/blob/main/docs/MIGRATION.md)
 lists every change from 0.7, from 0.6 and from 0.5. In Fabric 0.5 the function
 `agent.build` is named `agent.build_with`.
 The optional [PostgreSQL adapter](https://github.com/gleam-dream/fabric/blob/main/integrations/fabric_postgres/README.md)
-installs from a Git subdirectory; its release `fabric_postgres-v0.7.0`
-requires fabric `>= 0.8.0 and < 0.9.0`, and `fabric_postgres-v0.6.0` remains
-the adapter for Fabric 0.7.
+installs from a Git subdirectory; its release `fabric_postgres-v0.8.0`
+requires fabric `>= 0.9.0 and < 0.10.0`, and `fabric_postgres-v0.7.0` remains
+the adapter for Fabric 0.8. The optional
+[sandbox](https://github.com/gleam-dream/fabric/blob/main/integrations/fabric_sandbox/README.md)
+installs the same way from its release `fabric_sandbox-v0.1.0`.
 
 ## Start with an agent
 

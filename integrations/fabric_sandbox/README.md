@@ -10,15 +10,16 @@ each call is bounded in output, time and memory.
 
 ## Installation
 
-Add Fabric from Hex and the sandbox from its Git subdirectory, pinned to a commit:
+Add Fabric from Hex and the sandbox from its Git subdirectory, pinned to its release tag:
 
 ```toml
 [dependencies]
-fabric = ">= 0.8.0 and < 0.9.0"
-fabric_sandbox = { git = "https://github.com/gleam-dream/fabric.git", ref = "<commit>", path = "integrations/fabric_sandbox" }
+fabric = ">= 0.9.0 and < 0.10.0"
+fabric_sandbox = { git = "https://github.com/gleam-dream/fabric.git", ref = "fabric_sandbox-v0.1.0", path = "integrations/fabric_sandbox" }
 ```
 
 Commit `gleam.toml` and `manifest.toml` to retain the resolved versions and Git commit.
+Release `fabric_sandbox-v0.1.0` is the first and requires `fabric >= 0.9.0 and < 0.10.0`.
 The package targets Erlang, requires Gleam 1.18 or later and Luerl 1.5.
 
 ## Setup
