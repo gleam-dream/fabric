@@ -117,9 +117,8 @@ live runs below are explicit commands.
 
   The task's application tools are reads (`tool.read`). In `full`, `compact`
   and `view` only the model calls them (`tool.Direct`), so `view`, `code` and
-  `code_only` compare who calls a read. The gate replays a recorded `view` run and
-  a recorded `code_only` run of each task; a `code_only` replay test passes
-  with a note that its cassette is not recorded yet until it is.
+  `code_only` compare who calls a read. The gate replays a recorded `view`, `code` and
+  `code_only` run of each task, and fails when a cassette is missing.
 
 - Sizes are estimated as the view estimates them, a quarter of a token per
   byte, system prompt and tool declarations included. Token totals are the
@@ -152,8 +151,8 @@ under `bench/results/`.
 set -a; . ~/.env; set +a
 # the comparison: four tasks, five arms, three rounds on Gemini
 nix develop -c dev/bench-live --rounds 3 --gap-ms 4000
-# re-record the cassettes the replay tests use: one view and one code_only
-# run per task
+# re-record the cassettes the replay tests use: one view, one code and one
+# code_only run per task
 nix develop -c dev/bench-live --record --gap-ms 4000
 # or only some arms, among view, code and code_only
 nix develop -c dev/bench-live --record --arms code_only --gap-ms 4000

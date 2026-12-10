@@ -22,7 +22,7 @@
 #   --record       record one run per task and arm into bench/test/cassettes,
 #                  the cassettes the replay tests use: <task>.json for the
 #                  view arm, <task>-<arm>.json for a code arm. Its arms are
-#                  view,code_only unless --arms names others among view,
+#                  view,code,code_only unless --arms names others among view,
 #                  code and code_only. A run whose answer fails its task's
 #                  check leaves that cassette as it was
 set -euo pipefail
@@ -55,7 +55,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 if [ -n "$record" ]; then
-  if [ -z "$arms_given" ]; then arms=view,code_only; fi
+  if [ -z "$arms_given" ]; then arms=view,code,code_only; fi
   rounds=1
 fi
 if [ -z "$out" ]; then
