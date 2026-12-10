@@ -116,7 +116,8 @@ fn read_policy(_context: Nil, action: policy.Action) {
     "balance", True -> Ok(policy.Deny("secret accounts are closed"))
     _, _ ->
       case
-        action.name == "balance" && string.contains(action.arguments_json, "big")
+        action.name == "balance"
+        && string.contains(action.arguments_json, "big")
       {
         True -> Ok(policy.RequireApproval(run.Requirement("big", 1)))
         False -> Ok(policy.Allow)

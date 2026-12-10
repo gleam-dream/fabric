@@ -19,16 +19,19 @@
 #   --window TOKENS                      (24000)
 #   --gap-ms MS    least time between model calls, for rate limits (0)
 #   --out FILE     results, JSON Lines (bench/results/<date>-<model>.jsonl)
-#   --record       record one view run per task into bench/test/cassettes,
-#                  the cassettes the replay tests use; a run whose answer
-#                  fails its task's check leaves that task's cassette as it
-#                  was
+#   --record       record one run per task and arm into bench/test/cassettes,
+#                  the cassettes the replay tests use: <task>.json for the
+#                  view arm, <task>-<arm>.json for a code arm. Its arms are
+#                  view,code_only unless --arms names others among view,
+#                  code and code_only. A run whose answer fails its task's
+#                  check leaves that cassette as it was
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 provider=google
 model=
 tasks=lookup,ledger,logs,sales
 arms=full,compact,view,code,code_only
+arms_given=
 rounds=1
 window=24000
 gap_ms=0
@@ -39,7 +42,7 @@ while [ $# -gt 0 ]; do
   --provider) provider="$2" && shift 2 ;;
   --model) model="$2" && shift 2 ;;
   --tasks) tasks="$2" && shift 2 ;;
-  --arms) arms="$2" && shift 2 ;;
+  --arms) arms="$2" && arms_given=1 && shift 2 ;;
   --rounds) rounds="$2" && shift 2 ;;
   --window) window="$2" && shift 2 ;;
   --gap-ms) gap_ms="$2" && shift 2 ;;
@@ -52,7 +55,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 if [ -n "$record" ]; then
-  arms=view
+  if [ -z "$arms_given" ]; then arms=view,code_only; fi
   rounds=1
 fi
 if [ -z "$out" ]; then

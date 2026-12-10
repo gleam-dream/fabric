@@ -55,6 +55,15 @@ pub fn name(arm: Arm) -> String {
   }
 }
 
+/// The file name of the recorded run of `task` in `arm`: `<task>.json`
+/// for the view arm, `<task>-<arm>.json` for any other.
+pub fn cassette(task: String, arm: Arm) -> String {
+  case arm {
+    View -> task <> ".json"
+    _ -> task <> "-" <> name(arm) <> ".json"
+  }
+}
+
 /// Who calls the task's reads in `arm`.
 pub fn callers(arm: Arm) -> tool.Callers {
   case arm {

@@ -3,11 +3,13 @@ import fabric_bench/provider
 import fabric_bench/runner
 import fabric_bench/scripted
 import fabric_bench/task
+import gleam/io
 import gleam/list
 import gleam/string
 import gleeunit
 import http_gun
 import http_gun/testing as http_testing
+import simplifile
 
 pub fn main() -> Nil {
   gleeunit.main()
@@ -94,14 +96,15 @@ pub fn a_wrong_answer_fails_each_check_test() {
   })
 }
 
-// --- recorded live view runs, replayed offline --------------------------------
-//
-// The code arms have no recording yet: recording them takes live runs
-// (`dev/bench-live --arms code,code_only`), which no gate makes.
+// --- recorded live runs, replayed offline ---------------------------------------
 
 fn replayed(name: String) -> Nil {
+  replayed_in(name, View, "test/cassettes/" <> arm.cassette(name, View))
+}
+
+fn replayed_in(name: String, arm: Arm, path: String) -> Nil {
   let assert Ok(task) = task.named(name)
-  let assert Ok(client) = provider.replay("test/cassettes/" <> name <> ".json")
+  let assert Ok(client) = provider.replay(path)
   let model =
     provider.model(
       client,
@@ -109,7 +112,7 @@ fn replayed(name: String) -> Nil {
       provider.replay_key,
       provider.recorded_model,
     )
-  let row = runner.run(task, View, model, settings(provider.recorded_model))
+  let row = runner.run(task, arm, model, settings(provider.recorded_model))
   // Every request matched the recording, in order, and none is left over:
   // a change to what Fabric sends fails here until the run is recorded again.
   let assert Ok(verdict) = http_testing.verify(client)
@@ -132,4 +135,36 @@ pub fn the_recorded_logs_replay_test() {
 
 pub fn the_recorded_sales_replay_test() {
   replayed("sales")
+}
+
+// The code_only cassettes are recorded live (`dev/bench-live --record`).
+// Until one is, its test says so and passes; once it is, the test replays it.
+
+fn replayed_if_recorded(name: String, arm: Arm) -> Nil {
+  let path = "test/cassettes/" <> arm.cassette(name, arm)
+  case simplifile.is_file(path) {
+    Ok(True) -> replayed_in(name, arm, path)
+    _ ->
+      io.println(
+        "\nskipped: "
+        <> path
+        <> " is not recorded yet (dev/bench-live --record)",
+      )
+  }
+}
+
+pub fn the_recorded_lookup_replays_in_code_only_test() {
+  replayed_if_recorded("lookup", CodeOnly)
+}
+
+pub fn the_recorded_ledger_replays_in_code_only_test() {
+  replayed_if_recorded("ledger", CodeOnly)
+}
+
+pub fn the_recorded_logs_replay_in_code_only_test() {
+  replayed_if_recorded("logs", CodeOnly)
+}
+
+pub fn the_recorded_sales_replay_in_code_only_test() {
+  replayed_if_recorded("sales", CodeOnly)
 }
