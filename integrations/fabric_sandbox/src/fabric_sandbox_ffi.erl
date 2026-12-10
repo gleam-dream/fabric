@@ -1,6 +1,7 @@
 %% Runs one Lua chunk with Luerl in its own process. The only reach outside
 %% the Lua state is the `fs` table, whose functions call the Gleam workspace
-%% operations given in `Files`, and `print`, which this module captures.
+%% operations given in `Files`, the `tools` table, whose functions call the
+%% run's reads through `Files` too, and `print`, which this module captures.
 %% Everything else (bounds, paths, limits, the result text) is Gleam's.
 -module(fabric_sandbox_ffi).
 -export([evaluate/6, lossy_text/1]).
@@ -9,10 +10,15 @@
 
 -define(WORKSPACE, fabric_sandbox_workspace).
 -define(OUTPUT, fabric_sandbox_output).
+-define(TREES, fabric_sandbox_trees).
 
 %% evaluate(Code, Workspace, Files, Prelude, TimeoutMs, {HeapBytes, OutputCap})
 %%   -> {finished, Workspace, Output, OutputBytes, none | {some, Message}}
 %%    | timed_out | heap_exceeded | {failed, Reason}
+%%
+%% TimeoutMs bounds the time the code runs: the clock stops while the code
+%% waits for the run's reads (`tools`), which tell the caller `waiting` and
+%% `running` around the wait.
 evaluate(Code, Workspace, Files, Prelude, TimeoutMs, {HeapBytes, OutputCap}) ->
     Parent = self(),
     Ref = make_ref(),
@@ -22,23 +28,55 @@ evaluate(Code, Workspace, Files, Prelude, TimeoutMs, {HeapBytes, OutputCap}) ->
     {Pid, Monitor} = spawn_opt(
         fun() ->
             watch(Parent),
-            Parent ! {Ref, run(Code, Workspace, Files, Prelude, OutputCap)}
+            Parent ! {Ref, {result, run(Code, Workspace, Files, Prelude, OutputCap, {Parent, Ref})}}
         end,
         [monitor, {max_heap_size, Heap}]),
+    running(Pid, Monitor, Ref, TimeoutMs).
+
+%% The code runs, with Left ms of its time left.
+running(Pid, Monitor, Ref, Left) ->
+    Since = erlang:monotonic_time(millisecond),
     receive
-        {Ref, Result} ->
+        {Ref, {result, Result}} ->
             erlang:demonitor(Monitor, [flush]),
             Result;
-        {'DOWN', Monitor, process, Pid, killed} ->
-            heap_exceeded;
+        {Ref, waiting} ->
+            case Left - (erlang:monotonic_time(millisecond) - Since) of
+                Rest when Rest > 0 -> waiting(Pid, Monitor, Ref, Rest);
+                _ -> time_out(Pid, Monitor, Ref)
+            end;
+        {Ref, running} ->
+            running(Pid, Monitor, Ref, Left - (erlang:monotonic_time(millisecond) - Since));
         {'DOWN', Monitor, process, Pid, Reason} ->
-            {failed, describe(Reason)}
-    after TimeoutMs ->
-        exit(Pid, kill),
-        erlang:demonitor(Monitor, [flush]),
-        receive {Ref, _} -> ok after 0 -> ok end,
-        timed_out
+            down(Reason)
+    after max(0, Left) ->
+        time_out(Pid, Monitor, Ref)
     end.
+
+%% The code waits for the run's reads: its clock is stopped. Fabric's own
+%% tool timeout still bounds the whole call.
+waiting(Pid, Monitor, Ref, Left) ->
+    receive
+        {Ref, running} -> running(Pid, Monitor, Ref, Left);
+        {Ref, {result, Result}} ->
+            erlang:demonitor(Monitor, [flush]),
+            Result;
+        {'DOWN', Monitor, process, Pid, Reason} -> down(Reason)
+    end.
+
+down(killed) -> heap_exceeded;
+down(Reason) -> {failed, describe(Reason)}.
+
+time_out(Pid, Monitor, Ref) ->
+    exit(Pid, kill),
+    erlang:demonitor(Monitor, [flush]),
+    receive {Ref, {result, _}} -> ok after 0 -> ok end,
+    timed_out.
+
+%% Runs Wait, a wait for the run's reads, with the caller's clock stopped.
+paused({Parent, Ref}, Wait) ->
+    Parent ! {Ref, waiting},
+    try Wait() after Parent ! {Ref, running} end.
 
 %% The caller's receive enforces the time bound only while the caller lives.
 %% Fabric kills a tool's task on cancellation or on its own tool timeout, so
@@ -57,12 +95,12 @@ watch(Caller) ->
         end
     end).
 
-run(Code, Workspace, Files, Prelude, OutputCap) ->
+run(Code, Workspace, Files, Prelude, OutputCap, Clock) ->
     put(?WORKSPACE, Workspace),
     put(?OUTPUT, {[], 0, OutputCap}),
     try
         St0 = luerl_sandbox:init(),
-        St1 = bind(St0, Files),
+        St1 = bind(St0, Files, Clock),
         {ok, _, St2} = luerl:do(Prelude, St1),
         Error = case luerl:do(Code, St2) of
             {ok, Returned, St3} ->
@@ -79,7 +117,30 @@ run(Code, Workspace, Files, Prelude, OutputCap) ->
         Class:Reason -> {failed, describe({Class, Reason})}
     end.
 
-bind(St0, {files, Read, Write, Delete, List, Exists, TreeRead, TreeList}) ->
+bind(St0, {files, Read, Write, Delete, List, Exists, Tree, TreeRead, TreeList, Names, Call0}, Clock) ->
+    Call = fun(Calls) -> paused(Clock, fun() -> Call0(Calls) end) end,
+    Cached = fun(T) -> tree(Tree, T) end,
+    bind_tools(bind_files(St0, {Read, Write, Delete, List, Exists,
+                                fun(T, P) -> with_tree(Cached(T), fun(W) -> TreeRead(W, P) end) end,
+                                fun(T, P) -> with_tree(Cached(T), fun(W) -> {ok, TreeList(W, P)} end) end}),
+               Names, Call).
+
+%% Another tree, fetched once per evaluation.
+tree(Tree, T) ->
+    Trees = case get(?TREES) of undefined -> #{}; Found -> Found end,
+    case Trees of
+        #{T := W} -> {ok, W};
+        _ ->
+            case Tree(T) of
+                {ok, W} -> put(?TREES, Trees#{T => W}), {ok, W};
+                Error -> Error
+            end
+    end.
+
+with_tree({ok, W}, Then) -> Then(W);
+with_tree(Error, _) -> Error.
+
+bind_files(St0, {Read, Write, Delete, List, Exists, TreeRead, TreeList}) ->
     Print = fun(Args, St) -> {Line, St1} = line(Args, St), emit([Line, $\n]), {[], St1} end,
     Functions = [
         {<<"read">>, fun([P | _], St) when is_binary(P) ->
@@ -127,6 +188,201 @@ bind(St0, {files, Read, Write, Delete, List, Exists, TreeRead, TreeList}) ->
                         {ok, Next} = luerl:set_table_keys_dec([<<"fs">>, Name], Fun, St),
                         Next
                 end, St3, Functions).
+
+%% The `tools` table: one function per read code may call, `tools.all` for
+%% a batch, and `tools.null`, the one value JSON null reads as. `Call` takes
+%% a list of {Name, ArgumentsJson} and returns, in order, {ok, OutputJson}
+%% or {error, Message}. A value that cannot go to or come from JSON raises
+%% a Lua error that names the read.
+bind_tools(St0, Names, Call) ->
+    {Null, St1} = luerl:encode({userdata, json_null}, St0),
+    {Tools, St2} = luerl:encode([], St1),
+    {ok, St3} = luerl:set_table_keys([<<"tools">>], Tools, St2),
+    {ok, St4} = luerl:set_table_keys([<<"tools">>, <<"null">>], Null, St3),
+    One = fun(Name) ->
+                  fun(Args, St) ->
+                          Arguments = case Args of [] -> nil; [A | _] -> A end,
+                          case decode(Name, Arguments, St) of
+                              {ok, Decoded} ->
+                                  [Result] = calls_decoded([{Name, Decoded}], Call),
+                                  answer(Result, Null, St);
+                              {error, Message} -> raise(Message, St)
+                          end
+                  end
+          end,
+    All = fun([Batch | _], St) ->
+                  case decode(<<"tools.all">>, Batch, St) of
+                      {ok, Items} when is_list(Items) ->
+                          case sequence(Items) of
+                              {ok, Values} ->
+                                  Results = calls_decoded([item(V) || V <- Values], Call),
+                                  answers(Results, Null, St, []);
+                              error ->
+                                  raise(<<"tools.all expects a sequence {{name, args}, ...} with no gaps">>, St)
+                          end;
+                      {ok, _} -> raise(<<"tools.all expects a list of {name, arguments}">>, St);
+                      {error, Message} -> raise(Message, St)
+                  end;
+             (_, St) -> raise(<<"tools.all expects a list of {name, arguments}">>, St)
+          end,
+    St5 = lists:foldl(fun(Name, St) ->
+                              {Fun, StF} = luerl:encode(One(Name), St),
+                              {ok, Next} = luerl:set_table_keys([<<"tools">>, Name], Fun, StF),
+                              Next
+                      end, St4, Names),
+    {AllFun, St6} = luerl:encode(All, St5),
+    {ok, St7} = luerl:set_table_keys([<<"tools">>, <<"all">>], AllFun, St6),
+    St7.
+
+%% A Lua value as an Erlang term; a table that holds itself has none.
+decode(Name, Value, St) ->
+    try {ok, luerl:decode(Value, St)}
+    catch error:_ ->
+        {error, <<(label(Name))/binary, ": the arguments are not JSON: a table that holds itself">>}
+    end.
+
+label(Name) when is_binary(Name) -> Name;
+label(_) -> <<"a tool call">>.
+
+%% The values of a decoded table whose keys are exactly 1..n, in order.
+sequence(Items) ->
+    Keys = [index(K) || {K, _} <- Items],
+    case lists:sort(Keys) == lists:seq(1, length(Items)) of
+        true ->
+            Sorted = lists:sort(fun({A, _}, {B, _}) -> index(A) =< index(B) end, Items),
+            {ok, [V || {_, V} <- Sorted]};
+        false -> error
+    end.
+
+%% One {name, arguments} item of a `tools.all` batch, decoded.
+item(Item) when is_list(Item) ->
+    Name = proplists:get_value(1, Item, proplists:get_value(1.0, Item)),
+    Args = proplists:get_value(2, Item, proplists:get_value(2.0, Item, nil)),
+    {Name, Args};
+item(_) -> {invalid, nil}.
+
+%% Each {Name, DecodedArguments} as JSON, then one call of the run for all
+%% of them, with the code's clock stopped while it waits; an item whose
+%% arguments are not JSON fails without a call. Each result is
+%% {Name, Result}.
+calls_decoded(Pairs, Call) ->
+    Encoded = [encode_item(Name, Args) || {Name, Args} <- Pairs],
+    Valid = [{N, J} || {ok, N, J} <- Encoded],
+    Results = case Valid of [] -> []; _ -> Call(Valid) end,
+    merge(Encoded, Results).
+
+merge([], _) -> [];
+merge([{ok, Name, _} | Rest], [Result | Results]) -> [{Name, Result} | merge(Rest, Results)];
+merge([{error, Message} | Rest], Results) -> [{invalid, {error, Message}} | merge(Rest, Results)].
+
+encode_item(Name, nil) when is_binary(Name) -> {ok, Name, <<"{}">>};
+encode_item(Name, Args) when is_binary(Name) ->
+    try {ok, Name, iolist_to_binary(json:encode(to_json(Args)))}
+    catch
+        throw:{not_json, Why} ->
+            {error, <<Name/binary, ": the arguments are not JSON: ", Why/binary>>};
+        error:_ ->
+            {error, <<Name/binary, ": the arguments are not JSON: a string that is not UTF-8 text">>}
+    end;
+encode_item(_, _) -> {error, <<"a tool call names no tool">>}.
+
+answers([], _, St, Acc) ->
+    {Table, St1} = alloc_list(lists:reverse(Acc), St),
+    {[Table], St1};
+answers([Result | Rest], Null, St, Acc) ->
+    case answer(Result, Null, St) of
+        {[Value], St1} -> answers(Rest, Null, St1, [Value | Acc])
+    end.
+
+answer({Name, {ok, Json}}, Null, St) ->
+    case from_json(Json) of
+        {ok, Term} ->
+            {Value, St1} = to_lua(Term, Null, St),
+            {[Value], St1};
+        error ->
+            raise(<<(label(Name))/binary, ": the result is not JSON that Lua can hold">>, St)
+    end;
+answer({_, {error, Message}}, _, St) -> raise(Message, St).
+
+%% JSON text as a term. An integer beyond 64 bits reads as a float, as Lua
+%% reads such a numeral; a number beyond any float has no term.
+from_json(Json) ->
+    Integer = fun(Digits) ->
+                      I = binary_to_integer(Digits),
+                      case I >= -16#8000000000000000 andalso I =< 16#7FFFFFFFFFFFFFFF of
+                          true -> I;
+                          false -> float(I)
+                      end
+              end,
+    try
+        {Term, ok, <<>>} = json:decode(Json, ok, #{integer => Integer}),
+        {ok, Term}
+    catch _:_ -> error
+    end.
+
+%% A decoded Lua value as a JSON term: a table with keys 1..n is an array,
+%% an empty table an object `{}`, a table with string keys an object, nil
+%% and tools.null are null. A table with only number keys that are not
+%% 1..n (an array with gaps), or one key twice as a number and a string,
+%% is refused.
+to_json(nil) -> null;
+to_json({userdata, json_null}) -> null;
+to_json(true) -> true;
+to_json(false) -> false;
+to_json(B) when is_binary(B) -> B;
+to_json(N) when is_integer(N) -> N;
+to_json(F) when is_float(F) ->
+    case F == F andalso abs(F) =< 1.7976931348623157e308 of
+        true -> F;
+        false -> throw({not_json, <<"a number that is not finite">>})
+    end;
+to_json([]) -> #{};
+to_json(Table) when is_list(Table) ->
+    case sequence(Table) of
+        {ok, Values} -> [to_json(V) || V <- Values];
+        error ->
+            case lists:all(fun({K, _}) -> is_number(K) end, Table) of
+                true -> throw({not_json, <<"a table with number keys that are not 1..n, an array with gaps">>});
+                false -> object(Table)
+            end
+    end;
+to_json(_) -> throw({not_json, <<"a function or other value JSON cannot hold">>}).
+
+object(Table) ->
+    Entries = [{key(K), to_json(V)} || {K, V} <- Table],
+    Map = maps:from_list(Entries),
+    case map_size(Map) == length(Entries) of
+        true -> Map;
+        false -> throw({not_json, <<"a table with one key both as a number and as a string">>})
+    end.
+
+index(K) when is_integer(K) -> K;
+index(K) when is_float(K), K == trunc(K) -> trunc(K);
+index(_) -> 0.
+
+key(K) when is_binary(K) -> K;
+key(K) when is_integer(K) -> integer_to_binary(K);
+key(K) when is_float(K), K == trunc(K) -> integer_to_binary(trunc(K));
+key(K) when is_float(K) -> float_to_binary(K, [short]);
+key(_) -> throw({not_json, <<"a table key that is not a string or a number">>}).
+
+%% A JSON term as a Lua value: an object a table, an array a sequence from
+%% 1, null the one `tools.null`.
+to_lua(null, Null, St) -> {Null, St};
+to_lua(B, _, St) when is_binary(B); is_number(B); is_boolean(B) -> {B, St};
+to_lua(Map, Null, St) when is_map(Map) ->
+    {Entries, St1} = lists:mapfoldl(fun({K, V}, S) ->
+                                            {LV, S1} = to_lua(V, Null, S),
+                                            {{K, LV}, S1}
+                                    end, St, maps:to_list(Map)),
+    luerl_heap:alloc_table(Entries, St1);
+to_lua(List, Null, St) when is_list(List) ->
+    {Values, St1} = lists:mapfoldl(fun(V, S) -> to_lua(V, Null, S) end, St, List),
+    alloc_list(Values, St1).
+
+alloc_list(Values, St) ->
+    {Entries, _} = lists:mapfoldl(fun(V, I) -> {{I, V}, I + 1} end, 1, Values),
+    luerl_heap:alloc_table(Entries, St).
 
 update({ok, Workspace}, St) -> put(?WORKSPACE, Workspace), {[true], St};
 update({error, Message}, St) -> raise(Message, St).

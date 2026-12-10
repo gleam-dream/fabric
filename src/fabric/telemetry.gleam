@@ -128,6 +128,12 @@
 //// emits both once. Its record names that read
 //// (`run.ActionRecord.recalled_from`).
 ////
+//// A read called from a tool body (`tool.call_reads`) is an action of its
+//// own, nested under its caller: when its body runs, it emits
+//// `tool_dispatched` and `tool_settled` as a model's call does, with an
+//// action id that extends its caller's (`c1/1`, `c1/2`, ...), between the
+//// caller's own two events.
+////
 //// A late settlement (`tool.bind_settling`) of a stopped action is
 //// observed as that action's `tool_settled`; one that resolves an
 //// uncertain effect emits nothing, like a reconciliation. A settlement the

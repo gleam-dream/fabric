@@ -11,7 +11,9 @@
 //// - `BENCH_ROUNDS` (1), `BENCH_WINDOW` (24000), `BENCH_GAP_MS` (0).
 //// - `BENCH_OUT`: the JSON Lines file rows are appended to.
 //// - `BENCH_RECORD`: a directory; each run records its exchanges to
-////   `<task>.json` there. Recording takes one round of the view arm.
+////   `<task>.json` there for the view arm and `<task>-<arm>.json` for a
+////   code arm (`cassette`). Recording takes one round of the view and code
+////   arms only.
 
 import envoy
 import fabric_bench/arm.{type Arm}
@@ -74,8 +76,12 @@ fn start() -> Result(Nil, String) {
   let out = setting("BENCH_OUT", "bench-results.jsonl")
   let record = envoy.get("BENCH_RECORD")
   use <- guard(
-    result.is_ok(record) && { arms != [arm.View] || rounds != 1 },
-    "BENCH_RECORD records one round of the view arm: set BENCH_ARMS=view and BENCH_ROUNDS=1",
+    result.is_ok(record)
+      && {
+      rounds != 1
+      || list.any(arms, fn(arm) { arm == arm.Full || arm == arm.Compact })
+    },
+    "BENCH_RECORD records one round of the view and code arms: set BENCH_ARMS to some of view,code,code_only and BENCH_ROUNDS=1",
   )
   use source <- result.try(source(setting("BENCH_PROVIDER", "scripted")))
   list.try_each(tasks, fn(task) {
@@ -188,7 +194,7 @@ fn recorded(
     // when the run's answer passes the task's check: a replay test needs a
     // run that succeeded.
     Live(provider:, key:, model:) -> {
-      let path = directory <> "/" <> task.name <> ".json"
+      let path = directory <> "/" <> arm.cassette(task.name, arm)
       let fresh = path <> ".recording"
       use recording <- result.try(provider.record(fresh))
       let row =

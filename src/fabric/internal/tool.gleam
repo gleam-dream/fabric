@@ -76,6 +76,30 @@ pub opaque type Tool(context, call, refusal) {
     /// them, decoded with the input codec and encoded again; `Error` when
     /// they do not decode.
     recall: Option(fn(String) -> Result(String, Nil)),
+    /// The schema of the tool's output, as its output codec gives it.
+    output_schema: Result(codec.Schema, codec.SchemaError),
+    /// Whether the model may call the tool (it is declared), and whether
+    /// a tool body may (`fabric/tool.callable_from`); only a read may be
+    /// called from a body.
+    direct: Bool,
+    from_code: Bool,
+    /// Renders the tool's description from the reads its run's tool bodies
+    /// may call (`fabric/tool.describing_reads`).
+    describe: Option(fn(List(CodeRead)) -> String),
+    /// Names the code this tool runs keeps for itself beside the reads it
+    /// may call (`fabric/tool.reserving_read_names`).
+    reserved: List(String),
+  )
+}
+
+/// A read a tool body may call (`fabric/tool.call_reads`): its name, its
+/// description and the schemas of its input and output.
+pub type CodeRead {
+  CodeRead(
+    name: String,
+    description: String,
+    input: codec.Schema,
+    output: codec.Schema,
   )
 }
 
@@ -98,7 +122,7 @@ pub fn handler(
   invoke: fn(context, call, String, Late(refusal)) -> Outcome,
   settles_within: Option(Duration),
 ) -> Tool(context, call, refusal) {
-  let Definition(name:, description:, input:, ..) = definition
+  let Definition(name:, description:, input:, output:) = definition
   Tool(
     name:,
     description:,
@@ -110,6 +134,11 @@ pub fn handler(
     timeout: None,
     replay: None,
     recall: None,
+    output_schema: codec.schema(output),
+    direct: True,
+    from_code: True,
+    describe: None,
+    reserved: [],
   )
 }
 
@@ -134,6 +163,11 @@ pub fn delegation(
     timeout: None,
     replay: None,
     recall: None,
+    output_schema: codec.schema(output),
+    direct: True,
+    from_code: True,
+    describe: None,
+    reserved: [],
     invoke: fn(_, _, _, _) {
       invocation.ArgumentsRejected(
         "a delegation starts a run; it is not invoked",
@@ -239,6 +273,73 @@ pub fn with_replay(
 
 pub fn replay(tool: Tool(context, call, refusal)) -> Option(Int) {
   tool.replay
+}
+
+/// Sets who may call `tool`: the model (`direct`), tool bodies
+/// (`from_code`), or both.
+pub fn with_callers(
+  tool: Tool(context, call, refusal),
+  direct: Bool,
+  from_code: Bool,
+) -> Tool(context, call, refusal) {
+  Tool(..tool, direct:, from_code:)
+}
+
+pub fn direct(tool: Tool(context, call, refusal)) -> Bool {
+  tool.direct
+}
+
+/// Whether a tool body may call `tool`: a read that allows it.
+pub fn callable_from_code(tool: Tool(context, call, refusal)) -> Bool {
+  tool.from_code && tool.recall != None
+}
+
+/// Whether `tool` is a read (`fabric/tool.read`).
+pub fn is_read(tool: Tool(context, call, refusal)) -> Bool {
+  tool.recall != None
+}
+
+/// Whether `tool` may be called only from a tool body.
+pub fn code_only(tool: Tool(context, call, refusal)) -> Bool {
+  !tool.direct && tool.from_code
+}
+
+pub fn with_describe(
+  tool: Tool(context, call, refusal),
+  describe: fn(List(CodeRead)) -> String,
+) -> Tool(context, call, refusal) {
+  Tool(..tool, describe: Some(describe))
+}
+
+pub fn with_reserved(
+  tool: Tool(context, call, refusal),
+  names: List(String),
+) -> Tool(context, call, refusal) {
+  Tool(..tool, reserved: names)
+}
+
+pub fn reserved(tool: Tool(context, call, refusal)) -> List(String) {
+  tool.reserved
+}
+
+/// `tool`'s description, given the reads its run's tool bodies may call.
+pub fn described(
+  tool: Tool(context, call, refusal),
+  reads: List(CodeRead),
+) -> String {
+  case tool.describe {
+    Some(describe) -> describe(reads)
+    None -> tool.description
+  }
+}
+
+/// `tool` as a read a tool body may call, if it is one.
+pub fn code_read(tool: Tool(context, call, refusal)) -> Result(CodeRead, Nil) {
+  case callable_from_code(tool), tool.input_schema, tool.output_schema {
+    True, Ok(input), Ok(output) ->
+      Ok(CodeRead(tool.name, tool.description, input, output))
+    _, _, _ -> Error(Nil)
+  }
 }
 
 /// Declares `tool`, bound from a definition with `input` as its input

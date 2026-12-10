@@ -80,9 +80,13 @@ pub fn run(
     inner
     |> arm.paced(settings.gap_ms, process.sleep)
     |> arm.wrap(arm, settings.window, observe)
-  let tools = case task.files {
-    [] -> task.tools
-    files -> [sandbox_tool(id, files), ..task.tools]
+  let reads = list.map(task.tools, tool.callable_from(_, arm.callers(arm)))
+  let #(tools, release) = case task.files, arm.callers(arm) {
+    [], tool.Direct -> #(reads, fn() { Nil })
+    files, _ -> {
+      let #(lua, release) = sandbox_tool(id, files)
+      #([lua, ..reads], release)
+    }
   }
   let assert Ok(the_agent) =
     agent.build(fn() {
@@ -97,15 +101,15 @@ pub fn run(
         |> agent.with_max_turns(80)
         |> agent.with_tool_timeout(run.After(duration.seconds(30)))
         |> agent.with_model_timeout(run.After(duration.seconds(320)))
-      case arm {
-        arm.View ->
+      case arm.viewed(arm) {
+        True ->
           spec
           |> agent.with_view(settings.window)
           |> agent.with_status_line(fn(meter: view.Meter) {
             observe(meter.view_tokens)
             arm.status_line(meter)
           })
-        _ -> spec
+        False -> spec
       }
     })
   let runs = store.in_memory(process.new_name("bench_runs"))
@@ -124,6 +128,7 @@ pub fn run(
   let wall = timestamp.difference(started, timestamp.system_time())
   let assert Ok(snapshot) = fabric.snapshot(handle)
   let assert Ok(Nil) = store.stop(runs)
+  release()
   let #(outcome, answer) = case status {
     Ok(run.Finished(run.Completed(answer))) -> #("completed", answer)
     Ok(run.Finished(other)) -> #(run.describe_outcome(other), "")
@@ -166,11 +171,13 @@ pub fn run(
 
 /// The sandbox's `lua` tool over a workspace seeded with `files` for the
 /// run `id`: the seed is saved as the run's latest tree, at turn 0, which
-/// the first call restores.
+/// the first call restores. With it comes the function that stops the
+/// sandbox and its store once the run is over. Each run names them anew,
+/// so each leaves two atoms behind.
 fn sandbox_tool(
   id: run.RunId,
   files: List(#(String, String)),
-) -> tool.Tool(Nil) {
+) -> #(tool.Tool(Nil), fn() -> Nil) {
   let trees = process.new_name("bench_trees")
   let assert Ok(Nil) = persistence.start_in_memory(trees)
   let kept = persistence.in_memory(trees)
@@ -194,11 +201,27 @@ fn sandbox_tool(
       ),
       workspace.files(seeded),
     )
+  let name = process.new_name("bench_sandbox")
   let sandbox =
-    fabric_sandbox.new(process.new_name("bench_sandbox"))
+    fabric_sandbox.new(name)
     |> fabric_sandbox.with_persistence(kept)
   let assert Ok(Nil) = fabric_sandbox.start(sandbox)
-  fabric_sandbox.tool(sandbox)
+  #(fabric_sandbox.tool(sandbox), fn() {
+    stop_named(name)
+    stop_named(trees)
+  })
+}
+
+/// Stops the process registered under `name`, which the caller started
+/// linked.
+fn stop_named(name: process.Name(message)) -> Nil {
+  case process.named(name) {
+    Ok(pid) -> {
+      process.unlink(pid)
+      process.kill(pid)
+    }
+    Error(Nil) -> Nil
+  }
 }
 
 fn largest(sizes: Subject(Int), most: Int) -> Int {

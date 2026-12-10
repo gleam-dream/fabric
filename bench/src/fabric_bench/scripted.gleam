@@ -42,6 +42,22 @@ fn reply(request: model.Request) -> Result(Reply, model.ModelError) {
     _, _ -> request
   }
   let step = Step(request:, usage:, view: has(view.note_tool))
+  // The lua tool's description names the reads its code may call.
+  let code = fn(name) {
+    list.any(request.tools, fn(spec) {
+      spec.name == "lua" && string.contains(spec.description, "tools." <> name)
+    })
+  }
+  case code("get_orders"), code("get_ledger_page"), code("get_logs") {
+    True, _, _ -> in_code(step, lua_lookup)
+    _, True, _ -> in_code(step, lua_ledger())
+    _, _, True -> in_code(step, lua_logs)
+    _, _, _ -> by_hand(step, has)
+  }
+}
+
+fn by_hand(step: Step, has: fn(String) -> Bool) {
+  let usage = step.usage
   case has("get_orders"), has("get_ledger_page"), has("get_logs"), has("lua") {
     True, _, _, _ -> lookup(step)
     _, True, _, _ -> reader(step, ledger_reader())
@@ -128,6 +144,73 @@ fn sales(step: Step) {
     }
   }
 }
+
+// --- code: one lua call that calls the reads, then its output as the answer -------
+
+fn in_code(step: Step, source: String) {
+  case results(step.request.messages) {
+    [] ->
+      calls(step, "", [
+        model.tool_call(
+          id: turn_id(step, "l"),
+          name: "lua",
+          arguments_json: json.to_string(
+            json.object([#("source", json.string(source))]),
+          ),
+        ),
+      ])
+    found -> {
+      let lines =
+        list.last(found)
+        |> result.unwrap("")
+        |> plain
+        |> string.split("\n")
+        |> list.filter(fn(line) {
+          line != "" && !string.starts_with(line, "--")
+        })
+      Ok(FinalAnswer(string.join(lines, "\n"), step.usage))
+    }
+  }
+}
+
+const lua_lookup =
+  "local orders = tools.get_orders{customer = 'C-17'}
+local total = 0
+for cents in orders:gmatch('\"cents\":(%d+)') do total = total + math.tointeger(tonumber(cents)) end
+return string.format('%d.%02d', total // 100, total % 100)"
+
+fn lua_ledger() -> String {
+  "local calls = {}
+for page = 1, " <> int.to_string(task.ledger_pages) <> " do calls[#calls + 1] = {'get_ledger_page', {page = page}} end
+local found = {}
+for _, text in ipairs(tools.all(calls)) do
+  for id, requester, approver in text:gmatch('\"id\":\"(INV%-%d+)\",\"vendor\":\"[^\"]*\",\"requested_by\":\"([^\"]*)\",\"approved_by\":\"([^\"]*)\"') do
+    if requester == approver then found[#found + 1] = id end
+  end
+end
+return table.concat(found, ', ')"
+}
+
+const lua_logs =
+  "local calls, services = {}, {}
+for _, service in ipairs({'gateway', 'orders', 'billing'}) do
+  for hour = 1, 6 do
+    calls[#calls + 1] = {'get_logs', {service = service, hour = hour}}
+    services[#services + 1] = service
+  end
+end
+local seen = {}
+for i, text in ipairs(tools.all(calls)) do
+  for trace in text:gmatch('ERROR %a+ trace=(tr%-%w+)') do
+    seen[trace] = seen[trace] or {}
+    seen[trace][services[i]] = true
+  end
+end
+local out = {}
+for trace, found in pairs(seen) do
+  if found.gateway and found.orders and found.billing then out[#out + 1] = trace end
+end
+return table.concat(out, ', ')"
 
 // --- ledger and logs: read every page, keep findings, answer -----------------------
 

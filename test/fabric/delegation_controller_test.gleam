@@ -143,6 +143,7 @@ pub fn an_allowed_delegation_names_its_child_before_the_child_exists_test() {
     Some(support.id(child("a"))),
     0,
     None,
+    None,
   ))
   // Starting a child is work in flight; waiting on a started child is not.
   controller.needs_runner(state) |> should.be_true

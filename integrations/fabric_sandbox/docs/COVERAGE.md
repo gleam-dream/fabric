@@ -9,7 +9,7 @@
 | Part                                                                                                                                | Status       | Design owner or reason                                               |
 | ----------------------------------------------------------------------------------------------------------------------------------- | ------------ | -------------------------------------------------------------------- |
 | `src/fabric_sandbox/workspace.gleam`                                                                                                | captured     | [Workspace](design/design.typ#units)                                 |
-| `src/fabric_sandbox/lua.gleam`, `src/fabric_sandbox_ffi.erl`                                                                        | captured     | [Evaluator](design/design.typ#units)                                 |
+| `src/fabric_sandbox/lua.gleam`, `src/fabric_sandbox_ffi.erl`, `src/fabric_sandbox/internal/signature.gleam`                         | captured     | [Evaluator](design/design.typ#units)                                 |
 | `src/fabric_sandbox.gleam`, `src/fabric_sandbox/internal/ask.gleam`                                                                 | captured     | [Sandbox process and tool](design/design.typ#units)                  |
 | `src/fabric_sandbox/persistence.gleam`                                                                                              | captured     | [Tree persistence](design/design.typ#units)                          |
 | `test/fabric_sandbox` and its process probe `test/fabric_sandbox_test_ffi.erl`: workspace, Lua, sandbox, agent and README scenarios | captured     | [Verification and limits](design/design.typ#verification-and-limits) |

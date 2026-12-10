@@ -1,6 +1,7 @@
 import fabric_sandbox/lua
 import fabric_sandbox/workspace
 import gleam/erlang/process.{type Pid}
+import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
 import gleam/time/duration
@@ -421,12 +422,13 @@ pub fn string_gsub_past_the_cap_is_refused_test() {
        return #(('.'):rep(100):gsub('.', t))",
     )
     == "error: " <> refused
-  // A string that names the whole match many times.
+  // A string that names the whole match many times. The subject is kept
+  // small enough that counting its matches stays well within the heap.
   assert bounded_output(
-      "local s = string.rep('x', 100000)
+      "local s = string.rep('x', 60000)
        return #(s:gsub('.+', ('%0'):rep(100)))",
     )
-    == "error: string.gsub would build a string of up to 10100200 bytes; one string holds at most 5000000 bytes"
+    == "error: string.gsub would build a string of up to 6060200 bytes; one string holds at most 5000000 bytes"
   // Ordinary replacements still work, and pcall catches a refusal.
   assert bounded_output(
       "print((('a b c'):gsub('%w', function(w) return w:upper() end)))
@@ -545,4 +547,108 @@ pub fn without_reach_read_tree_raises_test() {
     output("fs.read_tree('known', 'b.txt')"),
     "error: no other tree is reachable here",
   )
+}
+
+pub fn one_evaluation_fetches_each_tree_once_test() {
+  let fetches = process.new_subject()
+  let other = workspace.restore(workspace.limits(), [#("b.txt", <<"2">>)])
+  let reach =
+    lua.reach()
+    |> lua.with_trees(fn(id) {
+      process.send(fetches, id)
+      Ok(other)
+    })
+  let assert lua.Finished(output:, error: None, ..) =
+    lua.evaluate_reaching(
+      workspace.new(workspace.limits()),
+      "print(fs.read_tree('t', 'b.txt'), fs.read_tree('t', 'b.txt'), #fs.list_tree('t'))",
+      lua.bounds(),
+      reach,
+    )
+  assert output == <<"2\t2\t1\n">>
+  assert process.receive(fetches, 0) == Ok("t")
+  assert process.receive(fetches, 0) == Error(Nil)
+}
+
+// the tools bridge -------------------------------------------------------------
+
+/// Runs `code` with one tool, `echo`, answered by `answer` from its
+/// arguments, under `bounds`.
+fn bridged(
+  code: String,
+  bounds: lua.Bounds,
+  answer: fn(String) -> Result(String, String),
+) -> String {
+  let reach =
+    lua.reach()
+    |> lua.with_tools(["echo"], fn(calls) {
+      list.map(calls, fn(call: #(String, String)) { answer(call.1) })
+    })
+  case
+    lua.evaluate_reaching(
+      workspace.new(workspace.limits()),
+      code,
+      bounds,
+      reach,
+    )
+  {
+    lua.Finished(output:, error: None, ..) -> lua.lossy_text(output)
+    lua.Finished(output:, error: Some(message), ..) ->
+      lua.lossy_text(output) <> "error: " <> message
+    other -> string.inspect(other)
+  }
+}
+
+fn echoed(code: String) -> String {
+  bridged(code, lua.bounds(), Ok)
+}
+
+pub fn arguments_that_are_not_json_raise_a_lua_error_test() {
+  let cyclic = echoed("local t = {} t.self = t print(pcall(tools.echo, t))")
+  assert string.starts_with(cyclic, "false\techo: the arguments are not JSON")
+  let bytes = echoed("print(pcall(tools.echo, {s = '\\255'}))")
+  assert string.starts_with(bytes, "false\techo: the arguments are not JSON")
+  let gaps = echoed("print(pcall(tools.echo, {[1] = 'a', [3] = 'c'}))")
+  assert string.contains(gaps, "an array with gaps")
+  let twice =
+    echoed("print(pcall(tools.echo, {[1] = 'a', ['1'] = 'b', x = 1}))")
+  assert string.contains(twice, "both as a number and as a string")
+  // A sequence is still an array, and string keys an object.
+  assert echoed("local v = tools.echo{1, 2} print(#v, v[2])") == "2\t2\n"
+}
+
+pub fn a_batch_with_gaps_raises_a_lua_error_test() {
+  let gaps =
+    echoed("print(pcall(tools.all, {[1] = {'echo', {}}, [3] = {'echo', {}}}))")
+  assert string.contains(gaps, "with no gaps")
+  assert echoed("print(#tools.all{{'echo', {a = 1}}, {'echo', {b = 2}}})")
+    == "2\n"
+}
+
+pub fn a_result_lua_cannot_hold_raises_a_lua_error_test() {
+  let huge =
+    bridged("print(pcall(tools.echo, {}))", lua.bounds(), fn(_) { Ok("1e400") })
+  assert string.starts_with(huge, "false\techo: the result is not JSON")
+  let broken =
+    bridged("print(pcall(tools.echo, {}))", lua.bounds(), fn(_) { Ok("{") })
+  assert string.starts_with(broken, "false\techo: the result is not JSON")
+  // An integer beyond 64 bits reads as a float, as Lua reads its numeral.
+  let big =
+    bridged("print(math.type(tools.echo{}))", lua.bounds(), fn(_) {
+      Ok("123456789012345678901234567890")
+    })
+  assert big == "float\n"
+}
+
+pub fn time_waiting_for_reads_is_not_counted_test() {
+  let bounds = lua.bounds() |> lua.with_timeout(duration.milliseconds(200))
+  let slow = fn(arguments) {
+    process.sleep(150)
+    Ok(arguments)
+  }
+  // Four reads of 150 ms each: 600 ms waiting, within a 200 ms limit.
+  assert bridged("for i = 1, 4 do tools.echo{} end print('done')", bounds, slow)
+    == "done\n"
+  // The code's own time is still bounded.
+  assert bridged("while true do end", bounds, slow) == "TimedOut"
 }

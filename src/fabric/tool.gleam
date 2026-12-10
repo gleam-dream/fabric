@@ -98,6 +98,7 @@
 //// the README and the design layer for composition and failure handling.
 
 import gleam/int
+import gleam/list
 import json/blueprint/value
 import llm_wire/tool as wire_tool
 
@@ -151,6 +152,8 @@ pub type Failure {
 /// above the parent from the stored records of the ancestors for each
 /// call, as far as they can be read (at most 64 links), so a recovered
 /// run's calls carry it too.
+///
+/// `reads` lets the body call its run's reads (`call_reads`).
 pub type Call {
   Call(
     run: run.RunId,
@@ -158,7 +161,48 @@ pub type Call {
     correlation: Correlation,
     ancestors: List(run.Parent),
     source: Option(run.RunId),
+    reads: Reads,
   )
+}
+
+/// Who may call a tool (`callable_from`): the model (`Direct`), code a tool
+/// body runs (`Code`), such as the Lua of `fabric_sandbox`, or both.
+pub type Callers {
+  Direct
+  Code
+  Both
+}
+
+/// A read a tool body may call: its name, description, and the schemas of
+/// its input and output. Read it by label.
+pub type CodeRead =
+  core.CodeRead
+
+/// What a tool body may call through its `Call` (`call_reads`).
+pub opaque type Reads {
+  Reads(
+    names: List(CodeRead),
+    call: fn(List(#(String, String))) -> List(Result(String, ReadError)),
+  )
+}
+
+/// Why a read called from a tool body has no result.
+pub type ReadError {
+  /// The run has no read named `name` that code may call.
+  NotCallable(name: String)
+  /// The arguments do not decode with the read's input codec.
+  InvalidArguments(detail: String)
+  /// The policy denied the call, required an approval (which code cannot
+  /// ask for), or handed it over; or the calling body is itself a read's,
+  /// which may call no read.
+  Refused(reason: String)
+  /// The read's own failure: its result content, as the model would see
+  /// it, `{"error": ...}`.
+  ReadFailed(content: String)
+  /// The call got no result: the run is stopping, the store cannot record
+  /// a call from code (a record version before 11), the body that calls
+  /// is not this run's running action, or the read's attempts ran out.
+  Unavailable(reason: String)
 }
 
 /// A tool bound to its handler, for an agent's tool list. Build one with
@@ -629,6 +673,114 @@ pub fn input(
 /// run's own limits bound it.
 pub fn with_timeout(tool: Tool(context), timeout: Timeout) -> Tool(context) {
   core.with_timeout(tool, timeout)
+}
+
+/// Sets who may call `tool`: the model (`Direct`), code a tool body runs
+/// (`Code`), or `Both`, the default. A tool that is not `Direct` is not
+/// declared to the model, and the model's call of it is refused as unknown.
+/// Only a read (`read`) is callable from code: one set to `Code` that is not
+/// a read is refused by `agent.build` (`agent.CodeOnlyToolNotRead`), and
+/// `Both` on a tool that is not a read means `Direct`.
+pub fn callable_from(tool: Tool(context), callers: Callers) -> Tool(context) {
+  case callers {
+    Direct -> core.with_callers(tool, True, False)
+    Code -> core.with_callers(tool, False, True)
+    Both -> core.with_callers(tool, True, True)
+  }
+}
+
+/// Renders `tool`'s description, as the model reads it, from the reads its
+/// run's tool bodies may call, in tool order: a tool that runs code (the
+/// `lua` tool of `fabric_sandbox`) tells the model what that code may call.
+pub fn describing_reads(
+  tool: Tool(context),
+  describe: fn(List(CodeRead)) -> String,
+) -> Tool(context) {
+  core.with_describe(tool, describe)
+}
+
+/// Keeps `names` for the code `tool` runs, beside the reads it may call:
+/// `agent.build` refuses a read callable from code with one of them
+/// (`agent.ReservedReadName`). The `lua` tool of `fabric_sandbox` keeps
+/// `all` and `null` (`tools.all`, `tools.null`).
+pub fn reserving_read_names(
+  tool: Tool(context),
+  names: List(String),
+) -> Tool(context) {
+  core.with_reserved(tool, names)
+}
+
+/// Calls reads of the run `call` belongs to, from the body answering
+/// `call`, and waits for every result, in order. Each item is a read's name
+/// and its arguments as JSON; a success is the read's output as JSON.
+///
+/// Each call is an action of the run, nested under the calling one
+/// (`run.ActionRecord.caller`), and is decided as a model's call is: the
+/// policy sees it, a refusal is `Refused` (an approval cannot be asked for
+/// from code), an earlier identical read that succeeded answers it without
+/// its body (`read`), and the calls run at once within the agent's
+/// concurrency (`agent.with_max_concurrency`), the calling body's slot
+/// lent to them while it waits. A result is bounded as any tool result
+/// (`agent.with_max_result_bytes`). A body whose run crashes runs again if
+/// its tool is replayable (`with_replay`): its repeated reads are answered
+/// from the record, and a read its lost runner left without a result is
+/// withdrawn and runs again.
+///
+/// The tool's timeout (`with_timeout`, `agent.with_tool_timeout`) counts
+/// from the body's start to its result, time spent waiting on these reads
+/// included. A bound the body keeps on its own work, such as the Lua time
+/// limit of `fabric_sandbox`, may leave that wait out.
+///
+/// The body of a read may call no read: each of its calls is `Refused`,
+/// since a call of the read itself would wait for the body that waits for
+/// it.
+///
+/// No bound limits how many reads one body calls. Each is an action of
+/// the run, stored with its record, and every later commit of the run
+/// encodes the record again with them, so a body that calls many reads
+/// makes every later step of its run slower and its record larger.
+pub fn call_reads(
+  call: Call,
+  calls: List(#(String, String)),
+) -> List(Result(String, ReadError)) {
+  case calls {
+    [] -> []
+    _ -> call.reads.call(calls)
+  }
+}
+
+/// `call_reads` with one read.
+pub fn call_read(
+  call: Call,
+  name: String,
+  arguments_json: String,
+) -> Result(String, ReadError) {
+  case call_reads(call, [#(name, arguments_json)]) {
+    [result] -> result
+    _ -> Error(Unavailable("the run answered no result"))
+  }
+}
+
+/// The reads a tool body answering `call` may call.
+pub fn callable_reads(call: Call) -> List(CodeRead) {
+  call.reads.names
+}
+
+/// No reads: a `Call` made outside a run, such as in a test of a handler.
+/// Every call of a read is `NotCallable`.
+pub fn no_reads() -> Reads {
+  Reads([], fn(calls) {
+    list.map(calls, fn(call) { Error(NotCallable(call.0)) })
+  })
+}
+
+/// The reads a run's runner offers a body. Internal to Fabric.
+@internal
+pub fn reads(
+  names: List(CodeRead),
+  call: fn(List(#(String, String))) -> List(Result(String, ReadError)),
+) -> Reads {
+  Reads(names, call)
 }
 
 /// Whether a tool name fits the model providers' shared grammar:

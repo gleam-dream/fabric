@@ -933,6 +933,7 @@ pub fn cancelling_a_record_a_lost_runner_left_stopping_ends_it_test() {
             None,
             0,
             None,
+            None,
           ),
         ],
         controller.CancelRequested,

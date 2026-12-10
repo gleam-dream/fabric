@@ -135,6 +135,7 @@ pub fn runtime(
                         correlation: state.correlation,
                         ancestors: [],
                         source: None,
+                        reads: tool.no_reads(),
                       ),
                       action.call.name,
                       action.call.arguments_json,

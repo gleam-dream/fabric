@@ -107,6 +107,18 @@ live runs below are explicit commands.
     The model takes no part.
   - `view`: Fabric's model-managed view (`agent.with_view`) with a status line
     of turn, view size and token totals.
+  - `code`: the view, with the sandbox's `lua` tool, whose code may call the
+    task's reads (`tool.call_reads`); the model may call them too
+    (`tool.Both`).
+  - `code_only`: the same, but only code calls the reads (`tool.Code`): they
+    are not declared to the model.
+
+  The task's application tools are reads (`tool.read`). In `full`, `compact`
+  and `view` only the model calls them (`tool.Direct`), so `view`, `code` and
+  `code_only` compare who calls a read. The gate replays a recorded `view` run and
+  a recorded `code_only` run of each task; a `code_only` replay test passes
+  with a note that its cassette is not recorded yet until it is.
+
 - Sizes are estimated as the view estimates them, a quarter of a token per
   byte, system prompt and tool declarations included. Token totals are the
   provider's reports. Each run is one row of JSON Lines: success, outcome,
@@ -123,14 +135,18 @@ under `bench/results/`.
 
 ```sh
 set -a; . ~/.env; set +a
-# the comparison: four tasks, three arms, three rounds on Gemini
+# the comparison: four tasks, five arms, three rounds on Gemini
 nix develop -c dev/bench-live --rounds 3 --gap-ms 4000
-# re-record the cassettes the replay tests use: one view run per task
+# re-record the cassettes the replay tests use: one view and one code_only
+# run per task
 nix develop -c dev/bench-live --record --gap-ms 4000
+# or only some arms, among view, code and code_only
+nix develop -c dev/bench-live --record --arms code_only --gap-ms 4000
 ```
 
-`--gap-ms` paces model calls for a provider's request rate. Recording replaces
-`bench/test/cassettes/<task>.json` only when the run's answer passes the task's
+`--gap-ms` paces model calls for a provider's request rate. Recording writes
+`bench/test/cassettes/<task>.json` for the view arm and
+`<task>-<arm>.json` for a code arm, and replaces a cassette only when the run's answer passes the task's
 check; a failed run leaves the cassette as it was. HTTP Gun's redaction drops
 credential headers and query parameters such as `key`, and replaces request
 fields with credential-like names; the bench's requests carry none (the `lua`

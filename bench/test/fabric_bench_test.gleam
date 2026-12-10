@@ -1,4 +1,4 @@
-import fabric_bench/arm.{type Arm, Compact, Full, View}
+import fabric_bench/arm.{type Arm, Code, CodeOnly, Compact, Full, View}
 import fabric_bench/provider
 import fabric_bench/runner
 import fabric_bench/scripted
@@ -8,6 +8,7 @@ import gleam/string
 import gleeunit
 import http_gun
 import http_gun/testing as http_testing
+import simplifile
 
 pub fn main() -> Nil {
   gleeunit.main()
@@ -75,6 +76,18 @@ pub fn the_view_keeps_the_long_tasks_small_with_notes_and_elisions_test() {
   })
 }
 
+pub fn code_calls_the_reads_in_one_turn_on_every_task_test() {
+  list.each([Code, CodeOnly], fn(arm) {
+    list.each(task.all(), fn(task) {
+      let row = scripted_run(task.name, arm)
+      assert row.success
+      // One lua call, then the answer: the pages never reach the model.
+      assert row.turns == 2
+      assert row.transcript < 1000
+    })
+  })
+}
+
 pub fn a_wrong_answer_fails_each_check_test() {
   list.each(task.all(), fn(task) {
     assert !task.check("")
@@ -82,11 +95,15 @@ pub fn a_wrong_answer_fails_each_check_test() {
   })
 }
 
-// --- recorded live view runs, replayed offline --------------------------------
+// --- recorded live runs, replayed offline ---------------------------------------
 
 fn replayed(name: String) -> Nil {
+  replayed_in(name, View, "test/cassettes/" <> arm.cassette(name, View))
+}
+
+fn replayed_in(name: String, arm: Arm, path: String) -> Nil {
   let assert Ok(task) = task.named(name)
-  let assert Ok(client) = provider.replay("test/cassettes/" <> name <> ".json")
+  let assert Ok(client) = provider.replay(path)
   let model =
     provider.model(
       client,
@@ -94,7 +111,7 @@ fn replayed(name: String) -> Nil {
       provider.replay_key,
       provider.recorded_model,
     )
-  let row = runner.run(task, View, model, settings(provider.recorded_model))
+  let row = runner.run(task, arm, model, settings(provider.recorded_model))
   // Every request matched the recording, in order, and none is left over:
   // a change to what Fabric sends fails here until the run is recorded again.
   let assert Ok(verdict) = http_testing.verify(client)
@@ -117,4 +134,29 @@ pub fn the_recorded_logs_replay_test() {
 
 pub fn the_recorded_sales_replay_test() {
   replayed("sales")
+}
+
+// The code_only cassettes are recorded live (`dev/bench-live --record`);
+// each must exist. The `code` arm (reads callable both ways) has none.
+
+fn replayed_recorded(name: String, arm: Arm) -> Nil {
+  let path = "test/cassettes/" <> arm.cassette(name, arm)
+  let assert Ok(True) = simplifile.is_file(path)
+  replayed_in(name, arm, path)
+}
+
+pub fn the_recorded_lookup_replays_in_code_only_test() {
+  replayed_recorded("lookup", CodeOnly)
+}
+
+pub fn the_recorded_ledger_replays_in_code_only_test() {
+  replayed_recorded("ledger", CodeOnly)
+}
+
+pub fn the_recorded_logs_replay_in_code_only_test() {
+  replayed_recorded("logs", CodeOnly)
+}
+
+pub fn the_recorded_sales_replay_in_code_only_test() {
+  replayed_recorded("sales", CodeOnly)
 }

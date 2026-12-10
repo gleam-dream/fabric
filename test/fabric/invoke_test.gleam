@@ -249,6 +249,7 @@ pub fn logical_action_keys_frame_parts_and_ignore_retry_context_test() {
       correlation.from_key("first"),
       [],
       None,
+      tool.no_reads(),
     )
   let alias =
     tool.Call(
@@ -257,6 +258,7 @@ pub fn logical_action_keys_frame_parts_and_ignore_retry_context_test() {
       correlation.from_key("first"),
       [],
       None,
+      tool.no_reads(),
     )
   tool.idempotency_key(call) |> should.not_equal(tool.idempotency_key(alias))
   tool.idempotency_key(call)

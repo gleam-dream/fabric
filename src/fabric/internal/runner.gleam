@@ -243,7 +243,12 @@ pub fn clocked(
 /// (`carried`), which committing one needs.
 pub fn work(setup: Setup(context), context: context) -> Work {
   live.Work(
-    invoke: fn(state: State, id: ActionId, call: model.ToolCall) {
+    invoke: fn(
+      state: State,
+      id: ActionId,
+      call: model.ToolCall,
+      runner: Subject(Message),
+    ) {
       let run_id = state.run
       let root = state.root
       let correlation = state.correlation
@@ -278,11 +283,18 @@ pub fn work(setup: Setup(context), context: context) -> Work {
       }
       let name = call.name
       let arguments = call.arguments_json
+      let code_reads = registry.code_reads(setup.env.registry)
       // Runs in the action's task.
       fn() {
         let task = process.self()
         // Read here, in the action's task, so the runner never waits on it.
         let #(ancestors, source) = ancestry.chain(store, parent, source)
+        // The task names itself, so that the runner lends this attempt's
+        // slot, not a later attempt's of the same action.
+        let reads =
+          tool.reads(code_reads, fn(calls) {
+            process.call_forever(runner, live.Nested(id, task, calls, _))
+          })
         handler(
           context,
           tool.Call(
@@ -291,6 +303,7 @@ pub fn work(setup: Setup(context), context: context) -> Work {
             correlation:,
             ancestors:,
             source: option.map(source, run_id.from_string),
+            reads:,
           ),
           arguments,
           fn(outcome, summary) {
@@ -659,6 +672,16 @@ pub fn child_state(
   #(controller.State(..state, root_exact: parent.root_exact), effects)
 }
 
+/// A body waiting for the reads it called (`live.Nested`).
+type Waiting {
+  Waiting(
+    caller: ActionId,
+    task: Pid,
+    reads: List(ActionId),
+    reply: Subject(List(Result(String, tool.ReadError))),
+  )
+}
+
 type Runner(context) {
   Runner(
     setup: Setup(context),
@@ -689,6 +712,9 @@ type Runner(context) {
     /// Draining: the runner starts nothing new and hands its run off once
     /// its work in flight has finished (`serve`).
     draining: Bool,
+    /// Bodies waiting for the reads they called (`live.Nested`): the
+    /// caller, its task, the nested actions, and where their results go.
+    waiting: List(Waiting),
   )
 }
 
@@ -1056,6 +1082,7 @@ fn begin(
         child_reader: None,
         factory:,
         draining:,
+        waiting: [],
       )
       |> perform(effects, first)
       |> schedule_children
@@ -1135,6 +1162,7 @@ fn keep_setup(setup: Setup(context)) -> Nil
 fn kept_setup() -> Result(Setup(context), Nil)
 
 fn serve(runner: Runner(context)) -> Nil {
+  let runner = answer_waiting(runner)
   case controller.needs_runner(runner.state), runner.draining {
     False, _ -> shutdown(runner)
     // Draining: a model call not yet issued (its task may be waiting out a
@@ -1303,6 +1331,18 @@ fn receive_next(runner: Runner(context)) -> Nil {
     // read finds them open: a handler of this commit does not hold it
     // past a later cancellation.
     // A draining runner starts no tool body: the action stays queued.
+    live.Nested(caller, task, calls, reply) ->
+      nested(runner, caller, task, calls, reply)
+    // A draining runner still starts the reads a running body called: the
+    // body waits for them, and the run is handed off once it ends.
+    live.Fence(id, reply) if runner.draining ->
+      case controller.is_nested(runner.state, id) {
+        True -> fence(runner, id, reply)
+        False -> {
+          process.send(reply, False)
+          Ok(runner)
+        }
+      }
     live.Fence(_, reply) if runner.draining -> {
       process.send(reply, False)
       Ok(runner)
@@ -1334,6 +1374,142 @@ fn receive_next(runner: Runner(context)) -> Nil {
     // A refused event changes nothing.
     Error(Refused(_)) -> serve(runner)
     Error(Superseded) -> shutdown(runner)
+  }
+}
+
+/// The body of `caller`, in its task `task`, calls reads of the run: they
+/// are committed as nested actions and dispatched, and the task's slot of
+/// the executor is lent while it waits. A call the run cannot take is
+/// answered at once. A read's own body may call no read: a call of the read
+/// itself would wait for the body that waits for it.
+fn nested(
+  runner: Runner(context),
+  caller: ActionId,
+  task: Pid,
+  calls: List(#(String, String)),
+  reply: Subject(List(Result(String, tool.ReadError))),
+) -> Result(Runner(context), ApplyError) {
+  let answer = fn(error) {
+    process.send(reply, list.map(calls, fn(_) { Error(error) }))
+  }
+  let env = runner.setup.env
+  let calling = case store.supports_view_history(runner.setup.store) {
+    False ->
+      Error(tool.Unavailable(
+        "this run's store writes a record version older than 11, which cannot hold a call from code",
+      ))
+    True ->
+      case controller.calling_tool(runner.state, caller) {
+        Error(reason) -> Error(tool.Unavailable(reason))
+        Ok(name) ->
+          case registry.is_read(env.registry, name) {
+            True ->
+              Error(tool.Refused(
+                "the body of a read may not call reads, since it could wait for itself",
+              ))
+            False -> Ok(Nil)
+          }
+      }
+  }
+  case calling {
+    Error(error) -> {
+      answer(error)
+      Ok(runner)
+    }
+    Ok(Nil) -> {
+      let ids = controller.nested_ids(runner.state, caller, list.length(calls))
+      let tool_calls =
+        list.map2(ids, calls, fn(id, call) {
+          #(
+            id,
+            model.tool_call(
+              id: id.call_id,
+              name: call.0,
+              arguments_json: call.1,
+            ),
+          )
+        })
+      let transition =
+        controller.step(
+          env,
+          runner.state,
+          controller.CodeCalls(caller, tool_calls),
+        )
+      case transition {
+        Error(_) -> {
+          answer(tool.Unavailable(
+            "the calling action is not running in this run",
+          ))
+          Ok(runner)
+        }
+        Ok(_) -> {
+          // Lent before the reads are dispatched, so that they find the
+          // slot free.
+          option.map(runner.executor, executor.suspend(_, caller, task))
+          case commit(runner, transition, runner.work) {
+            Ok(runner) ->
+              Ok(
+                Runner(..runner, waiting: [
+                  Waiting(caller, task, ids, reply),
+                  ..runner.waiting
+                ]),
+              )
+            Error(error) -> {
+              answer(tool.Unavailable("the run could not record the calls"))
+              option.map(
+                runner.executor,
+                executor.resume(_, caller, task, fn() { Nil }),
+              )
+              Error(error)
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+/// Answers each body whose reads all have results, once the executor
+/// gives it its slot back.
+fn answer_waiting(runner: Runner(context)) -> Runner(context) {
+  let waiting =
+    list.filter(runner.waiting, fn(entry) {
+      let Waiting(caller, task, ids, reply) = entry
+      case controller.nested_states(runner.state, ids) {
+        Error(Nil) -> True
+        Ok(found) -> {
+          let results = list.map(found, read_result)
+          let go = fn() { process.send(reply, results) }
+          case runner.executor {
+            Some(executor) -> executor.resume(executor, caller, task, go)
+            None -> go()
+          }
+          False
+        }
+      }
+    })
+  Runner(..runner, waiting:)
+}
+
+/// A nested action's result as its caller reads it.
+fn read_result(
+  found: Option(run.ActionRecord),
+) -> Result(String, tool.ReadError) {
+  case found {
+    None -> Error(tool.Unavailable("the run moved on without the call"))
+    Some(action) ->
+      case action.state {
+        run.Succeeded(content) -> Ok(content)
+        run.ToolFailed(content) -> Error(tool.ReadFailed(content))
+        run.UnknownTool -> Error(tool.NotCallable(action.call.name))
+        run.InvalidArguments(detail) -> Error(tool.InvalidArguments(detail))
+        run.Denied(reason) | run.Rejected(reason) -> Error(tool.Refused(reason))
+        run.NotStarted ->
+          Error(tool.Unavailable(
+            "the run withdrew the call before it had a result",
+          ))
+        other -> Error(tool.Unavailable(run.describe_action_state(other)))
+      }
   }
 }
 
@@ -1468,6 +1644,35 @@ fn apply(
   )
 }
 
+/// Submits `actions` to the executor, starting it if needed.
+fn dispatch(
+  runner: Runner(context),
+  actions: List(#(ActionId, model.ToolCall)),
+  work: Work,
+) -> Runner(context) {
+  let executor = case runner.executor {
+    Some(executor) -> executor
+    None -> start_executor(runner)
+  }
+  executor.submit(
+    executor,
+    list.map(actions, fn(action) {
+      let #(id, call) = action
+      let state = runner.state
+      executor.Job(
+        id,
+        work.invoke(state, id, call, runner.self),
+        registry.timeout(
+          runner.setup.env.registry,
+          call.name,
+          runner.setup.tool_timeout,
+        ),
+      )
+    }),
+  )
+  Runner(..runner, executor: Some(executor))
+}
+
 /// Commit before effect: the next state is stored before any of its effects
 /// run, so a lost runner never leaves an effect the record does not know.
 /// The effects are performed with `work`, the context of the step.
@@ -1578,12 +1783,20 @@ fn perform(
   use runner, effect <- list.fold(effects, runner)
   case effect {
     // A draining runner starts nothing new: the committed state keeps the
-    // work, and its handoff leaves it to recovery.
-    controller.CallModel(..)
-      | controller.Dispatch(_)
-      | controller.StartChild(..)
-      if runner.draining
-    -> runner
+    // work, and its handoff leaves it to recovery. It still runs the reads
+    // a running body called (`nested`): the body waits for them, and the
+    // run is handed off once it ends.
+    controller.CallModel(..) | controller.StartChild(..) if runner.draining ->
+      runner
+    controller.Dispatch(actions) if runner.draining ->
+      case
+        list.filter(actions, fn(action) {
+          controller.is_nested(runner.state, action.0)
+        })
+      {
+        [] -> runner
+        nested -> dispatch(runner, nested, work)
+      }
     controller.CallModel(turn, request, status) -> {
       let self = runner.self
       let model = runner.setup.model
@@ -1654,29 +1867,7 @@ fn perform(
       Runner(..runner, model_task: Some(#(pid, turn, issue)))
     }
     controller.AbortModel -> abort_model(runner)
-    controller.Dispatch(actions) -> {
-      let executor = case runner.executor {
-        Some(executor) -> executor
-        None -> start_executor(runner)
-      }
-      executor.submit(
-        executor,
-        list.map(actions, fn(action) {
-          let #(id, call) = action
-          let state = runner.state
-          executor.Job(
-            id,
-            work.invoke(state, id, call),
-            registry.timeout(
-              runner.setup.env.registry,
-              call.name,
-              runner.setup.tool_timeout,
-            ),
-          )
-        }),
-      )
-      Runner(..runner, executor: Some(executor))
-    }
+    controller.Dispatch(actions) -> dispatch(runner, actions, work)
     controller.StopTools ->
       case runner.executor {
         Some(executor) -> {

@@ -183,6 +183,7 @@ pub fn a_typed_tool_answers_with_its_structured_output_test() {
       correlation,
       [],
       None,
+      tool.no_reads(),
     )),
   )
 }
