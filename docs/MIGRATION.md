@@ -19,7 +19,7 @@ Fabric 0.9.0 is a breaking release. Change the dependency to `fabric >= 0.9.0 an
 | [`agent.ConfigError` and `agent.Limit` have new variants](#agentconfigerror-and-agentlimit-have-new-variants)     | Code that matches either exhaustively                                                              |
 | [A string tool output reaches the model as text](#a-string-tool-output-reaches-the-model-as-text)                 | Applications that read transcripts, histories or prompts that hold tool results, and tests that do |
 | [Graph callback failures read "timed out" and "crashed: …"](#graph-callback-failures-read-timed-out-and-crashed-) | Applications that read the text of a graph callback failure                                        |
-| [`tool.Call` has `parent` and `source` fields](#toolcall-has-parent-and-source-fields)                            | Code that constructs a `tool.Call` by position, such as tests of a tool's handler                  |
+| [`tool.Call` has `ancestors` and `source` fields](#toolcall-has-ancestors-and-source-fields)                      | Code that builds a `tool.Call`, such as tests of a tool's handler                                  |
 | [Records move to version 11 and histories to version 2](#records-move-to-version-11-and-histories-to-version-2)   | Applications that deploy node by node or keep `history.codec` output that older nodes read         |
 | [The PostgreSQL adapter stays on Fabric 0.8](#the-postgresql-adapter-stays-on-fabric-08)                          | Applications that use `fabric_postgres`                                                            |
 
@@ -94,16 +94,16 @@ case message {
 
 **What to do.** Match `timed out` and the `crashed: ` prefix. A record a 0.8 node stored keeps the text it was written with.
 
-### `tool.Call` has `parent` and `source` fields
+### `tool.Call` has `ancestors` and `source` fields
 
-**What changed.** `tool.Call` gains `parent: Option(RunId)`, the run that started a sub-agent run, and `source: Option(RunId)`, the run a run carries on from as its input names it with the new `input.with_source`. Fabric fills both from the stored run, so a recovered run's calls carry them too. A run whose input names a source needs record version 11; with an earlier writer the start is refused with `fabric.HistoryUnsupported` before anything is stored.
+**What changed.** `tool.Call` gains `ancestors: List(run.Parent)`, the run's ancestor chain, parent first and root last (empty for a root run): `run.AgentParent` names the parent run and the delegating action, whose `turn` is the turn it was asked for; `run.GraphParent` and `run.GraphBranch` name the graph activation that started the run. It also gains `source: Option(RunId)`, the run the family carries on from: the run its root's input names with the new `input.with_source`, for a root run its own. Fabric reads the chain from the stored records of the ancestors for each call, so a recovered run's calls carry it too. A run whose input names a source needs record version 11; with an earlier writer the start is refused with `fabric.HistoryUnsupported` before anything is stored.
 
-**Who is affected.** Code that constructs a `tool.Call` by position, usually a test that calls a handler or `tool.idempotency_key` directly. Code that reads it by label is unaffected.
+**Who is affected.** Code that builds a `tool.Call`, usually a test that calls a handler or `tool.idempotency_key` directly. A `tool.Call` built with every field, by label or by position, no longer compiles; a match with `..` compiles unchanged, and so does code that reads fields by label.
 
 **What to do.** Add the two fields:
 
 ```gleam
-tool.Call(run: id, action: action, correlation:, parent: None, source: None)
+tool.Call(run: id, action: action, correlation:, ancestors: [], source: None)
 ```
 
 ### Records move to version 11 and histories to version 2
