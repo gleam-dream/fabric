@@ -116,6 +116,12 @@ pub type ToolSpec {
 /// gets a corrective turn (`agent.with_answer_attempts`): the next request
 /// holds the refused answer and a user message that says why and repeats
 /// the schema. The run ends as `run.AnswerInvalid` when no attempt is left.
+///
+/// `cache_breakpoints` marks where stable prefixes of the request end, for a
+/// provider that caches a prefix only up to a mark (`agent.with_prompt_cache`).
+/// They ascend and never repeat a position. A model may use them or ignore
+/// them; `fabric/llm` passes them to llm_wire, which marks them on Anthropic
+/// and leaves them out on OpenAI and Google.
 pub type Request {
   Request(
     run: RunId,
@@ -125,7 +131,25 @@ pub type Request {
     messages: List(Message),
     tools: List(ToolSpec),
     answer: Option(codec.Schema),
+    cache_breakpoints: List(CacheBreakpoint),
   )
+}
+
+/// The prefix of a request up to `after` of its `messages` is stable: a
+/// provider may cache it for `ttl`. The prefix always holds the tools and
+/// the system prompt, so `after: 0` ends right after them. `messages` holds
+/// no system text, so no two positions cover the same messages.
+pub type CacheBreakpoint {
+  CacheBreakpoint(after: Int, ttl: CacheTtl)
+}
+
+/// How long a provider keeps a cached prefix after its last use. A cache
+/// write costs more than uncached input (on Anthropic 1.25 times for five
+/// minutes, twice for an hour), so a mark pays off only when its prefix is
+/// read again within its time.
+pub type CacheTtl {
+  FiveMinutes
+  OneHour
 }
 
 /// Tokens a provider reported for one reply. `input_tokens` counts every

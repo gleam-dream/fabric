@@ -389,7 +389,7 @@ pub fn the_newest_results_are_elided_when_the_view_overflows_test() {
   let large = string.repeat("x", 400)
   let messages =
     transcript([read("a", "small"), read("b", large), read("c", large)])
-  let assert Ok(Built(messages: shown, tokens:, elided:)) =
+  let assert Ok(Built(messages: shown, tokens:, elided:, ..)) =
     view.build(
       messages,
       set.new(),

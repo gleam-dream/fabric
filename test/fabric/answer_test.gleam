@@ -54,6 +54,7 @@ fn env(desk: Desk) -> controller.Env(Desk) {
     child_ids: controller.DerivedChildIds,
     handovers: True,
     view: None,
+    prompt_cache: None,
   )
 }
 

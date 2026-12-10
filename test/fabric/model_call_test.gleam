@@ -12,6 +12,7 @@ fn request(system) {
     messages: [],
     tools: [],
     answer: None,
+    cache_breakpoints: [],
   )
 }
 

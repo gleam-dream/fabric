@@ -147,6 +147,9 @@ pub opaque type Spec(context, answer) {
     view_window: Option(Int),
     status_line: Option(fn(view.Meter) -> String),
     recall_scope: Option(fn(context, RunId) -> Bool),
+    /// How long a provider caches the request's stable prefixes; `None`:
+    /// no cache marks.
+    prompt_cache: Option(model.CacheTtl),
   )
 }
 
@@ -281,6 +284,7 @@ pub fn new(
     view_window: None,
     status_line: None,
     recall_scope: None,
+    prompt_cache: Some(model.FiveMinutes),
   )
 }
 
@@ -520,6 +524,7 @@ pub fn with_answer(
     view_window: spec.view_window,
     status_line: spec.status_line,
     recall_scope: spec.recall_scope,
+    prompt_cache: spec.prompt_cache,
   )
 }
 
@@ -616,6 +621,37 @@ pub fn with_status_line(
   format: fn(view.Meter) -> String,
 ) -> Spec(context, answer) {
   Spec(..spec, status_line: Some(format))
+}
+
+/// Asks the provider to cache the stable prefixes of each request for
+/// `ttl`, five minutes unless set. Fabric marks where they end
+/// (`model.Request` `cache_breakpoints`): after the tools and the system
+/// prompt; for an agent with a view (`with_view`), at the end of the
+/// exchange that holds the view's newest condensation; and at the end of
+/// the latest exchange, unless the view elided or condensed it, since the
+/// next request would not repeat this one up to there. Anthropic caches
+/// only up to such a mark; OpenAI and Google cache by their own rules and
+/// ignore the marks.
+///
+/// A cache write costs more than uncached input (on Anthropic 1.25 times
+/// for five minutes, twice for an hour), and a read costs a fraction of it,
+/// so a mark pays off when the next request comes within `ttl`. Choose
+/// `model.OneHour` for an agent whose turns are further apart, such as one
+/// that waits on people, and `without_prompt_cache` for one whose requests
+/// are rarely repeated.
+pub fn with_prompt_cache(
+  spec: Spec(context, answer),
+  ttl: model.CacheTtl,
+) -> Spec(context, answer) {
+  Spec(..spec, prompt_cache: Some(ttl))
+}
+
+/// Sends no cache marks (`with_prompt_cache`): a provider that caches only
+/// up to a mark caches nothing of this agent's requests.
+pub fn without_prompt_cache(
+  spec: Spec(context, answer),
+) -> Spec(context, answer) {
+  Spec(..spec, prompt_cache: None)
 }
 
 /// Lets the model delegate to a sub-agent: a call to `definition` (declared
@@ -899,6 +935,7 @@ fn admit(
         max_children: spec.max_children,
         max_depth: spec.max_depth,
         recall_scope: spec.recall_scope,
+        prompt_cache: spec.prompt_cache,
         view: option.map(spec.view_window, fn(window) {
           view_core.Setting(
             window:,

@@ -85,6 +85,7 @@ fn request() -> model.Request {
     messages: [model.UserMessage("hi")],
     tools: [],
     answer: None,
+    cache_breakpoints: [],
   )
 }
 

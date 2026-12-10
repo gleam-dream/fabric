@@ -133,6 +133,7 @@ fn setup(
       child_ids: store.child_ids(store),
       handovers: store.supports_handover(store),
       view: admitted.view,
+      prompt_cache: admitted.prompt_cache,
     ),
     model: admitted.model,
     max_concurrency: admitted.max_concurrency,
