@@ -18,13 +18,16 @@
 #   --rounds N                           (1)
 #   --window TOKENS                      (48000)
 #   --gap-ms MS    least time between model calls, for rate limits (0)
+#   --spend-cap USD  refuse model calls once the runs have spent USD at the
+#                  bench's price table; the run whose call is refused fails
 #   --out FILE     results, JSON Lines (bench/results/<date>-<model>.jsonl)
 #   --record       record one run per task and arm into bench/test/cassettes,
 #                  the cassettes the replay tests use: <task>.json for the
 #                  view arm, <task>-<arm>.json for a code arm. Its arms are
 #                  view,code,code_only unless --arms names others among view,
 #                  code and code_only. A run whose answer fails its task's
-#                  check leaves that cassette as it was
+#                  check leaves that cassette as it was. Anthropic's go to
+#                  bench/test/cassettes/anthropic
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 provider=google
@@ -37,6 +40,7 @@ window=48000
 gap_ms=0
 out=
 record=
+spend_cap=
 while [ $# -gt 0 ]; do
   case "$1" in
   --provider) provider="$2" && shift 2 ;;
@@ -48,6 +52,7 @@ while [ $# -gt 0 ]; do
   --gap-ms) gap_ms="$2" && shift 2 ;;
   --out) out="$2" && shift 2 ;;
   --record) record=1 && shift ;;
+  --spend-cap) spend_cap="$2" && shift 2 ;;
   *)
     echo "bench-live: unknown option $1" >&2
     exit 2
@@ -72,12 +77,13 @@ export BENCH_PROVIDER="$provider" BENCH_TASKS="$tasks" BENCH_ARMS="$arms" \
   BENCH_ROUNDS="$rounds" BENCH_WINDOW="$window" BENCH_GAP_MS="$gap_ms" \
   BENCH_OUT="$out"
 if [ -n "$model" ]; then export BENCH_MODEL="$model"; fi
+if [ -n "$spend_cap" ]; then export BENCH_SPEND_CAP_USD="$spend_cap"; fi
 if [ -n "$record" ]; then export BENCH_RECORD="$root/bench/test/cassettes"; fi
 gleam run -m fabric_bench
 if [ -n "$record" ]; then
   # A cassette must never hold a credential; fail loudly if one slipped in.
   if grep -il -e 'x-goog-api-key' -e '"authorization"' -e 'x-api-key' \
-    -e 'bearer ' test/cassettes/*.json; then
+    -e 'bearer ' test/cassettes/*.json test/cassettes/*/*.json; then
     echo "bench-live: a cassette names a credential header; do not commit it" >&2
     exit 1
   fi
@@ -90,7 +96,8 @@ if [ -n "$record" ]; then
   anthropic) key_variable=ANTHROPIC_API_KEY ;;
   esac
   if [ -n "${!key_variable:-}" ] &&
-    grep -F -l -f <(printf '%s\n' "${!key_variable}") test/cassettes/*.json; then
+    grep -F -l -f <(printf '%s\n' "${!key_variable}") test/cassettes/*.json \
+      test/cassettes/*/*.json; then
     echo "bench-live: a cassette holds the $key_variable value; do not commit it" >&2
     exit 1
   fi

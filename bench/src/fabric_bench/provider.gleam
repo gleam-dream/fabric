@@ -17,6 +17,7 @@
 
 import fabric/llm
 import fabric/model
+import gleam/list
 import gleam/result
 import gleam/time/duration
 import http_gun
@@ -57,16 +58,47 @@ pub fn key_variable(provider: Provider) -> String {
 /// The model a provider runs unless another is named.
 pub fn default_model(provider: Provider) -> String {
   case provider {
-    Google -> recorded_model
+    Google -> gemini.model
     OpenAI -> "gpt-5.1"
-    Anthropic -> "claude-sonnet-5-5"
+    Anthropic -> anthropic_recording.model
   }
 }
 
-/// The provider and model the committed cassettes were recorded with.
-pub const recorded_provider = Google
+/// A provider and model whose cassettes are committed and replayed, and
+/// the folder under the cassette directory that holds them.
+pub type Recording {
+  Recording(provider: Provider, model: String, folder: String)
+}
 
-pub const recorded_model = "gemini-4-neon"
+/// The Gemini cassettes, at the top of the cassette directory.
+pub const gemini = Recording(Google, "gemini-4-neon", "")
+
+/// The Anthropic cassettes, recorded with the default five-minute prompt
+/// cache, so they replay the cache marks Fabric sends.
+pub const anthropic_recording =
+  Recording(Anthropic, "claude-sonnet-5-5", "anthropic")
+
+/// Every recording the replay tests use.
+pub const recordings = [gemini, anthropic_recording]
+
+/// The recording of `model` on `provider`.
+pub fn recording(provider: Provider, model: String) -> Result(Recording, Nil) {
+  list.find(recordings, fn(recording) {
+    recording.provider == provider && recording.model == model
+  })
+}
+
+/// The path of `cassette` of `recording` under `directory`.
+pub fn cassette_path(
+  directory: String,
+  recording: Recording,
+  cassette: String,
+) -> String {
+  case recording.folder {
+    "" -> directory <> "/" <> cassette
+    folder -> directory <> "/" <> folder <> "/" <> cassette
+  }
+}
 
 /// A model of `provider` over `client`. Recording, live and replayed runs
 /// build it alike, so a replay sends the requests the recording made.

@@ -4,12 +4,16 @@ import fabric_bench/price
 import fabric_bench/provider
 import fabric_bench/runner
 import fabric_bench/scripted
+import fabric_bench/spend
 import fabric_bench/task
+import gleam/bit_array
+import gleam/erlang/process
 import gleam/list
 import gleam/option.{None}
 import gleam/string
 import gleeunit
 import http_gun
+import http_gun/config as http_config
 import http_gun/testing as http_testing
 import simplifile
 
@@ -156,18 +160,23 @@ pub fn a_wrong_answer_fails_each_check_test() {
 // --- recorded live runs, replayed offline ---------------------------------------
 
 fn replayed(name: String) -> Nil {
-  replayed_in(name, View, "test/cassettes/" <> arm.cassette(name, View))
+  replayed_in(provider.gemini, name, View)
 }
 
-fn replayed_in(name: String, arm: Arm, path: String) -> Nil {
+/// Replays the cassette of `name` in `arm` of `recording`, which must
+/// exist.
+fn replayed_in(recording: provider.Recording, name: String, arm: Arm) -> Nil {
+  let path =
+    provider.cassette_path("test/cassettes", recording, arm.cassette(name, arm))
+  let assert Ok(True) = simplifile.is_file(path)
   let assert Ok(task) = task.named(name)
   let assert Ok(client) = provider.replay(path)
   let model =
     provider.model(
       client,
-      provider.recorded_provider,
+      recording.provider,
       provider.replay_key,
-      provider.recorded_model,
+      recording.model,
     )
   let row =
     runner.run(
@@ -177,7 +186,7 @@ fn replayed_in(name: String, arm: Arm, path: String) -> Nil {
       runner.Settings(
         window: recorded_window,
         round: 1,
-        model_name: provider.recorded_model,
+        model_name: recording.model,
         gap_ms: 0,
       ),
     )
@@ -209,9 +218,7 @@ pub fn the_recorded_sales_replay_test() {
 // (`dev/bench-live --record`); each must exist.
 
 fn replayed_recorded(name: String, arm: Arm) -> Nil {
-  let path = "test/cassettes/" <> arm.cassette(name, arm)
-  let assert Ok(True) = simplifile.is_file(path)
-  replayed_in(name, arm, path)
+  replayed_in(provider.gemini, name, arm)
 }
 
 pub fn the_recorded_lookup_replays_in_code_only_test() {
@@ -244,4 +251,93 @@ pub fn the_recorded_logs_replay_in_code_test() {
 
 pub fn the_recorded_sales_replay_in_code_test() {
   replayed_recorded("sales", Code)
+}
+
+// --- Anthropic, offline ------------------------------------------------------------
+
+/// Every request of every arm and task, as the Anthropic adapter prepares
+/// it: the scripted model answers, and each request it is sent also goes
+/// through the Anthropic model to an offline client that answers nothing.
+/// A request llm_wire refused to prepare, a cache mark on a block
+/// Anthropic does not accept among them, would never reach the client.
+pub fn every_anthropic_request_prepares_with_its_cache_marks_test() {
+  list.each(task.all(), fn(task) {
+    list.each(arm.all(), fn(arm) {
+      let assert Ok(client) =
+        http_testing.playback(http_testing.script([]), http_config.default())
+      let anthropic =
+        provider.model(
+          client,
+          provider.Anthropic,
+          provider.replay_key,
+          provider.anthropic_recording.model,
+        )
+      let failures = process.new_subject()
+      let both =
+        model.new(fn(request) {
+          case model.call(anthropic, request) {
+            Error(error) -> process.send(failures, model.error_detail(error))
+            Ok(_) -> Nil
+          }
+          model.call(scripted.model(), request)
+        })
+      let _row = runner.run(task, arm, both, settings("scripted"))
+      let assert Ok(verdict) = http_testing.verify(client)
+      http_gun.stop(client)
+      // The full arm outgrows the window on the long tasks, as it does
+      // without Anthropic; its requests up to then are checked.
+      assert verdict.dropped == 0
+      // Each call failed only because the offline client had no answer.
+      let calls = drain(failures, [])
+      assert list.length(calls) == list.length(verdict.exhausted)
+      assert calls != []
+      list.each(verdict.exhausted, fn(request) {
+        let assert Ok(body) = bit_array.to_string(request.body)
+        assert string.contains(
+          body,
+          "\"cache_control\":{\"type\":\"ephemeral\"}",
+        )
+      })
+    })
+  })
+}
+
+fn drain(subject: process.Subject(a), taken: List(a)) -> List(a) {
+  case process.receive(subject, 0) {
+    Ok(item) -> drain(subject, [item, ..taken])
+    Error(Nil) -> list.reverse(taken)
+  }
+}
+
+// --- the spend cap -------------------------------------------------------------------
+
+pub fn the_spend_cap_refuses_calls_once_reached_test() {
+  let assert Ok(neon) = price.of("gemini-4-neon")
+  let assert Ok(task) = task.named("lookup")
+  // Each reply is priced as it arrives; a cap above the run's cost lets
+  // it finish.
+  let assert Ok(spent) = spend.start(1.0)
+  let row =
+    runner.run(
+      task,
+      View,
+      spend.capped(scripted.model(), spent, neon),
+      settings("gemini-4-neon"),
+    )
+  assert row.success
+  let assert option.Some(cost) = row.cost
+  assert spend.total(spent) == cost
+  // A cap already reached refuses the call without sending it.
+  let sent = process.new_subject()
+  let counted =
+    model.new(fn(request) {
+      process.send(sent, Nil)
+      model.call(scripted.model(), request)
+    })
+  let assert Ok(none) = spend.start(0.0)
+  let refused =
+    runner.run(task, View, spend.capped(counted, none, neon), settings("x"))
+  assert !refused.success
+  assert string.contains(refused.outcome, "spend cap")
+  assert process.receive(sent, 0) == Error(Nil)
 }

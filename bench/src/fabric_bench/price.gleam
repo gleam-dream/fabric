@@ -25,9 +25,13 @@ pub type Price {
     input: Float,
     /// Input read from the provider's cache.
     cache_read: Float,
-    /// Input written to the provider's cache; `None` where the provider
+    /// Input written to the provider's cache for five minutes, Fabric's
+    /// default cache setting and the benchmark's; `None` where the provider
     /// charges no separate rate, and such input costs as uncached input.
     cache_write: Option(Float),
+    /// Input written to the cache for an hour (`model.OneHour`), where the
+    /// provider prices it apart. The benchmark does not use it.
+    cache_write_hour: Option(Float),
     /// Output, thoughts included.
     output: Float,
   )
@@ -43,7 +47,18 @@ pub fn table() -> List(Price) {
       input: 3.0,
       cache_read: 0.15,
       cache_write: None,
+      cache_write_hour: None,
       output: 15.0,
+    ),
+    Price(
+      model: "claude-sonnet-5-5",
+      as_of: "2026-12-10",
+      source: "https://www.anthropic.com/pricing, as given for the recording: a cache write costs 1.25 times input for five minutes and twice input for an hour",
+      input: 2.0,
+      cache_read: 0.1,
+      cache_write: Some(2.5),
+      cache_write_hour: Some(4.0),
+      output: 10.0,
     ),
   ]
 }
