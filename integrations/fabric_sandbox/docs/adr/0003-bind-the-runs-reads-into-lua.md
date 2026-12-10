@@ -38,11 +38,15 @@ call instead of one turn per read.
   still counts the whole call (parent ADR 0041).
 - The `lua` tool replays (two attempts), exactly once over the workspace.
   Saves are keyed by the Fabric action id, and each persisted save carries the
-  tree its action started from. A rerun of the same action, after its task
+  tree its action started from; the sandbox also holds that tree in memory
+  from the start of the call. A rerun of the same action, after its task
   crashed or its node restarted, starts from that tree, never from what the
   crashed attempt saved. When that tree is no longer held (its save failed,
   then the node restarted), the rerun fails with that reason and leaves the
-  workspace as it is, rather than start from another tree. Its repeated reads
+  workspace as it is, rather than start from another tree. An attempt that
+  never saved and whose node restarted left no writes and no record, so its
+  rerun runs as a new call would, from the run's latest tree, and still
+  applies once. Its repeated reads
   that succeeded are answered from the run's record.
 
 Rejected: a Lua module per read, which costs a call to discover; and passing
