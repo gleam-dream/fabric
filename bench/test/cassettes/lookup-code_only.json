@@ -1,0 +1,98 @@
+{
+  "http_gun": 3,
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "scheme": "https",
+        "host": "generativelanguage.googleapis.com",
+        "port": 443,
+        "path": "/v1beta/models/gemini-4-neon:streamGenerateContent",
+        "query": "alt=sse",
+        "headers": [
+          ["content-type", "application/json"],
+          ["accept", "text/event-stream"],
+          ["accept-encoding", "identity"]
+        ],
+        "body": {"text": "{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"What is the total of all orders of customer C-17, in dollars with cents? Answer with the number only, like 12.34.\"}]},{\"role\":\"user\",\"parts\":[{\"text\":\"[status] turn 1 · view ≈908 of 24k tokens · total in 0 out 0\"}]}],\"systemInstruction\":{\"parts\":[{\"text\":\"You complete tasks with the tools you are given. Your context window is 24000 tokens; a request larger than that ends the run. You manage your own context. Every tool result shows its handle and approximate size, like [x3 ≈2.1k tokens · x3.1 ≈2k tokens]; x3 is the whole exchange. view_note keeps facts, view_elide removes results from view (they stay recallable with view_recall), view_condense replaces a range of exchanges with your summary. A status line after each turn shows where you stand. How you use your context is yours to decide.\"}]},\"tools\":[{\"functionDeclarations\":[{\"name\":\"lua\",\"description\":\"Runs Lua code over this run's workspace of files, which persists between calls. The Lua is Luerl's Lua 5.3, without coroutines, goto, table.move or string.pack. fs.read(path) returns a file's text; fs.write(path, text) creates or replaces it; fs.delete(path); fs.exists(path); fs.list([prefix]) returns the sorted paths. fs.read_tree(tree, path) and fs.list_tree(tree, [prefix]) read another tree, read only, by the id a result names, such as a sub-agent's; a sub-agent's workspace starts as a copy of yours. Paths are relative, like notes/todo.md. The result is what print() writes, then the values the code returns. No network, OS or real files. Each call has 10 s; a result shows 16384 bytes of output and keeps the output in .sandbox/output.txt, up to the file limit, until a later call's output fits. Lua may call these reads of the run; each call passes its policy, and a failure raises a Lua error (catch it with pcall): tools.get_customer{id = string} -> string: Returns a customer by id.; tools.get_orders{customer = string} -> string: Returns the orders of a customer id.. tools.all{{name, args}, ...} calls several at once and returns their results in order, raising at the first failure. Arguments and results are JSON as Lua tables; JSON null is tools.null.\",\"parametersJsonSchema\":{\"type\":\"object\",\"properties\":{\"source\":{\"type\":\"string\"}},\"required\":[\"source\"],\"additionalProperties\":false}},{\"name\":\"view_elide\",\"description\":\"Removes content from your view of this conversation. Each handle names an earlier exchange (x3: every result in it) or one result (x3.1). The calls stay, and each elided result shows a stub; the record keeps the content, which view_recall brings back.\",\"parametersJsonSchema\":{\"type\":\"object\",\"properties\":{\"handles\":{\"description\":\"Exchange handles like x3, or result handles like x3.1, from earlier exchanges.\",\"type\":\"array\",\"items\":{\"type\":\"string\"}}},\"required\":[\"handles\"],\"additionalProperties\":false}},{\"name\":\"view_condense\",\"description\":\"Removes a contiguous range of earlier exchanges, from and to included, from your view; the summary you write stays as this call's result. User messages cannot be condensed. The record keeps the exchanges, and view_recall brings back any result inside them.\",\"parametersJsonSchema\":{\"type\":\"object\",\"properties\":{\"from\":{\"description\":\"The first exchange, like x2.\",\"type\":\"string\"},\"summary\":{\"description\":\"What the view keeps in place of those exchanges.\",\"type\":\"string\"},\"to\":{\"description\":\"The last exchange, like x5.\",\"type\":\"string\"}},\"required\":[\"from\",\"summary\",\"to\"],\"additionalProperties\":false}},{\"name\":\"view_recall\",\"description\":\"Returns the exact recorded content of one earlier result (like x3.1), elided or not, as this call's result.\",\"parametersJsonSchema\":{\"type\":\"object\",\"properties\":{\"handle\":{\"description\":\"A result handle, like x3.1.\",\"type\":\"string\"}},\"required\":[\"handle\"],\"additionalProperties\":false}},{\"name\":\"view_note\",\"description\":\"Keeps a note of your own in your view, as this call's result.\",\"parametersJsonSchema\":{\"type\":\"object\",\"properties\":{\"text\":{\"description\":\"The note.\",\"type\":\"string\"}},\"required\":[\"text\"],\"additionalProperties\":false}}]}],\"generationConfig\":{\"maxOutputTokens\":16384}}"}
+      },
+      "reply": {
+        "kind": "response",
+        "status": 200,
+        "headers": [
+          ["content-type", "text/event-stream"],
+          ["content-disposition", "attachment"],
+          ["vary", "Origin"],
+          ["vary", "X-Origin"],
+          ["vary", "Referer"],
+          ["transfer-encoding", "chunked"],
+          ["date", "Thu, 10 Dec 2026 00:14:04 GMT"],
+          ["server", "scaffolding on HTTPServer2"],
+          ["x-xss-protection", "0"],
+          ["x-frame-options", "SAMEORIGIN"],
+          ["x-content-type-options", "nosniff"],
+          ["server-timing", "gfet4t7; dur=2177"],
+          ["alt-svc", "h3=\":443\"; ma=2592000,h3-29=\":443\"; ma=2592000"]
+        ],
+        "chunks": [
+          {"lines": [
+            "data: {\"candidates\": [{\"content\": {\"parts\": [{\"functionCall\": {\"name\": \"lua\",\"args\": {\"source\": \"local res = tools.all{\\n  {\\\"get_customer\\\", {id = \\\"C-17\\\"}},\\n  {\\\"get_orders\\\", {customer = \\\"C-17\\\"}},\\n}\\nprint(\\\"CUSTOMER:\\\", res[1])\\nprint(\\\"ORDERS:\\\", res[2])\\n\"},\"id\": \"call_11701775987175747498\"},\"thoughtSignature\": \"EooDCocDAVjVB3s9l6ItWJ5bFE4Du48BqLAhia5gXRilwRX0wUAwlLKHko0D0/4JsQVmTQwRW0QJN1SSifTx6uIsHRgTZ+Rus3tB1qbN8sSTtvim/VVL2bqs+5431Yx+fQu8lZe8wTdYbe26ea6NfAwAfPCtAMoHMbhdcaUXjIcxUlbKhaOt9CepDKerbnjk7U9EF1WkebeEpPX0J6PjkAvErXfMfzcVFwy14Xr+O++OEsemyUOiOaResIo9/LbJAO7GWFGAab3Pqvuw/uJdxUeZdXb0UcfuEjTjYPgSJcUy+d549Z3/eWZXiV4Xbig1NJP5LDlt59Ki1psCSlX7LkQvBDJX9sxOJ5wNnA1ZGYBayKteMcsM9ItOmI4n5iVWR3gkqAde6BWuD3N5N1DXtUkyZa48hj3Eqtyh7g8H2zXknfvyeWx4mliLktDJIg9EDmJ/Ks4Gl+ZS9eU7X4j0DzAnMPV2ZpkK96nJZnyiWfnJGsIVJiniltegDYQdZXgUzR9SP2QIubSpZY1MjQ==\"}],\"role\": \"model\"},\"index\": 0}],\"usageMetadata\": {\"promptTokenCount\": 1056,\"candidatesTokenCount\": 76,\"totalTokenCount\": 1189,\"promptTokensDetails\": [{\"modality\": \"TEXT\",\"tokenCount\": 1056}],\"candidatesTokensDetails\": [{\"modality\": \"TEXT\",\"tokenCount\": 76}],\"thoughtsTokenCount\": 57,\"serviceTier\": \"standard\"},\"modelVersion\": \"gemini-4-neon\",\"responseId\": \"yu4Za5rYGt6OwbUPtILNkA0\"}\r",
+            "\r",
+            ""
+          ]},
+          {"lines": [
+            "data: {\"candidates\": [{\"content\": {\"parts\": [{\"text\": \"\"}],\"role\": \"model\"},\"finishReason\": \"STOP\",\"index\": 0}],\"usageMetadata\": {\"promptTokenCount\": 1056,\"candidatesTokenCount\": 76,\"totalTokenCount\": 1189,\"promptTokensDetails\": [{\"modality\": \"TEXT\",\"tokenCount\": 1056}],\"candidatesTokensDetails\": [{\"modality\": \"TEXT\",\"tokenCount\": 76}],\"thoughtsTokenCount\": 57,\"serviceTier\": \"standard\"},\"modelVersion\": \"gemini-4-neon\",\"responseId\": \"yu4Za5rYGt6OwbUPtILNkA0\"}\r",
+            "\r",
+            ""
+          ]}
+        ],
+        "ending": {"kind": "finished", "trailers": []}
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "scheme": "https",
+        "host": "generativelanguage.googleapis.com",
+        "port": 443,
+        "path": "/v1beta/models/gemini-4-neon:streamGenerateContent",
+        "query": "alt=sse",
+        "headers": [
+          ["content-type", "application/json"],
+          ["accept", "text/event-stream"],
+          ["accept-encoding", "identity"]
+        ],
+        "body": {"text": "{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"What is the total of all orders of customer C-17, in dollars with cents? Answer with the number only, like 12.34.\"}]},{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"args\":{\"source\":\"local res = tools.all{\\n  {\\\"get_customer\\\", {id = \\\"C-17\\\"}},\\n  {\\\"get_orders\\\", {customer = \\\"C-17\\\"}},\\n}\\nprint(\\\"CUSTOMER:\\\", res[1])\\nprint(\\\"ORDERS:\\\", res[2])\\n\"},\"id\":\"call_11701775987175747498\",\"name\":\"lua\"},\"thoughtSignature\":\"EooDCocDAVjVB3s9l6ItWJ5bFE4Du48BqLAhia5gXRilwRX0wUAwlLKHko0D0/4JsQVmTQwRW0QJN1SSifTx6uIsHRgTZ+Rus3tB1qbN8sSTtvim/VVL2bqs+5431Yx+fQu8lZe8wTdYbe26ea6NfAwAfPCtAMoHMbhdcaUXjIcxUlbKhaOt9CepDKerbnjk7U9EF1WkebeEpPX0J6PjkAvErXfMfzcVFwy14Xr+O++OEsemyUOiOaResIo9/LbJAO7GWFGAab3Pqvuw/uJdxUeZdXb0UcfuEjTjYPgSJcUy+d549Z3/eWZXiV4Xbig1NJP5LDlt59Ki1psCSlX7LkQvBDJX9sxOJ5wNnA1ZGYBayKteMcsM9ItOmI4n5iVWR3gkqAde6BWuD3N5N1DXtUkyZa48hj3Eqtyh7g8H2zXknfvyeWx4mliLktDJIg9EDmJ/Ks4Gl+ZS9eU7X4j0DzAnMPV2ZpkK96nJZnyiWfnJGsIVJiniltegDYQdZXgUzR9SP2QIubSpZY1MjQ==\"},{\"text\":\"\"}]},{\"role\":\"user\",\"parts\":[{\"functionResponse\":{\"name\":\"lua\",\"response\":{\"output\":\"[x1 ≈105 tokens · x1.1 ≈58 tokens]\\nCUSTOMER:\\t{\\\"id\\\":\\\"C-17\\\",\\\"name\\\":\\\"Ana Ruiz\\\",\\\"tier\\\":\\\"gold\\\",\\\"region\\\":\\\"south\\\"}\\nORDERS:\\t[{\\\"id\\\":\\\"O-1\\\",\\\"cents\\\":12900},{\\\"id\\\":\\\"O-2\\\",\\\"cents\\\":4550},{\\\"id\\\":\\\"O-3\\\",\\\"cents\\\":30125}]\\n-- workspace tree e3b0c44298fc1c149afbf4c8996fb924: 0 files, 0 bytes\"},\"id\":\"call_11701775987175747498\"}}]},{\"role\":\"user\",\"parts\":[{\"text\":\"[status] turn 2 · view ≈1.0k of 24k tokens · total in 1.0k out 133\"}]}],\"systemInstruction\":{\"parts\":[{\"text\":\"You complete tasks with the tools you are given. Your context window is 24000 tokens; a request larger than that ends the run. You manage your own context. Every tool result shows its handle and approximate size, like [x3 ≈2.1k tokens · x3.1 ≈2k tokens]; x3 is the whole exchange. view_note keeps facts, view_elide removes results from view (they stay recallable with view_recall), view_condense replaces a range of exchanges with your summary. A status line after each turn shows where you stand. How you use your context is yours to decide.\"}]},\"tools\":[{\"functionDeclarations\":[{\"name\":\"lua\",\"description\":\"Runs Lua code over this run's workspace of files, which persists between calls. The Lua is Luerl's Lua 5.3, without coroutines, goto, table.move or string.pack. fs.read(path) returns a file's text; fs.write(path, text) creates or replaces it; fs.delete(path); fs.exists(path); fs.list([prefix]) returns the sorted paths. fs.read_tree(tree, path) and fs.list_tree(tree, [prefix]) read another tree, read only, by the id a result names, such as a sub-agent's; a sub-agent's workspace starts as a copy of yours. Paths are relative, like notes/todo.md. The result is what print() writes, then the values the code returns. No network, OS or real files. Each call has 10 s; a result shows 16384 bytes of output and keeps the output in .sandbox/output.txt, up to the file limit, until a later call's output fits. Lua may call these reads of the run; each call passes its policy, and a failure raises a Lua error (catch it with pcall): tools.get_customer{id = string} -> string: Returns a customer by id.; tools.get_orders{customer = string} -> string: Returns the orders of a customer id.. tools.all{{name, args}, ...} calls several at once and returns their results in order, raising at the first failure. Arguments and results are JSON as Lua tables; JSON null is tools.null.\",\"parametersJsonSchema\":{\"type\":\"object\",\"properties\":{\"source\":{\"type\":\"string\"}},\"required\":[\"source\"],\"additionalProperties\":false}},{\"name\":\"view_elide\",\"description\":\"Removes content from your view of this conversation. Each handle names an earlier exchange (x3: every result in it) or one result (x3.1). The calls stay, and each elided result shows a stub; the record keeps the content, which view_recall brings back.\",\"parametersJsonSchema\":{\"type\":\"object\",\"properties\":{\"handles\":{\"description\":\"Exchange handles like x3, or result handles like x3.1, from earlier exchanges.\",\"type\":\"array\",\"items\":{\"type\":\"string\"}}},\"required\":[\"handles\"],\"additionalProperties\":false}},{\"name\":\"view_condense\",\"description\":\"Removes a contiguous range of earlier exchanges, from and to included, from your view; the summary you write stays as this call's result. User messages cannot be condensed. The record keeps the exchanges, and view_recall brings back any result inside them.\",\"parametersJsonSchema\":{\"type\":\"object\",\"properties\":{\"from\":{\"description\":\"The first exchange, like x2.\",\"type\":\"string\"},\"summary\":{\"description\":\"What the view keeps in place of those exchanges.\",\"type\":\"string\"},\"to\":{\"description\":\"The last exchange, like x5.\",\"type\":\"string\"}},\"required\":[\"from\",\"summary\",\"to\"],\"additionalProperties\":false}},{\"name\":\"view_recall\",\"description\":\"Returns the exact recorded content of one earlier result (like x3.1), elided or not, as this call's result.\",\"parametersJsonSchema\":{\"type\":\"object\",\"properties\":{\"handle\":{\"description\":\"A result handle, like x3.1.\",\"type\":\"string\"}},\"required\":[\"handle\"],\"additionalProperties\":false}},{\"name\":\"view_note\",\"description\":\"Keeps a note of your own in your view, as this call's result.\",\"parametersJsonSchema\":{\"type\":\"object\",\"properties\":{\"text\":{\"description\":\"The note.\",\"type\":\"string\"}},\"required\":[\"text\"],\"additionalProperties\":false}}]}],\"generationConfig\":{\"maxOutputTokens\":16384}}"}
+      },
+      "reply": {
+        "kind": "response",
+        "status": 200,
+        "headers": [
+          ["content-type", "text/event-stream"],
+          ["content-disposition", "attachment"],
+          ["vary", "Origin"],
+          ["vary", "X-Origin"],
+          ["vary", "Referer"],
+          ["transfer-encoding", "chunked"],
+          ["date", "Thu, 10 Dec 2026 00:14:11 GMT"],
+          ["server", "scaffolding on HTTPServer2"],
+          ["x-xss-protection", "0"],
+          ["x-frame-options", "SAMEORIGIN"],
+          ["x-content-type-options", "nosniff"],
+          ["server-timing", "gfet4t7; dur=2424"],
+          ["alt-svc", "h3=\":443\"; ma=2592000,h3-29=\":443\"; ma=2592000"]
+        ],
+        "chunks": [
+          {"lines": [
+            "data: {\"candidates\": [{\"content\": {\"parts\": [{\"text\": \"475.75\"}],\"role\": \"model\"},\"index\": 0}],\"usageMetadata\": {\"promptTokenCount\": 1353,\"candidatesTokenCount\": 7,\"totalTokenCount\": 1544,\"promptTokensDetails\": [{\"modality\": \"TEXT\",\"tokenCount\": 1353}],\"candidatesTokensDetails\": [{\"modality\": \"TEXT\",\"tokenCount\": 7}],\"thoughtsTokenCount\": 184,\"serviceTier\": \"standard\"},\"modelVersion\": \"gemini-4-neon\",\"responseId\": \"0e4Za-z9D67Z0_gPkoXXiAE\"}\r",
+            "\r",
+            "data: {\"candidates\": [{\"content\": {\"parts\": [{\"text\": \"\",\"thoughtSignature\": \"EogFCoUFAVjVB3sLzSzgWtnZRnbHpJWzJSS1OFAFY34TKaRgX1lnKlUFTsU4+jrNgHkRwOcN1H66vpsLLAPLoGd0ToxOKb3iReQ5EC0qRxkqbbrCwWut073vbXjvL2V+3hf2M+LdqQ2iSD7Y4zxEptHG792MZf6nvYScsxkdAIqifAJ2pwzGy2uCAFxwBa3S1zDXOgJ0TOIg0QV7/4f4NT9lflB8k7VydJ3g4a8BITCmvYSW8tybDF6rBn6/QG/YYUvV9TXJVnyNXhjEKXiPpRbaccbJAL5E4NRIAFFy7sw8hWAtACxEZPEEVM7NwMbmXj3EmNgy8GYmqzsRyAM1sSPEFwzQuunOtp2nxRfvhgCoZRZrmmqpD1sa9d287IF2r/L0SoJ3vHVlbzDTroUngeN8kSRkA71gocyp3htyww4UVdtejwLyu5CCEV4HqGj3fFdedEs7MXTzwUuLGHDqybgnVD2AKUo2wk3ZutQvri4zcHlBpgN7/WZd661crymRPSa4RYtXC/ZAd66Vd2SMxEFGJGGPMUu6QrhBrDQRmNU/SM/eaJQrdfxNydJtp4rcpCHf7mDgNDAoqKUDqUG8JEcNnK6eeN9+jwHUf7eQ8eWIIJkiVLiLN/PW5uVQtMU9J+bA2J5cGMliTTpjgNuqIoanJqUsz1ENnyfMlu5nvo3k/4lZa9RyY4IbtNsBnwBFLTgu0BbVYu7yEtR33//3sGTZ5hziM9KGi65uSmb4kQ7vVbn5E7Q1KRB9qMUW/I2lTdqZAYpHUB6x+Wv8FpjDrP64p4Nhgnn3Fz2tuMsnOnhQOsYyIIJSy9cCRaajW8V/+ZXA95inMTZe9+2Q6CKsqdg9xkOeWmUfyyc8\"}],\"role\": \"model\"},\"finishReason\": \"STOP\",\"index\": 0}],\"usageMetadata\": {\"promptTokenCount\": 1353,\"candidatesTokenCount\": 7,\"totalTokenCount\": 1544,\"promptTokensDetails\": [{\"modality\": \"TEXT\",\"tokenCount\": 1353}],\"candidatesTokensDetails\": [{\"modality\": \"TEXT\",\"tokenCount\": 7}],\"thoughtsTokenCount\": 184,\"serviceTier\": \"standard\"},\"modelVersion\": \"gemini-4-neon\",\"responseId\": \"0e4Za-z9D67Z0_gPkoXXiAE\"}\r",
+            "\r",
+            ""
+          ]}
+        ],
+        "ending": {"kind": "finished", "trailers": []}
+      }
+    }
+  ]
+}
