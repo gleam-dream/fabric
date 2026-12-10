@@ -188,8 +188,8 @@ pub fn the_recorded_sales_replay_test() {
   replayed("sales")
 }
 
-// The code_only cassettes are recorded live (`dev/bench-live --record`);
-// each must exist. The `code` arm (reads callable both ways) has none.
+// The code and code_only cassettes are recorded live
+// (`dev/bench-live --record`); each must exist.
 
 fn replayed_recorded(name: String, arm: Arm) -> Nil {
   let path = "test/cassettes/" <> arm.cassette(name, arm)
@@ -211,4 +211,20 @@ pub fn the_recorded_logs_replay_in_code_only_test() {
 
 pub fn the_recorded_sales_replay_in_code_only_test() {
   replayed_recorded("sales", CodeOnly)
+}
+
+pub fn the_recorded_lookup_replays_in_code_test() {
+  replayed_recorded("lookup", Code)
+}
+
+pub fn the_recorded_ledger_replays_in_code_test() {
+  replayed_recorded("ledger", Code)
+}
+
+pub fn the_recorded_logs_replay_in_code_test() {
+  replayed_recorded("logs", Code)
+}
+
+pub fn the_recorded_sales_replay_in_code_test() {
+  replayed_recorded("sales", Code)
 }
