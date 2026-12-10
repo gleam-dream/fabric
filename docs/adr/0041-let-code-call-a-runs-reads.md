@@ -38,8 +38,9 @@ and give one answer per question within the run (ADR 0029).
   uncertain: a read has no effect, and a calling tool that may run again
   (`with_replay`) calls it again and runs it. Its repeats of reads that
   succeeded are answered from the record; a failed read is never recalled.
-- Each nested action emits `tool_dispatched` and `tool_settled` with its own
-  id, as a model's call does.
+- Each nested action whose body runs emits `tool_dispatched` and
+  `tool_settled` with its own id, as a model's call does; a read answered from
+  the record, or waiting on an identical one, emits neither.
 - `tool.callable_from(tool, Direct | Code | Both)` says who may call a read:
   the model, code, or both (the default). A tool only code may call is not
   declared to the model, and must be a read (`CodeOnlyToolNotRead`).
@@ -58,7 +59,10 @@ the policy and the memo.
 - `ActionRecord` gains `caller`, and `tool.Call` gains `reads`: code that
   builds either with every field, by label or by position, no longer
   compiles; a match with `..` compiles unchanged.
-- No limit counts a call's reads. Each is a stored action, so a body that calls
+- Each nested read whose body starts reserves family work at its fence, as a
+  model's call does, and one answered from the record reserves none; a family
+  budget that runs out stops the run, as it does for a model's call. No other
+  limit counts a call's reads. Each is a stored action, so a body that calls
   many grows the record, and the work of storing it, with their number.
 - A snapshot's actions include nested ones; code that reads actions as the
   model's calls skips those with a caller.

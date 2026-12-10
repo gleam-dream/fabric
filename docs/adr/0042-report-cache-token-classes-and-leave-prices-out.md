@@ -18,7 +18,8 @@ model, tier and date.
   out, so a run it stored reads back without them, its other totals whole.
 - The token budget counts every input token, as ADR 0035 decided.
 - The default status line shows the share of the input read from the cache,
-  where the provider reported it.
+  where the provider reported it. The share is over all input, so when some
+  replies report no cache count it is a lower bound, never an overstatement.
 - Fabric holds no prices. The benchmark keeps a dated price table of its own
   and reports each run's cost and each arm's.
 - Fabric requires llm_wire 0.4.
