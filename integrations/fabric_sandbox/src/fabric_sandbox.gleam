@@ -487,8 +487,8 @@ fn starting(
               Some(previous.turn)
             _ -> None
           }
-          restored(sandbox, saved.started_from, "this run", owner)
-          |> result.map(fn(found) { Start(found.0, turn, found.1) })
+          rerun_from(sandbox, saved.started_from)
+          |> result.map(fn(found) { Start(found, turn, []) })
         }
         [], Ok(latest) ->
           restored(sandbox, latest.tree, "this run", owner)
@@ -610,6 +610,29 @@ fn seeded_note(kind: String, run: String, tree: TreeId) -> String {
   <> kind
   <> " run "
   <> run
+}
+
+/// The tree a rerun of an action starts from. When it is no longer held
+/// the call fails rather than start from any other tree, so a rerun never
+/// applies an action twice nor drops the run's files.
+fn rerun_from(sandbox: Sandbox, tree: TreeId) -> Result(Workspace, String) {
+  case tree == workspace.tree(workspace.new(sandbox.limits)) {
+    True -> Ok(workspace.new(sandbox.limits))
+    False ->
+      case sandbox.persistence.load(tree) {
+        Ok(Stored(files:, ..)) -> Ok(workspace.restore(sandbox.limits, files))
+        Error(NotRetained) ->
+          Error(
+            "this call ran before, from tree "
+            <> workspace.tree_to_string(tree)
+            <> ", which is no longer held, so it cannot run again without"
+            <> " risking its writes twice; the workspace is unchanged. Call"
+            <> " again to run the code as a new call",
+          )
+        Error(LoadUnavailable(reason)) ->
+          Error("the workspace could not be read: " <> reason)
+      }
+  }
 }
 
 /// The saved tree `tree` of `whose` run `run`, or an empty workspace with

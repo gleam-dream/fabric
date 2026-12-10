@@ -111,7 +111,10 @@ widens it, as `agent.with_recall_scope` does for recalls.
 
 Every call is saved under its action. A rerun of the same action, after its task
 died or its node restarted, starts from the tree that action started from, not
-from what its first attempt saved, so the workspace sees each action once.
+from what its first attempt saved, so the workspace sees each action once. When
+that tree is no longer held (its save failed, or the persistence keeps nothing,
+and the node restarted), the rerun fails and leaves the workspace as it is; the
+model can call again as a new call.
 
 A refused operation (a missing file, a `..` path, a passed limit) raises a Lua
 error naming the reason. The result is what `print` wrote, then the values the

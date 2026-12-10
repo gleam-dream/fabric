@@ -747,6 +747,76 @@ pub fn a_rerun_of_an_action_starts_from_where_it_started_test() {
   assert string.starts_with(next, "2\n")
 }
 
+/// A rerun whose starting tree is no longer held fails, leaving the
+/// workspace as it is, rather than start from another tree and apply the
+/// action twice or drop the run's files.
+pub fn a_rerun_without_its_starting_tree_fails_test() {
+  let #(sandbox, stored) = in_memory_sandbox()
+  let first = run.new_id()
+  let assert [_] = support.run(support.store(), sandbox, first, [counter])
+  let follow = run.new_id()
+  // The continuation's call starts from the source's tree.
+  let assert [ran] = continue_from(sandbox, first, follow)
+  assert string.contains(ran, "\n2\n")
+  let assert Ok(saves) = stored.saves(run.id_to_string(follow))
+  let assert [saved] = saves
+  // A new node whose storage no longer holds that starting tree.
+  let forgetting =
+    persistence.Persistence(..stored, load: fn(tree) {
+      case tree == saved.started_from {
+        True -> Error(persistence.NotRetained)
+        False -> stored.load(tree)
+      }
+    })
+  let restarted =
+    fabric_sandbox.new(process.new_name("delegation-sandbox"))
+    |> fabric_sandbox.with_persistence(forgetting)
+  let assert Ok(Nil) = fabric_sandbox.start(restarted)
+  let assert [again] = continue_from(restarted, first, follow)
+  assert string.starts_with(again, "failed: ")
+  assert string.contains(again, "no longer held")
+  // The run's latest tree is still the one its first attempt saved.
+  let assert Ok(after) = stored.saves(run.id_to_string(follow))
+  assert list.map(after, fn(saved) { saved.tree }) == [saved.tree]
+}
+
+/// Runs `follow` as a continuation of `source` with one `counter` call and
+/// returns each call's result text.
+fn continue_from(
+  sandbox: Sandbox,
+  source: run.RunId,
+  follow: run.RunId,
+) -> List(String) {
+  let assert Ok(coder) =
+    agent.build(fn() {
+      agent.new(
+        "coder",
+        support.scripted([counter]),
+        [fabric_sandbox.tool(sandbox)],
+        policy.always_allow(),
+      )
+    })
+  let assert Ok(start) = input.new([], "carry on")
+  let assert Ok(handle) =
+    fabric.start_with_input(
+      support.store(),
+      coder,
+      id: follow,
+      context: Nil,
+      input: input.with_source(start, source),
+      correlation: None,
+    )
+  let assert Ok(_) = fabric.await(handle, within: duration.seconds(30))
+  let assert Ok(snapshot) = fabric.snapshot(handle)
+  list.map(snapshot.actions, fn(action) {
+    case action.state {
+      run.Succeeded(content) -> support.text(content)
+      run.ToolFailed(content) -> "failed: " <> support.text(content)
+      other -> "unexpected: " <> run.describe_action_state(other)
+    }
+  })
+}
+
 /// A lead whose two sub-agents write the same tree, released in `order`.
 fn released_in_order(child_first: Bool) -> Nil {
   let sandbox = support.sandbox()
