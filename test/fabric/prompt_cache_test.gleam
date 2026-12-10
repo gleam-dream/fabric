@@ -15,7 +15,7 @@ import fabric/tool
 import fabric/view
 import gleam/erlang/process.{type Subject}
 import gleam/list
-import gleam/option.{None}
+import gleam/option.{None, Some}
 import gleam/string
 import gleam/time/duration
 import gleeunit/should
@@ -132,7 +132,7 @@ pub fn an_agent_marks_its_tools_and_latest_exchange_for_five_minutes_test() {
 
 pub fn a_one_hour_cache_marks_every_breakpoint_for_an_hour_test() {
   let seen = process.new_subject()
-  run(fetching(seen) |> agent.with_prompt_cache(model.OneHour))
+  run(fetching(seen) |> agent.with_prompt_cache(Some(model.OneHour)))
   let assert [_, _, last] = requests(seen)
   last.cache_breakpoints
   |> should.equal([
@@ -143,7 +143,7 @@ pub fn a_one_hour_cache_marks_every_breakpoint_for_an_hour_test() {
 
 pub fn without_a_prompt_cache_no_request_is_marked_test() {
   let seen = process.new_subject()
-  run(fetching(seen) |> agent.without_prompt_cache)
+  run(fetching(seen) |> agent.with_prompt_cache(None))
   requests(seen) |> list.map(positions) |> should.equal([[], [], []])
 }
 
