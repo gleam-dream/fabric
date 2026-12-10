@@ -18,7 +18,7 @@ import gleam/dynamic.{type Dynamic}
 import gleam/dynamic/decode
 import gleam/json
 import gleam/list
-import gleam/option.{None}
+import gleam/option.{None, Some}
 import gleam/string
 import gleam/time/duration
 import gleeunit/should
@@ -118,7 +118,7 @@ fn result_of(result: Result(a, b)) -> Result(a, Nil) {
 
 pub fn anthropic_marks_the_system_prompt_and_the_latest_exchange_test() {
   let assert [first, second] =
-    bodies(message.Anthropic, agent.with_prompt_cache(_, model.OneHour))
+    bodies(message.Anthropic, agent.with_prompt_cache(_, Some(model.OneHour)))
   // The first request has no exchange yet: only the system prompt is marked.
   list.length(string.split(first, "cache_control")) |> should.equal(2)
   let ephemeral_hour = dict.from_list([#("type", "ephemeral"), #("ttl", "1h")])
@@ -136,7 +136,7 @@ pub fn anthropic_marks_the_system_prompt_and_the_latest_exchange_test() {
 }
 
 pub fn anthropic_without_a_prompt_cache_sends_no_mark_test() {
-  bodies(message.Anthropic, agent.without_prompt_cache)
+  bodies(message.Anthropic, agent.with_prompt_cache(_, None))
   |> list.any(string.contains(_, "cache_control"))
   |> should.be_false
 }
@@ -144,7 +144,7 @@ pub fn anthropic_without_a_prompt_cache_sends_no_mark_test() {
 pub fn openai_and_google_receive_the_same_body_with_or_without_marks_test() {
   list.each([message.OpenAI, message.Google], fn(provider) {
     bodies(provider, fn(spec) { spec })
-    |> should.equal(bodies(provider, agent.without_prompt_cache))
+    |> should.equal(bodies(provider, agent.with_prompt_cache(_, None)))
   })
 }
 
