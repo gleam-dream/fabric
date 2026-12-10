@@ -1,6 +1,8 @@
 import fabric_sandbox/lua
 import fabric_sandbox/workspace
+import gleam/bit_array
 import gleam/erlang/process.{type Pid}
+import gleam/int
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
@@ -651,4 +653,126 @@ pub fn time_waiting_for_reads_is_not_counted_test() {
     == "done\n"
   // The code's own time is still bounded.
   assert bridged("while true do end", bounds, slow) == "TimedOut"
+}
+
+// the json table ---------------------------------------------------------------
+
+pub fn json_round_trips_test() {
+  assert output(
+      "for _, text in ipairs{'{\"a\":1,\"b\":[true,false,\"x\",2.5],\"c\":{\"d\":\"e\"}}', '[1,2,3]', '\"s\"', '7', 'null', 'true'} do
+         print(json.encode(json.decode(text)) == text)
+       end",
+    )
+    == "true\ntrue\ntrue\ntrue\ntrue\ntrue\n"
+  // Object keys come out sorted, whatever order they went in.
+  assert output("print(json.encode{zeta = 1, alpha = {2, 3}, mid = 'm'})")
+    == "{\"alpha\":[2,3],\"mid\":\"m\",\"zeta\":1}\n"
+}
+
+pub fn json_nested_values_test() {
+  assert output(
+      "local v = json.decode('{\"rows\":[{\"id\":\"a\",\"tags\":[\"x\",\"y\"]},{\"id\":\"b\",\"tags\":[]}],\"meta\":{\"page\":1,\"of\":12}}')
+       print(#v.rows, v.rows[1].tags[2], type(v.rows[2].tags), next(v.rows[2].tags), v.meta.of, math.type(v.meta.page))",
+    )
+    == "2\ty\ttable\tnil\t12\tinteger\n"
+  // An empty table, array or object, is `{}`, as arguments to reads are.
+  assert output("print(json.encode{}, json.encode(json.decode('[]')))")
+    == "{}\t{}\n"
+  assert output("print(json.encode{1, {2, {3, {}}}})") == "[1,[2,[3,{}]]]\n"
+}
+
+pub fn json_null_is_one_value_test() {
+  assert output(
+      "local v = json.decode('[null, {\"x\": null}]')
+       print(v[1] == json.null, v[2].x == json.null, json.null == tools.null)
+       print(json.encode{json.null, a = nil}, json.encode(nil), json.encode())",
+    )
+    == "true\ttrue\ttrue\n[null]\tnull\tnull\n"
+}
+
+pub fn json_errors_raise_a_lua_error_test() {
+  assert output("print(pcall(json.decode, '{'))")
+    == "false\tjson.decode: the text is not JSON that Lua can hold\n"
+  assert output("print(pcall(json.decode, '1e400'))")
+    == "false\tjson.decode: the text is not JSON that Lua can hold\n"
+  assert output("print(pcall(json.decode, {}))")
+    == "false\tjson.decode expects a string\n"
+  assert output("print(pcall(json.encode, {[1] = 'a', [3] = 'c'}))")
+    == "false\tjson.encode: the value is not JSON: a table with number keys that are not 1..n, an array with gaps\n"
+  assert output("print(pcall(json.encode, {[1] = 'a', ['1'] = 'b', x = 1}))")
+    == "false\tjson.encode: the value is not JSON: a table with one key both as a number and as a string\n"
+  assert output("local t = {} t.self = t print(pcall(json.encode, t))")
+    == "false\tjson.encode: the value is not JSON: a table that holds itself\n"
+  assert output("print(pcall(json.encode, {s = '\\255'}))")
+    == "false\tjson.encode: the value is not JSON: a string that is not UTF-8 text\n"
+  assert output("print(pcall(json.encode, print))")
+    == "false\tjson.encode: the value is not JSON: a function or other value JSON cannot hold\n"
+  // Uncaught, it ends the evaluation as any Lua error does.
+  assert output("json.decode('nope')")
+    == "error: json.decode: the text is not JSON that Lua can hold"
+}
+
+/// One `json.encode` can repeat one string many times, so its result is
+/// bounded as `string.rep`'s is.
+pub fn json_encode_past_the_cap_is_refused_test() {
+  assert bounded_output(
+      "local s = string.rep('x', 1000000) return #json.encode{s, s, s, s}",
+    )
+    == "4000013\n"
+  assert bounded_output(
+      "local s = string.rep('x', 1000000) return #json.encode{s, s, s, s, s, s}",
+    )
+    == "error: json.encode would build a string of 6000019 bytes; one string holds at most 5000000 bytes"
+}
+
+/// JSON text from a read reaches Lua as a string when the read's output is
+/// text, and `json.decode` reads it.
+pub fn json_decodes_a_read_output_string_test() {
+  let page = "{\"page\":1,\"rows\":[{\"id\":\"a\"},{\"id\":\"b\"}]}"
+  let answer = fn(_) { Ok("\"" <> string.replace(page, "\"", "\\\"") <> "\"") }
+  assert bridged(
+      "local text = tools.echo{} local v = json.decode(text) print(type(text), #v.rows, v.rows[2].id)",
+      lua.bounds(),
+      answer,
+    )
+    == "string\t2\tb\n"
+}
+
+/// The conversion runs outside Lua: twelve decodes of a 2,000-row document,
+/// about 220 KB each, and a pass over every row take a small part of a
+/// one-second limit. A Lua parser over the same pages took most of ten.
+pub fn json_decode_of_a_large_document_is_fast_test() {
+  let rows =
+    int.range(from: 2000, to: 0, with: [], run: fn(rows, i) { [i, ..rows] })
+    |> list.map(fn(i) {
+      let n = int.to_string(i)
+      "{\"id\":\"INV-"
+      <> n
+      <> "\",\"amount\":"
+      <> n
+      <> ".25,\"requested_by\":\"user"
+      <> int.to_string(i % 50)
+      <> "\",\"approved_by\":\"user"
+      <> int.to_string(i % 47)
+      <> "\",\"tags\":[\"a\",\"b\"],\"note\":null}"
+    })
+  let document = "[" <> string.join(rows, ",") <> "]"
+  let assert Ok(ws) =
+    workspace.write(
+      workspace.new(workspace.limits()),
+      "ledger.json",
+      bit_array.from_string(document),
+    )
+  let bounds = lua.bounds() |> lua.with_timeout(duration.seconds(1))
+  let code =
+    "local n = 0
+     for page = 1, 12 do
+       for _, row in ipairs(json.decode(fs.read('ledger.json'))) do
+         if row.approved_by == row.requested_by then n = n + 1 end
+       end
+     end
+     print(n)"
+  let assert lua.Finished(output:, error: None, ..) =
+    lua.evaluate(ws, code, bounds)
+  assert output == <<"552\n":utf8>>
 }
