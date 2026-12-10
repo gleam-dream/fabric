@@ -29,7 +29,13 @@ prices.
 
 ## Consequences
 
-- `model.Usage` and `run.TokenUsage` gain fields, a breaking change for code
-  that builds them by position.
+- `model.Usage` and `run.TokenUsage` gain fields: code that builds either
+  with every field, by label or by position, no longer compiles; a match with
+  `..` compiles unchanged.
+- The `model_turn` telemetry event gains `cache_read_tokens` and
+  `cache_write_tokens` beside the other token counts, each present only when
+  reported.
+- A graph's stored llm receipts keep neither count, as they keep no thought
+  count, so a receipt read back has none.
 - An application that wants a cost in its status line formats it from the
   meter's token classes and its own prices.

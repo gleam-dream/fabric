@@ -20,6 +20,7 @@
   (slug: "term-receipt", title: [Receipt], body: [A committed graph activation result containing its input, output, resulting application state and route. It fixes a past decision independently of later inference.]),
   (slug: "term-attachment", title: [Attachment], body: [The durable reciprocal relationship through which a parent owns a managed child or fork member.]),
   (slug: "term-family", title: [Family], body: [A root execution and all executions joined through validated parent attachments. Its retention and optional budget span agent and graph runs.]),
+  (slug: "term-ancestor-chain", title: [Ancestor Chain], body: [The runs a run descends from, parent first and root last, as a tool call names them. Each link names the parent run and, for an agent parent, the delegating action and so its turn; a graph parent has no turns. _Avoid_: lineage, which suggests continuations, named apart as the source.]),
   (slug: "term-family-grant", title: [Family Grant], body: [One retained reservation in the root budget ledger. Its logical claim identity prevents the same work from spending capacity twice.]),
   (slug: "term-fork", title: [Fork], body: [One activation-scoped ordered membership of private child graphs. The parent alone owns joining their results into parent state.]),
   (slug: "term-signal", title: [Signal], body: [A versioned typed value delivered to one committed graph wait. Its reference correlates a command but grants no authorization.]),

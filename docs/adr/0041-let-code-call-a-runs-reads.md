@@ -23,14 +23,24 @@ and give one answer per question within the run (ADR 0029).
   person, or hand over, is refused, and the refusal goes to the body.
 - An earlier identical read of the run answers the call from the record (the
   read memo), and identical calls share one body.
+- A body that is itself a read cannot call reads: the call is refused. A read
+  that called reads could call itself and wait on its own result.
 - Nested calls run within the agent's concurrency limit. A body waiting for its
   reads lends its slot, and takes the next free slot back when they are done,
-  so a limit of one cannot deadlock.
-- Recovery: a nested read whose body was lost fails rather than becoming
-  uncertain, since a read has no effect. A lost calling body's queued reads are
-  withdrawn; a calling tool that may run again (`with_replay`) calls them
-  again, and its repeats are answered from the record.
-- `tool.callable_from(tool, Direct | Lua | Both)` says who may call a read:
+  so a limit of one cannot deadlock. A draining runner still runs the nested
+  reads of bodies it is running, so they can finish.
+- Fabric's tool timeout counts the body end to end: it keeps running while the
+  body waits for its reads and for its slot back. A tool may bound its own
+  work more tightly; the sandbox's Lua limit counts only the time the code
+  runs (sandbox ADR 0003).
+- Recovery: a nested read lost with its runner while it ran is withdrawn
+  (`NotStarted`), as the lost caller's queued reads are, rather than failed or
+  uncertain: a read has no effect, and a calling tool that may run again
+  (`with_replay`) calls it again and runs it. Its repeats of reads that
+  succeeded are answered from the record; a failed read is never recalled.
+- Each nested action emits `tool_dispatched` and `tool_settled` with its own
+  id, as a model's call does.
+- `tool.callable_from(tool, Direct | Code | Both)` says who may call a read:
   the model, code, or both (the default). A tool only code may call is not
   declared to the model, and must be a read (`CodeOnlyToolNotRead`).
 - `tool.describing_reads` lets a calling tool render its description from the
@@ -42,7 +52,11 @@ the policy and the memo.
 
 ## Consequences
 
-- `ActionRecord` gains `caller`, and `tool.Call` gains `reads`.
+- `ActionRecord` gains `caller`, and `tool.Call` gains `reads`: code that
+  builds either with every field, by label or by position, no longer
+  compiles; a match with `..` compiles unchanged.
+- No limit counts a call's reads. Each is a stored action, so a body that calls
+  many grows the record, and the work of storing it, with their number.
 - A snapshot's actions include nested ones; code that reads actions as the
   model's calls skips those with a caller.
 - The sandbox binds the reads into Lua (sandbox ADR 0003).

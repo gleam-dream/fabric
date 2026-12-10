@@ -24,16 +24,27 @@ call instead of one turn per read.
 - The tool's description lists each read as a compact Lua signature rendered
   from its input and output schemas, with its description:
   `tools.account{id = string} -> {name = string}: Returns an account.`
-- The `lua` tool replays (two attempts): a call that crashed or lost its
-  runner runs again over the run's latest tree, and its repeated reads are
-  answered from the run's record.
+- Each read the code calls is a nested action of the `lua` call, in the
+  parent's sense, recorded and decided by the policy as the model's calls are.
+- The evaluation's time limit counts only the time the code runs. It pauses
+  while the code waits on a read, its queueing and the wait for its slot back
+  included, so slow reads do not use up the code's time. Fabric's tool timeout
+  still counts the whole call (parent ADR 0041).
+- The `lua` tool replays (two attempts), exactly once over the workspace.
+  Saves are keyed by the Fabric action id, and each persisted save carries the
+  tree its action started from. A rerun of the same action, after its task
+  crashed or its node restarted, starts from that tree, never from what the
+  crashed attempt saved. Its repeated reads that succeeded are answered from
+  the run's record.
 
 Rejected: a Lua module per read, which costs a call to discover; and passing
 outputs as JSON text, which leaves every caller to decode.
 
 ## Consequences
 
-- A replayed evaluation runs after a save that the crash may have followed,
-  so code that writes and then reads its own writes sees them on the rerun.
+- A rerun sees the workspace its first attempt saw, so its writes are applied
+  once. Its output can differ from the first attempt's only through
+  non-determinism, such as the clock or a read that runs again because it
+  failed or was withdrawn.
 - A changed set of reads changes the tool's description, and so the requests
   Fabric sends.
