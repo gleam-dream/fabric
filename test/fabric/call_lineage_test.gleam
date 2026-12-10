@@ -1,9 +1,12 @@
-//// A tool call names the run that started its run (`tool.Call.parent`)
-//// and the run its run carries on from (`tool.Call.source`), so that a tool
+//// A tool call names its run's ancestor chain (`tool.Call.ancestors`) and
+//// the run its family carries on from (`tool.Call.source`), so that a tool
 //// keeping state beside the transcript can start a run's state from them.
 
 import fabric
 import fabric/agent
+import fabric/graph
+import fabric/graph/agent as node
+import fabric/graph/definition
 import fabric/input
 import fabric/internal/controller
 import fabric/internal/record
@@ -48,7 +51,7 @@ fn noting(calls: Subject(tool.Call)) -> agent.Spec(Nil, String) {
   )
 }
 
-pub fn a_root_runs_calls_name_no_parent_and_no_source_test() {
+pub fn a_root_runs_calls_name_no_ancestors_and_no_source_test() {
   let runs = support.store()
   let calls = process.new_subject()
   let noter = support.agent(noting(calls))
@@ -64,7 +67,7 @@ pub fn a_root_runs_calls_name_no_parent_and_no_source_test() {
   let assert Ok(run.Finished(run.Completed(_))) =
     fabric.await(handle, within: duration.seconds(5))
   let assert Ok(call) = process.receive(calls, 5000)
-  #(call.parent, call.source) |> should.equal(#(None, None))
+  #(call.ancestors, call.source) |> should.equal(#([], None))
 }
 
 pub fn a_sub_agents_calls_name_the_parent_run_test() {
@@ -101,7 +104,8 @@ pub fn a_sub_agents_calls_name_the_parent_run_test() {
     fabric.await(handle, within: duration.seconds(5))
   let assert Ok(call) = process.receive(calls, 5000)
   call.run |> should.equal(support.child_id(id, 1, "r1"))
-  #(call.parent, call.source) |> should.equal(#(Some(id), None))
+  #(call.ancestors, call.source)
+  |> should.equal(#([run.AgentParent(id, run.ActionId(1, "r1"))], None))
 }
 
 pub fn a_continuations_calls_name_its_source_run_test() {
@@ -122,7 +126,111 @@ pub fn a_continuations_calls_name_its_source_run_test() {
   let assert Ok(run.Finished(run.Completed(_))) =
     fabric.await(handle, within: duration.seconds(5))
   let assert Ok(call) = process.receive(calls, 5000)
-  #(call.parent, call.source) |> should.equal(#(None, Some(source)))
+  #(call.ancestors, call.source) |> should.equal(#([], Some(source)))
+}
+
+fn researching(
+  child: agent.Agent(Nil, String),
+  name: String,
+  call: String,
+) -> agent.Spec(Nil, String) {
+  let research =
+    tool.define(
+      "research",
+      "Research a topic.",
+      codecs.one_field("topic", codec.string()),
+      codec.string(),
+    )
+  agent.new(
+    name,
+    scripted.plan([scripted.call(call, "research", "{\"topic\":\"x\"}")]),
+    [],
+    policy.always_allow(),
+  )
+  |> agent.with_sub_agent(research, to: child, prompt: fn(topic) { topic })
+}
+
+/// A grandchild's calls name both delegations, parent first, each with the
+/// turn it was asked for; the root's source reaches the whole family.
+pub fn a_grandchilds_calls_name_the_chain_and_the_roots_source_test() {
+  let runs = support.store()
+  let calls = process.new_subject()
+  let grandchild = support.agent(noting(calls))
+  let middle =
+    researching(grandchild, "middle", "m1")
+    |> agent.with_max_depth(2)
+    |> support.agent
+  let front =
+    researching(middle, "front", "f1")
+    |> agent.with_max_depth(2)
+    |> support.agent
+  let id = run.new_id()
+  let source = support.id("earlier")
+  let assert Ok(start) = input.new([], "go")
+  let assert Ok(handle) =
+    fabric.start_with_input(
+      runs,
+      front,
+      id:,
+      context: Nil,
+      input: input.with_source(start, source),
+      correlation: None,
+    )
+  let assert Ok(run.Finished(run.Completed(_))) =
+    fabric.await(handle, within: duration.seconds(5))
+  let assert Ok(call) = process.receive(calls, 5000)
+  let child = support.child_id(id, 1, "f1")
+  call.run |> should.equal(support.child_id(child, 1, "m1"))
+  call.ancestors
+  |> should.equal([
+    run.AgentParent(child, run.ActionId(1, "m1")),
+    run.AgentParent(id, run.ActionId(1, "f1")),
+  ])
+  call.source |> should.equal(Some(source))
+}
+
+/// An agent a graph node runs names the graph activation that started it.
+pub fn a_graph_owned_agents_calls_name_the_graph_link_test() {
+  let runs = support.store()
+  let calls = process.new_subject()
+  let assert Ok(runtime) =
+    node.new(
+      run.DefinitionId("noter", 1),
+      support.agent(noting(calls)),
+      input: codec.int(),
+      prompt: fn(_) { "go" },
+    )
+    |> node.runtime(runs, context: fn(_) { Nil })
+  let id = definition.node_id("agent")
+  let assert Ok(definition) =
+    definition.build(
+      definition.new(
+        run.DefinitionId("owner", 1),
+        entry: id,
+        nodes: [
+          definition.node(
+            id,
+            node.as_operation(runtime),
+            fn(n) { Ok(n) },
+            fn(_, _) { Ok(definition.Finish(1, 1)) },
+            [],
+          ),
+        ],
+        state: codec.int(),
+        answer: codec.int(),
+      )
+      |> definition.with_max_activations(1),
+    )
+  let assert Ok(owner) =
+    graph.new(definition, runs, fn(_) { Nil }, fn(_, _) { Ok(policy.Allow) })
+    |> graph.build
+  let graph_id = support.id("graph-owner")
+  let assert Ok(handle) = graph.start(owner, graph_id, 0, correlation: None)
+  let assert Ok(graph.Completed(1)) =
+    graph.await(handle, within: duration.seconds(5))
+  let assert Ok(call) = process.receive(calls, 5000)
+  call.ancestors |> should.equal([run.GraphParent(graph_id, 1)])
+  call.source |> should.equal(None)
 }
 
 /// The record keeps the source, so a recovered run's calls name it too.

@@ -175,7 +175,7 @@ pub fn requests_and_tool_calls_carry_the_run_and_its_correlation_test() {
     run: id,
     action: run.ActionId(1, "c1"),
     correlation: ticket,
-    parent: None,
+    ancestors: [],
     source: None,
   ))
 }

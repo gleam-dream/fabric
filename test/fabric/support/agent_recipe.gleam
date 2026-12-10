@@ -133,7 +133,7 @@ pub fn runtime(
                         run: run_id.from_string(state.run),
                         action: action.id,
                         correlation: state.correlation,
-                        parent: None,
+                        ancestors: [],
                         source: None,
                       ),
                       action.call.name,

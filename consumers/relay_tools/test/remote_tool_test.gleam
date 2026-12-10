@@ -181,7 +181,7 @@ pub fn a_typed_tool_answers_with_its_structured_output_test() {
       id,
       run.ActionId(1, "c1"),
       correlation,
-      None,
+      [],
       None,
     )),
   )

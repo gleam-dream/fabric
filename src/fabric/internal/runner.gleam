@@ -247,8 +247,9 @@ pub fn work(setup: Setup(context), context: context) -> Work {
       let run_id = state.run
       let root = state.root
       let correlation = state.correlation
-      let parent = option.map(state.parent, parent_run)
-      let source = option.map(state.source, run_id.from_string)
+      let parent = state.parent
+      let source = state.source
+      let store = setup.store
       let handler = case
         setup.env.view,
         call.name == view.recall_tool,
@@ -280,14 +281,16 @@ pub fn work(setup: Setup(context), context: context) -> Work {
       // Runs in the action's task.
       fn() {
         let task = process.self()
+        // Read here, in the action's task, so the runner never waits on it.
+        let #(ancestors, source) = ancestry.chain(store, parent, source)
         handler(
           context,
           tool.Call(
             run: run_id.from_string(run_id),
             action: id,
             correlation:,
-            parent:,
-            source:,
+            ancestors:,
+            source: option.map(source, run_id.from_string),
           ),
           arguments,
           fn(outcome, summary) {
@@ -317,15 +320,6 @@ pub fn work(setup: Setup(context), context: context) -> Work {
       start_child(setup, context, parent, id, child, call)
     },
   )
-}
-
-/// The run a parent attachment names.
-fn parent_run(parent: run.Parent) -> run.RunId {
-  case parent {
-    run.AgentParent(run:, ..)
-    | run.GraphParent(run:, ..)
-    | run.GraphBranch(run:, ..) -> run
-  }
 }
 
 /// A recall of content an earlier run's record keeps (ADR 0034): read

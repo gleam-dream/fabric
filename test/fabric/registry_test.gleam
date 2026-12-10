@@ -273,7 +273,7 @@ fn call() -> tool.Call {
     run: run_id.from_string("registry"),
     action: run.ActionId(1, "c1"),
     correlation: correlation.from_key("registry"),
-    parent: None,
+    ancestors: [],
     source: None,
   )
 }
