@@ -162,9 +162,12 @@ pub type ConfigError {
   InvalidToolName(String)
   /// The tool's input codec has no JSON Schema to declare to the model.
   ToolSchemaUnavailable(String)
-  /// A tool callable only from code (`tool.callable_from(tool, tool.Lua)`)
+  /// A tool callable only from code (`tool.callable_from(tool, tool.Code)`)
   /// is not a read: only reads may be called from code.
   CodeOnlyToolNotRead(String)
+  /// The read `read`, callable from code, has a name that the code `tool`
+  /// runs keeps for itself (`tool.reserving_read_names`).
+  ReservedReadName(read: String, tool: String)
   /// The answer codec (`with_answer`) has no JSON Schema to give the model.
   AnswerSchemaUnavailable
   /// A status line (`with_status_line`) is set without a view
@@ -708,6 +711,12 @@ pub fn describe_config_error(error: ConfigError) -> String {
       "the tool "
       <> name
       <> " is callable only from code, which only a read (tool.read) may be"
+    ReservedReadName(read, tool) ->
+      "the read "
+      <> read
+      <> " is callable from code, but the code of the tool "
+      <> tool
+      <> " keeps that name for itself"
     AnswerSchemaUnavailable ->
       "the answer codec given to agent.with_answer has no JSON Schema"
     StatusLineWithoutView ->
@@ -911,6 +920,7 @@ fn tool_error(error: registry.RegistryError) -> ConfigError {
     registry.InvalidName(name) -> InvalidToolName(name)
     registry.SchemaUnavailable(name) -> ToolSchemaUnavailable(name)
     registry.CodeOnlyNotRead(name) -> CodeOnlyToolNotRead(name)
+    registry.ReservedReadName(read, tool) -> ReservedReadName(read, tool)
     registry.InvalidToolLimit(name, limit, value, minimum, maximum) ->
       InvalidToolLimit(
         name,

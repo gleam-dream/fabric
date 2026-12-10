@@ -60,11 +60,12 @@ pub type Message {
   PollChildren
   ChildrenRead(List(#(ActionId, controller.ChildResult)))
   StoreDown
-  /// The body of the running action `caller` calls reads of the run
-  /// (`tool.call_reads`); `reply` gets their results once every one has
-  /// one.
+  /// The body of the running action `caller`, in its task `task`, calls
+  /// reads of the run (`tool.call_reads`); `reply` gets their results once
+  /// every one has one.
   Nested(
     caller: ActionId,
+    task: Pid,
     calls: List(#(String, String)),
     reply: Subject(List(Result(String, tool.ReadError))),
   )

@@ -68,7 +68,7 @@ case message {
 
 ### `agent.ConfigError` and `agent.Limit` have new variants
 
-**What changed.** `agent.build` reports the new view settings' problems with new variants: `agent.StatusLineWithoutView` for `with_status_line` without `with_view`, `agent.RecallScopeWithoutView` for `with_recall_scope` without `with_view`, and `agent.InvalidLimit(agent.ViewWindow, value, 1, maximum)` for a window below 1. A tool of the agent's own named like a view tool is refused with the existing `DuplicateToolName`. A tool callable only from code (`tool.callable_from(tool, tool.Lua)`) that is not a read is refused with `agent.CodeOnlyToolNotRead`.
+**What changed.** `agent.build` reports the new view settings' problems with new variants: `agent.StatusLineWithoutView` for `with_status_line` without `with_view`, `agent.RecallScopeWithoutView` for `with_recall_scope` without `with_view`, and `agent.InvalidLimit(agent.ViewWindow, value, 1, maximum)` for a window below 1. A tool of the agent's own named like a view tool is refused with the existing `DuplicateToolName`. A tool callable only from code (`tool.callable_from(tool, tool.Code)`) that is not a read is refused with `agent.CodeOnlyToolNotRead`, and a read callable from code named like a name the code of another tool keeps for itself (`tool.reserving_read_names`; `all` and `null` for the `lua` tool of `fabric_sandbox`) with `agent.ReservedReadName`.
 
 **Who is affected.** Code that matches `agent.ConfigError` or `agent.Limit` exhaustively: it no longer compiles.
 
@@ -116,15 +116,15 @@ tool.Call(
 )
 ```
 
-Compare calls by their fields: `reads` holds a function, so two calls of the same action are not `==`.
+Compare calls by their fields: `reads` holds a function, so two calls of the same action may not be `==`.
 
 ### `run.ActionRecord` has a `caller` field
 
 **What changed.** A tool body can call reads of its run (`tool.call_reads`), as the `lua` tool of `fabric_sandbox` does for Lua code. Each such call is an action of the batch, nested under the calling one: `run.ActionRecord.caller` names its caller, and its id extends the caller's (`c1/1`, `c1/2`). Its result goes to the caller, never to the model; the snapshot's actions include it. `caller` is `None` for every call the model made. The record stores it from version 11; with an earlier writer, a body's calls get `tool.Unavailable` and nothing is recorded.
 
-The policy sees each call as it sees a model's (`policy.ToolCall` with the nested id). An approval cannot be asked for from code, so `RequireApproval` and `HandOver` refuse such a call.
+The policy sees each call as it sees a model's (`policy.ToolCall` with the nested id). An approval cannot be asked for from code, so `RequireApproval` and `HandOver` refuse such a call. Each nested call whose body runs emits the `tool_dispatched` and `tool_settled` telemetry events, with its nested id (`c1/1`), as a model's call does.
 
-**Who is affected.** Code that constructs a `run.ActionRecord` by position, and code that treats every action of a snapshot as a call the model made.
+**Who is affected.** Code that constructs a `run.ActionRecord` by position, code that treats every action of a snapshot as a call the model made, and telemetry handlers that expect `tool_dispatched` and `tool_settled` only for the model's calls.
 
 **What to do.** Add `caller: None` where you construct a record, and skip actions with a `caller` where only the model's calls matter.
 

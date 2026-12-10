@@ -10,7 +10,7 @@
 ////   benchmark's status line.
 //// - `Code`: the view, with the sandbox's `lua` tool, whose code may call
 ////   the task's reads; the model may call them too (`tool.Both`).
-//// - `CodeOnly`: the same, but only code calls the reads (`tool.Lua`).
+//// - `CodeOnly`: the same, but only code calls the reads (`tool.Code`).
 ////
 //// In the first three arms only the model calls the reads
 //// (`tool.Direct`), so the three arms of who calls them are `view`,
@@ -69,7 +69,7 @@ pub fn callers(arm: Arm) -> tool.Callers {
   case arm {
     Full | Compact | View -> tool.Direct
     Code -> tool.Both
-    CodeOnly -> tool.Lua
+    CodeOnly -> tool.Code
   }
 }
 

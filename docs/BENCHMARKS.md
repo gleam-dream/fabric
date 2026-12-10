@@ -110,7 +110,7 @@ live runs below are explicit commands.
   - `code`: the view, with the sandbox's `lua` tool, whose code may call the
     task's reads (`tool.call_reads`); the model may call them too
     (`tool.Both`).
-  - `code_only`: the same, but only code calls the reads (`tool.Lua`): they
+  - `code_only`: the same, but only code calls the reads (`tool.Code`): they
     are not declared to the model.
 
   The task's application tools are reads (`tool.read`). In `full`, `compact`

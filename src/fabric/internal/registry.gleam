@@ -27,6 +27,9 @@ pub type RegistryError {
   SchemaUnavailable(String)
   /// The tool is callable only from code, and is not a read.
   CodeOnlyNotRead(String)
+  /// The read `read`, callable from code, has a name the code of `tool`
+  /// keeps for itself.
+  ReservedReadName(read: String, tool: String)
   /// A tool's own bound is outside `minimum..maximum`.
   InvalidToolLimit(
     name: String,
@@ -124,10 +127,30 @@ pub fn new(
         }
       }
     })
+  let registry = Registry(..registry, order: list.reverse(registry.order))
+  let errors = list.append(list.reverse(errors), reserved_names(registry))
   case errors {
-    [] -> Ok(Registry(..registry, order: list.reverse(registry.order)))
-    _ -> Error(list.reverse(errors))
+    [] -> Ok(registry)
+    _ -> Error(errors)
   }
+}
+
+/// The reads code may call whose names a tool that runs code keeps for
+/// itself (`fabric/tool.reserving_read_names`), in tool order.
+fn reserved_names(registry: Registry(context)) -> List(RegistryError) {
+  let reads = code_reads(registry)
+  list.flat_map(registry.order, fn(name) {
+    case dict.get(registry.tools, name) {
+      Error(Nil) -> []
+      Ok(tool) ->
+        list.filter_map(reads, fn(read) {
+          case list.contains(tool.reserved(tool), read.name) {
+            True -> Ok(ReservedReadName(read.name, name))
+            False -> Error(Nil)
+          }
+        })
+    }
+  })
 }
 
 /// The providers' grammar, `^[a-zA-Z0-9_-]{1,64}$`, as llm_wire admits it.
@@ -267,6 +290,14 @@ pub fn recall_key(
   case dict.get(registry.tools, name) {
     Ok(tool) -> tool.recall_key(tool, arguments)
     Error(Nil) -> Error(Nil)
+  }
+}
+
+/// Whether `name` is a registered read (`fabric/tool.read`).
+pub fn is_read(registry: Registry(context), name: String) -> Bool {
+  case dict.get(registry.tools, name) {
+    Ok(tool) -> tool.is_read(tool)
+    Error(Nil) -> False
   }
 }
 

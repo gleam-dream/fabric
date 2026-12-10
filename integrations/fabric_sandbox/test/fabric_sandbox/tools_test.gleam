@@ -9,8 +9,10 @@ import fabric/policy
 import fabric/run
 import fabric/tool
 import fabric_sandbox
+import fabric_sandbox/lua
 import fabric_sandbox/support
 import gleam/erlang/process.{type Subject}
+import gleam/int
 import gleam/list
 import gleam/option.{type Option, None}
 import gleam/string
@@ -193,7 +195,7 @@ pub fn the_description_lists_the_reads_as_lua_signatures_test() {
         }),
         [
           fabric_sandbox.tool(sandbox),
-          account(process.new_subject()) |> tool.callable_from(tool.Lua),
+          account(process.new_subject()) |> tool.callable_from(tool.Code),
         ],
         policy.always_allow(),
       )
@@ -213,4 +215,174 @@ pub fn the_description_lists_the_reads_as_lua_signatures_test() {
     lua.description,
     "tools.account{id = string} -> {name = string, tags = {string...}, owner = string|null}: An account by its id.",
   )
+}
+
+/// Runs `code` as one `lua` call over `sandbox` with `tools` beside the
+/// `lua` tool, and returns the call's result text.
+fn run_with(
+  sandbox: fabric_sandbox.Sandbox,
+  code: String,
+  tools: List(tool.Tool(Nil)),
+) -> String {
+  let assert Ok(coder) =
+    agent.build(fn() {
+      agent.new(
+        "coder",
+        support.scripted([code]),
+        [fabric_sandbox.tool(sandbox), ..tools],
+        policy.always_allow(),
+      )
+    })
+  let assert Ok(handle) =
+    fabric.start(
+      support.store(),
+      coder,
+      id: run.new_id(),
+      context: Nil,
+      prompt: "go",
+      correlation: None,
+    )
+  let assert Ok(run.Finished(run.Completed(answer))) =
+    fabric.await(handle, within: duration.seconds(30))
+  support.text(answer)
+}
+
+type Total {
+  Total(numbers: List(Int), scale: Int)
+}
+
+/// A read `total`: the sum of `numbers`, times `scale`.
+fn total() -> tool.Tool(Nil) {
+  let input = {
+    use numbers <- codec.field(
+      "numbers",
+      codec.list(codec.int()),
+      get: fn(t: Total) { t.numbers },
+    )
+    use scale <- codec.field("scale", codec.int(), get: fn(t: Total) { t.scale })
+    codec.success(Total(numbers:, scale:))
+  }
+  tool.define("total", "A scaled sum.", input, codec.int())
+  |> tool.read(fn(_context, _call, t: Total) {
+    Ok(int.sum(t.numbers) * t.scale)
+  })
+}
+
+pub fn arguments_are_coerced_to_the_input_schema_test() {
+  // An empty table where a list is expected is an empty list, and a whole
+  // float where an integer is expected is that integer.
+  let text =
+    run_with(
+      support.sandbox(),
+      "print(tools.total{numbers = {}, scale = 4 / 2})
+       print(tools.total{numbers = {1, 2}, scale = 6 / 2})
+       print(pcall(tools.total, {numbers = {1}, scale = 1.5}))",
+      [total()],
+    )
+  let assert ["0", "9", fractional] = output(text)
+  assert string.starts_with(fractional, "false\ttotal: invalid arguments")
+}
+
+pub fn waiting_on_reads_is_not_lua_time_test() {
+  let sandbox =
+    fabric_sandbox.new(process.new_name("sandbox-test"))
+    |> fabric_sandbox.with_bounds(
+      lua.bounds() |> lua.with_timeout(duration.milliseconds(200)),
+    )
+  let assert Ok(Nil) = fabric_sandbox.start(sandbox)
+  let slow =
+    tool.define(
+      "slow",
+      "Waits, then answers.",
+      one_field("ms", codec.int()),
+      codec.int(),
+    )
+    |> tool.read(fn(_context, _call, ms: Int) {
+      process.sleep(ms)
+      Ok(ms)
+    })
+  // Three reads of 150 ms each wait 450 ms, past the 200 ms Lua limit.
+  let text =
+    run_with(
+      sandbox,
+      "local n = 0 for i = 1, 3 do n = n + tools.slow{ms = 150 + i} end print(n)",
+      [slow],
+    )
+  assert output(text) == ["456"]
+}
+
+pub fn a_read_with_a_name_the_bridge_keeps_is_refused_test() {
+  let named = fn(name) {
+    tool.define(name, "Kept.", one_field("x", codec.string()), codec.string())
+    |> tool.read(fn(_, _, x: String) { Ok(x) })
+  }
+  let built =
+    agent.build(fn() {
+      agent.new(
+        "coder",
+        support.scripted([]),
+        [fabric_sandbox.tool(support.sandbox()), named("all"), named("null")],
+        policy.always_allow(),
+      )
+    })
+  assert built
+    == Error([
+      agent.ReservedReadName("all", "lua"),
+      agent.ReservedReadName("null", "lua"),
+    ])
+}
+
+pub fn signatures_quote_names_that_are_not_lua_names_test() {
+  let requests = process.new_subject()
+  let input = {
+    use first <- codec.field(
+      "first-name",
+      codec.string(),
+      get: fn(p: #(String, String)) { p.0 },
+    )
+    use mode <- codec.field(
+      "end",
+      codec.string_enum([#("say \"hi\"", "hi"), #("plain", "plain")]),
+      get: fn(p: #(String, String)) { p.1 },
+    )
+    codec.success(#(first, mode))
+  }
+  let orders =
+    tool.define("get-orders", "Orders.", input, codec.string())
+    |> tool.read(fn(_, _, p: #(String, String)) { Ok(p.0) })
+  let assert Ok(coder) =
+    agent.build(fn() {
+      agent.new(
+        "coder",
+        model.new(fn(request: model.Request) {
+          process.send(requests, request.tools)
+          Ok(model.FinalAnswer("done", None))
+        }),
+        [fabric_sandbox.tool(support.sandbox()), orders],
+        policy.always_allow(),
+      )
+    })
+  let assert Ok(handle) =
+    fabric.start(
+      support.store(),
+      coder,
+      id: run.new_id(),
+      context: Nil,
+      prompt: "go",
+      correlation: None,
+    )
+  let assert Ok(_) = fabric.await(handle, within: duration.seconds(10))
+  let assert Ok([lua, _]) = process.receive(requests, 1000)
+  assert string.contains(
+    lua.description,
+    "tools[\"get-orders\"]{[\"first-name\"] = string, [\"end\"] = \"say \\\"hi\\\"\"|\"plain\"} -> string: Orders.",
+  )
+  // The read is called by its quoted name.
+  let text =
+    run_with(
+      support.sandbox(),
+      "print(tools['get-orders']{['first-name'] = 'ana', ['end'] = 'plain'})",
+      [orders],
+    )
+  assert output(text) == ["ana"]
 }

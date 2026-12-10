@@ -18,7 +18,13 @@
 ////   does.
 ////
 //// Another tree is read only, and only through `Reach.trees`: a tree no
-//// one holds any more, or a malformed id, raises a Lua error.
+//// one holds any more, or a malformed id, raises a Lua error. One
+//// evaluation fetches each tree it reads once.
+////
+//// The `tools` table, when the evaluation may call reads (`with_tools`):
+//// `tools.<name>(arguments)` calls one, `tools.all{{name, arguments}, ...}`
+//// several at once. The time limit (`with_timeout`) counts only the time
+//// the code runs: its clock stops while the code waits for reads.
 ////
 //// A refused operation (a missing file, a bad path, a passed limit) raises
 //// a Lua error that names the reason; `pcall` catches it.
@@ -69,7 +75,8 @@ pub fn with_output_bytes(bounds: Bounds, bytes: Int) -> Bounds {
   Bounds(..bounds, output_bytes: int.max(1, bytes))
 }
 
-/// How long one evaluation may run; at least 1 ms.
+/// How long one evaluation's code may run; at least 1 ms. Time it waits
+/// for the reads it calls (`with_tools`) is not counted.
 pub fn with_timeout(bounds: Bounds, timeout: Duration) -> Bounds {
   Bounds(..bounds, timeout_ms: int.max(1, duration.to_milliseconds(timeout)))
 }
@@ -135,10 +142,17 @@ pub fn reach() -> Reach {
 /// output as JSON or the message of the Lua error its call raises.
 ///
 /// Arguments go to JSON as tables do: a table with keys 1..n is an array,
-/// any other table an object, an empty one `{}`, and `nil` or `tools.null`
-/// `null`; no arguments are `{}`. An output comes back as a table for an
-/// object, a sequence from 1 for an array, a string, number or boolean, and
-/// `tools.null` for null.
+/// one with string keys an object, an empty one `{}`, and `nil` or
+/// `tools.null` `null`; no arguments are `{}`. A table with only number
+/// keys that are not 1..n (an array with gaps), with one key both as a
+/// number and as a string, or that holds itself, a string that is not
+/// UTF-8, a function and a number that is not finite raise a Lua error
+/// naming the read, as does a `tools.all` batch whose keys are not 1..n.
+/// An output comes back as a table for an object, a sequence from 1 for an
+/// array, a string, number or boolean, and `tools.null` for null; an
+/// integer beyond 64 bits comes back as a float, as Lua reads such a
+/// numeral, and an output that is not JSON, or holds a number beyond any
+/// float, raises a Lua error naming the read.
 pub fn with_tools(
   reach: Reach,
   names: List(String),
@@ -174,14 +188,6 @@ pub fn evaluate_reaching(
   reach: Reach,
 ) -> Evaluation {
   let trees = reach.trees
-  let tree_read = fn(id: BitArray, path_bytes: BitArray) {
-    use found <- result.try(tree(trees, id))
-    read(found, path_bytes)
-  }
-  let tree_list = fn(id: BitArray, prefix: BitArray) {
-    use found <- result.map(tree(trees, id))
-    list(found, prefix)
-  }
   ffi_evaluate(
     code,
     workspace,
@@ -191,8 +197,9 @@ pub fn evaluate_reaching(
       delete:,
       list:,
       exists:,
-      tree_read:,
-      tree_list:,
+      tree: tree(trees, _),
+      tree_read: read,
+      tree_list: list,
       tool_names: reach.tool_names,
       call_tools: reach.call_tools,
     ),
@@ -217,8 +224,10 @@ type Files {
     delete: fn(Workspace, BitArray) -> Result(Workspace, String),
     list: fn(Workspace, BitArray) -> List(String),
     exists: fn(Workspace, BitArray) -> Bool,
-    tree_read: fn(BitArray, BitArray) -> Result(BitArray, String),
-    tree_list: fn(BitArray, BitArray) -> Result(List(String), String),
+    /// Another tree by its id; the evaluator fetches each tree once.
+    tree: fn(BitArray) -> Result(Workspace, String),
+    tree_read: fn(Workspace, BitArray) -> Result(BitArray, String),
+    tree_list: fn(Workspace, BitArray) -> List(String),
     tool_names: List(String),
     call_tools: fn(List(#(String, String))) -> List(Result(String, String)),
   )

@@ -28,6 +28,7 @@
 import fabric/run
 import fabric/tool
 import fabric_sandbox/internal/ask
+import fabric_sandbox/internal/coerce
 import fabric_sandbox/internal/signature
 import fabric_sandbox/lua.{type Bounds}
 import fabric_sandbox/persistence.{
@@ -383,6 +384,8 @@ pub fn tool(sandbox: Sandbox) -> tool.Tool(context) {
   |> tool.describing_reads(fn(reads) {
     description(sandbox) <> signature.describe(reads)
   })
+  // `tools.all` and `tools.null` are the Lua bridge's own.
+  |> tool.reserving_read_names(["all", "null"])
   // A call that crashed or lost its runner runs again: the reads it made
   // are answered from the run's record.
   |> tool.with_replay(replay_attempts)
@@ -405,7 +408,7 @@ fn description(sandbox: Sandbox) -> String {
   <> "fs.read_tree(tree, path) and fs.list_tree(tree, [prefix]) read another tree, read only, by the id a result names, such as a sub-agent's. "
   <> "A sub-agent's workspace starts as a copy of yours as your previous turn left it: write the files it needs, then delegate in a later turn. "
   <> "Paths are relative, like notes/todo.md. The result is what print() writes, then the "
-  <> "values the code returns. No network, OS or real files. Each call has "
+  <> "values the code returns. No network, OS or real files. Each call's code may run for "
   <> int.to_string(lua.timeout_ms(bounds) / 1000)
   <> " s; a result shows "
   <> int.to_string(lua.output_bytes(bounds))
@@ -460,18 +463,22 @@ fn call_lua(
     }
     Ok(Start(before:, turn:, notes:)) -> {
       process.send(subject, Began(owner:, action: call.action, before:, turn:))
+      let reads = tool.callable_reads(call)
       let reach =
         lua.reach()
-        |> lua.with_tools(
-          list.map(tool.callable_reads(call), fn(read) { read.name }),
-          fn(calls) {
-            tool.call_reads(call, calls)
-            |> list.zip(calls, _)
-            |> list.map(fn(pair) {
-              result.map_error(pair.1, read_error(pair.0.0, _))
-            })
-          },
-        )
+        |> lua.with_tools(list.map(reads, fn(read) { read.name }), fn(calls) {
+          list.map(calls, fn(called: #(String, String)) {
+            case list.find(reads, fn(read) { read.name == called.0 }) {
+              Ok(read) -> #(called.0, coerce.arguments(read.input, called.1))
+              Error(Nil) -> called
+            }
+          })
+          |> tool.call_reads(call, _)
+          |> list.zip(calls, _)
+          |> list.map(fn(pair) {
+            result.map_error(pair.1, read_error(pair.0.0, _))
+          })
+        })
       let #(after, text) = execute(sandbox, asking, before, code, notes, reach)
       process.send(
         subject,

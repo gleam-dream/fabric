@@ -61,11 +61,11 @@ type Message(identity, outcome) {
   Expired(Pid)
   Done(identity, Result(outcome, String))
   Exited(Pid, process.ExitReason)
-  /// A running body waits for work it started (its calls of reads): its
-  /// slot is lent to other jobs until it is resumed.
-  Suspend(identity)
+  /// A running body, in its task `Pid`, waits for work it started (its
+  /// calls of reads): its slot is lent to other jobs until it is resumed.
+  Suspend(identity, Pid)
   /// The body may go on once a slot is free: `go` is called then.
-  Resume(identity, go: fn() -> Nil)
+  Resume(identity, Pid, go: fn() -> Nil)
 }
 
 type Loop(identity, outcome) {
@@ -110,20 +110,27 @@ pub fn submit(
   process.send(executor.subject, Submit(jobs))
 }
 
-/// Lends the slot of the running body `id` while it waits for work it
-/// started. Its timeout still runs.
-pub fn suspend(executor: Executor(identity, outcome), id: identity) -> Nil {
-  process.send(executor.subject, Suspend(id))
+/// Lends the slot of the running body `id`, in its task `task`, while it
+/// waits for work it started. Its timeout still runs. A task that no
+/// longer runs `id` (an attempt that timed out, say) lends nothing.
+pub fn suspend(
+  executor: Executor(identity, outcome),
+  id: identity,
+  task: Pid,
+) -> Nil {
+  process.send(executor.subject, Suspend(id, task))
 }
 
-/// Gives the suspended body `id` a slot back, ahead of queued jobs, and
-/// calls `go` once it has one; at once if `id` is not suspended.
+/// Gives the suspended body `id`, in its task `task`, a slot back, ahead
+/// of queued jobs, and calls `go` once it has one; at once if that task is
+/// not suspended.
 pub fn resume(
   executor: Executor(identity, outcome),
   id: identity,
+  task: Pid,
   go: fn() -> Nil,
 ) -> Nil {
-  process.send(executor.subject, Resume(id, go))
+  process.send(executor.subject, Resume(id, task, go))
 }
 
 /// Kills every task, reports whatever finished first, then `Stopped`.
@@ -164,28 +171,18 @@ fn serve(state: Loop(identity, outcome)) -> Nil {
       serve(state)
     }
     Expired(pid) -> serve(expire(state, pid))
-    Suspend(id) ->
-      case running_pid(state, id) {
-        Ok(pid) -> serve(Loop(..state, suspended: [pid, ..state.suspended]))
-        Error(Nil) -> serve(state)
+    Suspend(id, pid) ->
+      case runs(state, pid, id) && !list.contains(state.suspended, pid) {
+        True -> serve(Loop(..state, suspended: [pid, ..state.suspended]))
+        False -> serve(state)
       }
-    Resume(id, go) ->
-      case running_pid(state, id) {
-        Ok(pid) ->
-          case list.contains(state.suspended, pid) {
-            True ->
-              serve(
-                Loop(
-                  ..state,
-                  resuming: list.append(state.resuming, [#(pid, go)]),
-                ),
-              )
-            False -> {
-              go()
-              serve(state)
-            }
-          }
-        Error(Nil) -> {
+    Resume(id, pid, go) ->
+      case runs(state, pid, id) && list.contains(state.suspended, pid) {
+        True ->
+          serve(
+            Loop(..state, resuming: list.append(state.resuming, [#(pid, go)])),
+          )
+        False -> {
           go()
           serve(state)
         }
@@ -262,23 +259,15 @@ fn drain(state: Loop(identity, outcome)) -> Nil {
         Exited(pid, _) if pid == state.parent -> Nil
         Exited(pid, _) ->
           drain(Loop(..state, running: dict.delete(state.running, pid)))
-        Submit(_) | Stop | Began(_) | Expired(_) | Suspend(_) | Resume(..) ->
+        Submit(_) | Stop | Began(_) | Expired(_) | Suspend(..) | Resume(..) ->
           drain(state)
       }
   }
 }
 
-fn running_pid(
-  state: Loop(identity, outcome),
-  id: identity,
-) -> Result(Pid, Nil) {
-  dict.to_list(state.running)
-  |> list.find_map(fn(entry) {
-    case entry.1 == id {
-      True -> Ok(entry.0)
-      False -> Error(Nil)
-    }
-  })
+/// Whether the task `pid` runs the job `id`.
+fn runs(state: Loop(identity, outcome), pid: Pid, id: identity) -> Bool {
+  dict.get(state.running, pid) == Ok(id)
 }
 
 /// Bodies that hold a slot: running and not suspended.

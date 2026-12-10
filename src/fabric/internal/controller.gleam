@@ -1650,6 +1650,25 @@ fn nested_from(
   }
 }
 
+/// The tool of `caller`, a running action the model called, whose body may
+/// call reads (`CodeCalls`); otherwise why its calls get no result.
+pub fn calling_tool(state: State, caller: ActionId) -> Result(String, String) {
+  case state.phase {
+    Acting(_, actions) ->
+      list.find(actions, fn(action) {
+        action.id == caller
+        && action.caller == None
+        && action.child == None
+        && action.state == run.Running
+      })
+      |> result.map(fn(action) { action.call.name })
+      |> result.replace_error("the calling action is not running in this run")
+    Stopping(..) -> Error("the run is stopping")
+    AwaitingModel(_) | Ended(_) | NeverStarted ->
+      Error("the calling action is not running in this run")
+  }
+}
+
 /// Whether `id` names a nested action of the current batch (`CodeCalls`).
 pub fn is_nested(state: State, id: ActionId) -> Bool {
   list.any(current(state), fn(action) {
@@ -1657,14 +1676,14 @@ pub fn is_nested(state: State, id: ActionId) -> Bool {
   })
 }
 
-/// The results of the nested actions `ids` once none of them is still to
-/// run: `Ok` with each one's state, in order. `Error(Nil)` while one is
-/// queued or running. An id the batch does not hold (the run moved on) has
-/// no state.
+/// The nested actions `ids` once none of them is still to run: `Ok` with
+/// each one's record, in order. `Error(Nil)` while one is queued or
+/// running. An id the batch does not hold (the run moved on) has no
+/// record.
 pub fn nested_states(
   state: State,
   ids: List(ActionId),
-) -> Result(List(Option(ActionState)), Nil) {
+) -> Result(List(Option(ActionRecord)), Nil) {
   let actions = list.append(state.history, current(state))
   list.try_map(ids, fn(id) {
     case list.find(actions, fn(action) { action.id == id }) {
@@ -1673,9 +1692,9 @@ pub fn nested_states(
           run.Queued | run.Running | run.AwaitingApproval(..) ->
             case state.phase {
               Acting(..) | Stopping(..) -> Error(Nil)
-              _ -> Ok(Some(action.state))
+              _ -> Ok(Some(action))
             }
-          other -> Ok(Some(other))
+          _ -> Ok(Some(action))
         }
       Error(Nil) -> Ok(None)
     }
@@ -2181,7 +2200,7 @@ fn lose(
 }
 
 /// `lose` for a whole record: a read called from a tool body that lost its
-/// result failed, since it changed nothing (`lost_state`).
+/// result is withdrawn (`lost_state`).
 fn lose_record(
   id: ActionId,
   evidence: String,
@@ -2199,11 +2218,13 @@ fn lose_record(
 }
 
 /// What a tool action whose body ended without a result becomes: an
-/// uncertain effect, or for a read called from a tool body, a failure its
-/// caller reads, since a read changes nothing.
+/// uncertain effect, or, for a read called from a tool body, withdrawn as
+/// a queued one is. A read changes nothing, and a withdrawn read is never
+/// taken as the result of an identical one (`follow`), so the caller, run
+/// again after a lost runner, runs the read again.
 fn lost_state(action: ActionRecord, evidence: String) -> ActionState {
   case action.caller {
-    Some(_) -> run.ToolFailed(invocation.error_content(evidence))
+    Some(_) -> run.NotStarted
     None -> run.Uncertain(evidence)
   }
 }
@@ -2684,8 +2705,9 @@ pub fn abandon(state: State) -> State {
             case action.state, action.child {
               run.Running, None ->
                 ActionRecord(..action, state: lost_state(action, lost_evidence))
-              // A read called from a body that is lost is withdrawn: the
-              // body, run again, calls it again.
+              // A read called from a body that is lost is withdrawn, running
+              // (`lost_state`) or queued: the body, run again, calls it
+              // again.
               run.Queued, None if action.caller != None ->
                 ActionRecord(..action, state: run.NotStarted)
               // The child run is durable: it exists, or recovery starts it.

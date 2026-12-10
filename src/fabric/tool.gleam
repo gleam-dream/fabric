@@ -166,10 +166,10 @@ pub type Call {
 }
 
 /// Who may call a tool (`callable_from`): the model (`Direct`), code a tool
-/// body runs, such as the Lua of `fabric_sandbox` (`Lua`), or both.
+/// body runs (`Code`), such as the Lua of `fabric_sandbox`, or both.
 pub type Callers {
   Direct
-  Lua
+  Code
   Both
 }
 
@@ -188,12 +188,13 @@ pub opaque type Reads {
 
 /// Why a read called from a tool body has no result.
 pub type ReadError {
-  /// The run has no read of this name that code may call.
+  /// The run has no read named `name` that code may call.
   NotCallable(name: String)
   /// The arguments do not decode with the read's input codec.
   InvalidArguments(detail: String)
   /// The policy denied the call, required an approval (which code cannot
-  /// ask for), or handed it over.
+  /// ask for), or handed it over; or the calling body is itself a read's,
+  /// which may call no read.
   Refused(reason: String)
   /// The read's own failure: its result content, as the model would see
   /// it, `{"error": ...}`.
@@ -675,15 +676,15 @@ pub fn with_timeout(tool: Tool(context), timeout: Timeout) -> Tool(context) {
 }
 
 /// Sets who may call `tool`: the model (`Direct`), code a tool body runs
-/// (`Lua`), or `Both`, the default. A tool that is not `Direct` is not
+/// (`Code`), or `Both`, the default. A tool that is not `Direct` is not
 /// declared to the model, and the model's call of it is refused as unknown.
-/// Only a read (`read`) is callable from code: one set to `Lua` that is not
+/// Only a read (`read`) is callable from code: one set to `Code` that is not
 /// a read is refused by `agent.build` (`agent.CodeOnlyToolNotRead`), and
 /// `Both` on a tool that is not a read means `Direct`.
 pub fn callable_from(tool: Tool(context), callers: Callers) -> Tool(context) {
   case callers {
     Direct -> core.with_callers(tool, True, False)
-    Lua -> core.with_callers(tool, False, True)
+    Code -> core.with_callers(tool, False, True)
     Both -> core.with_callers(tool, True, True)
   }
 }
@@ -696,6 +697,17 @@ pub fn describing_reads(
   describe: fn(List(CodeRead)) -> String,
 ) -> Tool(context) {
   core.with_describe(tool, describe)
+}
+
+/// Keeps `names` for the code `tool` runs, beside the reads it may call:
+/// `agent.build` refuses a read callable from code with one of them
+/// (`agent.ReservedReadName`). The `lua` tool of `fabric_sandbox` keeps
+/// `all` and `null` (`tools.all`, `tools.null`).
+pub fn reserving_read_names(
+  tool: Tool(context),
+  names: List(String),
+) -> Tool(context) {
+  core.with_reserved(tool, names)
 }
 
 /// Calls reads of the run `call` belongs to, from the body answering
@@ -711,7 +723,22 @@ pub fn describing_reads(
 /// lent to them while it waits. A result is bounded as any tool result
 /// (`agent.with_max_result_bytes`). A body whose run crashes runs again if
 /// its tool is replayable (`with_replay`): its repeated reads are answered
-/// from the record.
+/// from the record, and a read its lost runner left without a result is
+/// withdrawn and runs again.
+///
+/// The tool's timeout (`with_timeout`, `agent.with_tool_timeout`) counts
+/// from the body's start to its result, time spent waiting on these reads
+/// included. A bound the body keeps on its own work, such as the Lua time
+/// limit of `fabric_sandbox`, may leave that wait out.
+///
+/// The body of a read may call no read: each of its calls is `Refused`,
+/// since a call of the read itself would wait for the body that waits for
+/// it.
+///
+/// No bound limits how many reads one body calls. Each is an action of
+/// the run, stored with its record, and every later commit of the run
+/// encodes the record again with them, so a body that calls many reads
+/// makes every later step of its run slower and its record larger.
 pub fn call_reads(
   call: Call,
   calls: List(#(String, String)),

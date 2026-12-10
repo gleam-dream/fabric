@@ -86,6 +86,9 @@ pub opaque type Tool(context, call, refusal) {
     /// Renders the tool's description from the reads its run's tool bodies
     /// may call (`fabric/tool.describing_reads`).
     describe: Option(fn(List(CodeRead)) -> String),
+    /// Names the code this tool runs keeps for itself beside the reads it
+    /// may call (`fabric/tool.reserving_read_names`).
+    reserved: List(String),
   )
 }
 
@@ -135,6 +138,7 @@ pub fn handler(
     direct: True,
     from_code: True,
     describe: None,
+    reserved: [],
   )
 }
 
@@ -163,6 +167,7 @@ pub fn delegation(
     direct: True,
     from_code: True,
     describe: None,
+    reserved: [],
     invoke: fn(_, _, _, _) {
       invocation.ArgumentsRejected(
         "a delegation starts a run; it is not invoked",
@@ -289,6 +294,11 @@ pub fn callable_from_code(tool: Tool(context, call, refusal)) -> Bool {
   tool.from_code && tool.recall != None
 }
 
+/// Whether `tool` is a read (`fabric/tool.read`).
+pub fn is_read(tool: Tool(context, call, refusal)) -> Bool {
+  tool.recall != None
+}
+
 /// Whether `tool` may be called only from a tool body.
 pub fn code_only(tool: Tool(context, call, refusal)) -> Bool {
   !tool.direct && tool.from_code
@@ -299,6 +309,17 @@ pub fn with_describe(
   describe: fn(List(CodeRead)) -> String,
 ) -> Tool(context, call, refusal) {
   Tool(..tool, describe: Some(describe))
+}
+
+pub fn with_reserved(
+  tool: Tool(context, call, refusal),
+  names: List(String),
+) -> Tool(context, call, refusal) {
+  Tool(..tool, reserved: names)
+}
+
+pub fn reserved(tool: Tool(context, call, refusal)) -> List(String) {
+  tool.reserved
 }
 
 /// `tool`'s description, given the reads its run's tool bodies may call.

@@ -47,7 +47,9 @@ pub type Action {
 
 /// Where an action comes from.
 pub type Step {
-  /// A call in an agent's model reply; `id` names it within its run.
+  /// A call in an agent's model reply, or a read a tool body called
+  /// (`tool.call_reads`), whose id extends its caller's (`c1/1`); `id`
+  /// names it within its run.
   ToolCall(id: ActionId)
   /// Attempt `attempt` (from 1) of activation `activation` of a graph run.
   /// A recovered activation that replays its operation is a new attempt.

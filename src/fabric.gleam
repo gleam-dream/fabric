@@ -563,8 +563,12 @@ pub fn handover_history(
     list.fold(snapshot.actions, 0, fn(turn, action) {
       int.max(turn, action.id.turn)
     })
+  // A read a tool body called (`tool.call_reads`) answered its caller, not
+  // the model: the model's history has no result for it.
   let batch =
-    list.filter(snapshot.actions, fn(action) { action.id.turn == last })
+    list.filter(snapshot.actions, fn(action) {
+      action.id.turn == last && action.caller == None
+    })
   use results <- result.map(
     list.try_map(batch, fn(action) {
       case action.state {

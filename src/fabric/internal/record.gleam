@@ -1033,6 +1033,7 @@ fn linked(state: State, found: Int) -> Result(State, DecodeError) {
   )
   use Nil <- result.try(validate_replies(state) |> result.map_error(Corrupt))
   use Nil <- result.try(validate_recalls(state) |> result.map_error(Corrupt))
+  use Nil <- result.try(validate_callers(state) |> result.map_error(Corrupt))
   use Nil <- result.try(
     budget_config.validate(state.parent == None, state.family_budget)
     |> result.map_error(Corrupt),
@@ -1120,6 +1121,31 @@ fn validate_recalls(state: State) -> Result(Nil, String) {
         )
     }
   })
+}
+
+/// A call from a tool body names its caller: another action of the same
+/// turn that the model called.
+fn validate_callers(state: State) -> Result(Nil, String) {
+  let actions = state_actions(state)
+  case
+    list.all(actions, fn(action) {
+      case action.caller {
+        None -> True
+        Some(caller) ->
+          caller != action.id
+          && caller.turn == action.id.turn
+          && list.any(actions, fn(other) {
+            other.id == caller && other.caller == None
+          })
+      }
+    })
+  {
+    True -> Ok(Nil)
+    False ->
+      Error(
+        "a call from a tool body does not name a call the model made in its turn",
+      )
+  }
 }
 
 /// The original prefix is closed history followed by exactly one current

@@ -1064,3 +1064,64 @@ pub fn view_history_requires_version_11_test() {
   let assert Error(record.Corrupt(_)) =
     record.decode(encoded |> string.replace("\"tokens\":0", "\"tokens\":-1"))
 }
+
+/// `base` with a read the body of `d` called from code.
+fn with_nested(caller: run.ActionId) -> State {
+  controller.State(
+    ..base(),
+    history: list.append(base().history, [
+      run.ActionRecord(
+        ..action("d/1", run.Succeeded("{}")),
+        caller: Some(caller),
+      ),
+    ]),
+  )
+}
+
+/// A call from a tool body names its caller from version 11; an earlier
+/// writer refuses it, and an earlier record reads as having none.
+pub fn a_caller_is_stored_from_version_11_test() {
+  let state = with_nested(ActionId(1, "d"))
+  let encoded = record.encode(state)
+  string.contains(encoded, "\"caller\":{\"turn\":1,\"call_id\":\"d\"}")
+  |> should.be_true
+  record.decode(encoded) |> should.equal(Ok(state))
+  let assert Error(record.Unrepresentable(_, _)) =
+    record.encode_as(state, record.V10)
+  // A version 10 record carries no caller: the key is not read.
+  let as_10 = string.replace(encoded, "\"version\":11,", "\"version\":10,")
+  let assert Ok(read) = record.decode(as_10)
+  list.all(read.history, fn(action) { action.caller == None })
+  |> should.be_true
+}
+
+/// A caller names another action of its turn that the model called.
+pub fn a_caller_that_is_no_call_of_the_model_in_its_turn_is_corrupt_test() {
+  list.each(
+    [
+      // No such action.
+      ActionId(1, "zz"),
+      // Itself.
+      ActionId(1, "d/1"),
+      // Another turn.
+      ActionId(2, "a"),
+    ],
+    fn(caller) {
+      let assert Error(record.Corrupt(_)) =
+        record.decode(record.encode(with_nested(caller)))
+    },
+  )
+  // A nested action as the caller.
+  let nested = with_nested(ActionId(1, "d"))
+  let twice =
+    controller.State(
+      ..nested,
+      history: list.append(nested.history, [
+        run.ActionRecord(
+          ..action("d/1/1", run.Succeeded("{}")),
+          caller: Some(ActionId(1, "d/1")),
+        ),
+      ]),
+    )
+  let assert Error(record.Corrupt(_)) = record.decode(record.encode(twice))
+}
