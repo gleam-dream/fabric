@@ -23,7 +23,12 @@ call instead of one turn per read.
   Lua error does.
 - The tool's description lists each read as a compact Lua signature rendered
   from its input and output schemas, with its description:
-  `tools.account{id = string} -> {name = string}: Returns an account.`
+  `tools.account{id = string} -> {name = string}: Returns an account.` A
+  read name that is not a Lua identifier, or is a keyword, is quoted:
+  `tools["get-orders"]{...}`.
+- The tool reserves the read names `all` and `null`
+  (`tool.reserving_read_names`), so `agent.build` refuses a code-callable read
+  that would hide `tools.all` or `tools.null`.
 - Each read the code calls is a nested action of the `lua` call, in the
   parent's sense, recorded and decided by the policy as the model's calls are.
 - The evaluation's time limit counts only the time the code runs. It pauses

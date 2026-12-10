@@ -45,6 +45,9 @@ and give one answer per question within the run (ADR 0029).
   declared to the model, and must be a read (`CodeOnlyToolNotRead`).
 - `tool.describing_reads` lets a calling tool render its description from the
   reads code may call, with their input and output schemas.
+- `tool.reserving_read_names(tool, names)` lets a calling tool reserve names
+  its code uses for itself. `agent.build` refuses a code-callable read that
+  takes one with `ReservedReadName(read, tool)`.
 
 Rejected: letting code call any tool, which would let a write run without the
 approval it needs; and running reads outside the run, which loses the record,
