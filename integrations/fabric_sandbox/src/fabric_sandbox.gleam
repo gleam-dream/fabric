@@ -210,11 +210,12 @@ pub fn supervised(sandbox: Sandbox) -> ChildSpecification(Nil) {
 /// released in turn; releasing a run drops the trees held for it. Any
 /// other run's final tree is dropped with it. Release every run whose
 /// agent has the tool once it has ended.
+///
+/// A sandbox that is not running, or that restarted since the run's calls,
+/// holds nothing for the run: releasing there does nothing and never
+/// crashes the caller.
 pub fn release(sandbox: Sandbox, run: run.RunId) -> Nil {
-  process.send(
-    process.named_subject(sandbox.name),
-    Release(run.id_to_string(run)),
-  )
+  ask.tell(sandbox.name, Release(run.id_to_string(run)))
 }
 
 /// The files of a tree a tool result named, from a live workspace or from
@@ -442,6 +443,7 @@ fn call_lua(
     |> result.replace_error("the sandbox is not running"),
   )
   let subject = process.named_subject(sandbox.name)
+  let tell = ask.tell(sandbox.name, _)
   let caller = process.self()
   let root = case list.last(call.ancestors) {
     Ok(link) -> run.id_to_string(link.run)
@@ -456,14 +458,11 @@ fn call_lua(
     })
   case starting(sandbox, asking, lease) {
     Error(reason) -> {
-      process.send(
-        subject,
-        Return(owner:, caller:, action: call.action, workspace: None),
-      )
+      tell(Return(owner:, caller:, action: call.action, workspace: None))
       Error(reason)
     }
     Ok(Start(before:, turn:, notes:)) -> {
-      process.send(subject, Began(owner:, action: call.action, before:, turn:))
+      tell(Began(owner:, action: call.action, before:, turn:))
       let reads = tool.callable_reads(call)
       let reach =
         lua.reach()
@@ -481,10 +480,7 @@ fn call_lua(
           })
         })
       let #(after, text) = execute(sandbox, asking, before, code, notes, reach)
-      process.send(
-        subject,
-        Return(owner:, caller:, action: call.action, workspace: Some(after)),
-      )
+      tell(Return(owner:, caller:, action: call.action, workspace: Some(after)))
       Ok(text)
     }
   }

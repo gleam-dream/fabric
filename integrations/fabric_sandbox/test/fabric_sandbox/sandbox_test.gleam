@@ -130,6 +130,72 @@ pub fn a_stopped_sandbox_fails_the_call_test() {
   let assert Ok(Nil) = store.stop(runs)
 }
 
+pub fn releasing_on_a_stopped_sandbox_does_nothing_test() {
+  let sandbox = fabric_sandbox.new(process.new_name("sandbox-test"))
+  assert fabric_sandbox.release(sandbox, run.new_id()) == Nil
+}
+
+pub fn releasing_on_a_restarted_sandbox_does_nothing_test() {
+  let runs = support.store()
+  let name = process.new_name("sandbox-test")
+  let sandbox = fabric_sandbox.new(name)
+  let assert Ok(Nil) = fabric_sandbox.start(sandbox)
+  let id = run.new_id()
+  let assert [_] = support.run(runs, sandbox, id, ["fs.write('a', 'x')"])
+  assert fabric_sandbox.held(sandbox) == [#(run.id_to_string(id), 0)]
+  restart(sandbox, name)
+  assert fabric_sandbox.held(sandbox) == []
+  assert fabric_sandbox.release(sandbox, id) == Nil
+  assert fabric_sandbox.held(sandbox) == []
+  let assert Ok(Nil) = store.stop(runs)
+}
+
+/// A sandbox that stops while a call looks up its workspace: the call
+/// still answers, and its messages back to the sandbox are dropped.
+pub fn a_sandbox_that_stops_during_a_call_does_not_crash_it_test() {
+  let runs = support.store()
+  // Stopped before the call starts: the original starting error.
+  let #(sandbox, stop) = stoppable(fn() { Error("timeout") })
+  let assert [failed] = support.run(runs, sandbox, run.new_id(), ["print(1)"])
+  assert stop() == Nil
+  assert string.starts_with(failed, "failed: ")
+  assert string.contains(failed, "the workspace could not be read: timeout")
+  // Stopped after the call starts: its result.
+  let #(sandbox, stop) = stoppable(fn() { Ok([]) })
+  let assert [result] = support.run(runs, sandbox, run.new_id(), ["print(1)"])
+  assert stop() == Nil
+  assert string.starts_with(result, "1")
+  let assert Ok(Nil) = store.stop(runs)
+}
+
+/// A started sandbox whose persistence stops it, and waits until it is
+/// down, when a call reads its saves, then answers with `saves`.
+fn stoppable(
+  saves: fn() -> Result(List(persistence.Saved), String),
+) -> #(fabric_sandbox.Sandbox, fn() -> Nil) {
+  let name = process.new_name("sandbox-test")
+  let stopping =
+    Persistence(..persistence.none(), saves: fn(_) {
+      let assert Ok(pid) = process.named(name)
+      let monitor = process.monitor(pid)
+      process.kill(pid)
+      let assert Ok(_) =
+        process.new_selector()
+        |> process.select_specific_monitor(monitor, fn(down) { down })
+        |> process.selector_receive(1000)
+      saves()
+    })
+  let sandbox =
+    fabric_sandbox.new(name) |> fabric_sandbox.with_persistence(stopping)
+  let assert Ok(Nil) = fabric_sandbox.start(sandbox)
+  let assert Ok(pid) = process.named(name)
+  process.unlink(pid)
+  #(sandbox, fn() {
+    assert process.named(name) == Error(Nil)
+    Nil
+  })
+}
+
 pub fn without_persistence_a_released_tree_is_not_retained_test() {
   let runs = support.store()
   let sandbox = support.sandbox()
@@ -292,4 +358,22 @@ pub fn result_tree_reads_only_the_last_line_test() {
   assert fabric_sandbox.result_tree("-- workspace tree zz: 1 files")
     == Error(Nil)
   assert fabric_sandbox.result_tree("no tree") == Error(Nil)
+}
+
+/// Kills the sandbox process and starts a new one under the same name, as
+/// its supervisor would: the new one holds no live workspace.
+fn restart(
+  sandbox: fabric_sandbox.Sandbox,
+  name: process.Name(message),
+) -> Nil {
+  let assert Ok(pid) = process.named(name)
+  process.unlink(pid)
+  let monitor = process.monitor(pid)
+  process.kill(pid)
+  let assert Ok(_) =
+    process.new_selector()
+    |> process.select_specific_monitor(monitor, fn(down) { down })
+    |> process.selector_receive(1000)
+  let assert Ok(Nil) = fabric_sandbox.start(sandbox)
+  Nil
 }
