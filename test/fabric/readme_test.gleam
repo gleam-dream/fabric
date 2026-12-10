@@ -49,14 +49,14 @@ fn desk(
         [] ->
           model.ToolRequest(
             model.AssistantTurn("", [transfer], None),
-            Some(model.Usage(10, 5, None)),
+            Some(model.Usage(10, 5, None, None, None)),
           )
         seen ->
           json.object([
             #("summary", json.string("final: " <> string.join(seen, " | "))),
           ])
           |> json.to_string
-          |> model.FinalAnswer(Some(model.Usage(20, 5, None)))
+          |> model.FinalAnswer(Some(model.Usage(20, 5, None, None, None)))
       }
     })
   let assert Ok(desk) = readme_example.desk(model, pay, treasurers)

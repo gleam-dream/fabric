@@ -55,7 +55,13 @@ fn results(messages: List(Message)) -> Int {
 }
 
 fn usage() {
-  Some(Usage(input_tokens: 100, output_tokens: 20, thought_tokens: None))
+  Some(Usage(
+    input_tokens: 100,
+    output_tokens: 20,
+    thought_tokens: None,
+    cache_read_tokens: None,
+    cache_write_tokens: None,
+  ))
 }
 
 fn calling(id: String, name: String, arguments: String) -> model.Reply {

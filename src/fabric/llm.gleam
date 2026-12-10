@@ -309,6 +309,8 @@ fn usage_of(usage: Option(message.Usage)) -> Option(model.Usage) {
       input_tokens: usage.input_tokens,
       output_tokens: usage.output_tokens,
       thought_tokens: usage.thought_tokens,
+      cache_read_tokens: usage.cache_read_tokens,
+      cache_write_tokens: usage.cache_write_tokens,
     )
   })
 }

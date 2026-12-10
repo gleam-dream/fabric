@@ -9,6 +9,7 @@ import fabric/store
 import fabric/tool
 import fabric/view
 import fabric_bench/arm.{type Arm}
+import fabric_bench/price
 import fabric_bench/task.{type Task}
 import fabric_sandbox
 import fabric_sandbox/persistence
@@ -18,7 +19,7 @@ import gleam/erlang/process.{type Subject}
 import gleam/int
 import gleam/json
 import gleam/list
-import gleam/option.{None}
+import gleam/option.{type Option, None}
 import gleam/string
 import gleam/time/duration
 import gleam/time/timestamp
@@ -51,8 +52,20 @@ pub type Row {
     outcome: String,
     /// Model attempts.
     turns: Int,
+    /// Every input token, cached ones included.
     input_tokens: Int,
+    /// The part of the input read from the provider's cache, and the part
+    /// written to it; 0 where the provider reported none.
+    cache_read_tokens: Int,
+    cache_write_tokens: Int,
     output_tokens: Int,
+    /// Replies whose provider reported no usage: the token counts miss
+    /// theirs.
+    unreported_replies: Int,
+    /// What the run's tokens cost in US dollars at the price table
+    /// (`fabric_bench/price`), or `None` for a model without an entry and
+    /// for a run with an unreported reply, whose cost is unknown.
+    cost: Option(Float),
     /// The largest request the model received, in estimated tokens.
     max_view: Int,
     /// The size of the whole recorded transcript, in estimated tokens.
@@ -139,6 +152,8 @@ pub fn run(
     run.EveryReply(replies) -> replies
     run.RepliesMissing(replies) -> replies
   }
+  let cache_read = option.unwrap(snapshot.usage.cache_read_tokens, 0)
+  let cache_write = option.unwrap(snapshot.usage.cache_write_tokens, 0)
   Row(
     task: task.name,
     arm: arm.name(arm),
@@ -149,7 +164,21 @@ pub fn run(
     outcome: string.slice(outcome, 0, 300),
     turns: snapshot.turns_used,
     input_tokens: snapshot.usage.input_tokens,
+    cache_read_tokens: cache_read,
+    cache_write_tokens: cache_write,
     output_tokens: snapshot.usage.output_tokens,
+    unreported_replies: snapshot.usage.unreported_replies,
+    cost: case snapshot.usage.unreported_replies {
+      0 -> price.of(settings.model_name) |> option.from_result
+      _ -> None
+    }
+      |> option.map(price.cost(
+        _,
+        input: snapshot.usage.input_tokens,
+        cache_read:,
+        cache_write:,
+        output: snapshot.usage.output_tokens,
+      )),
     max_view: largest(sizes, 0),
     transcript: arm.estimate(snapshot.transcript),
     view_calls: list.fold(snapshot.transcript, 0, fn(total, message) {
@@ -242,7 +271,11 @@ pub fn to_json(row: Row) -> json.Json {
     #("outcome", json.string(row.outcome)),
     #("turns", json.int(row.turns)),
     #("input_tokens", json.int(row.input_tokens)),
+    #("cache_read_tokens", json.int(row.cache_read_tokens)),
+    #("cache_write_tokens", json.int(row.cache_write_tokens)),
     #("output_tokens", json.int(row.output_tokens)),
+    #("unreported_replies", json.int(row.unreported_replies)),
+    #("cost_usd", json.nullable(row.cost, json.float)),
     #("max_view", json.int(row.max_view)),
     #("transcript", json.int(row.transcript)),
     #("view_calls", json.int(row.view_calls)),

@@ -87,10 +87,10 @@ pub fn two_tool_calls_round_trip_through_llm_wire_test() {
           "{\"to\":\"bob\",\"amount\":10}",
         ),
       ])
-        |> testing.with_usage(message.Usage(11, 7, 18, None))
+        |> testing.with_usage(message.Usage(11, 7, 18, None, None, None))
         |> testing.events_for(message.OpenAI, _),
       testing.text("Sunny in Paris; bob is paid.")
-        |> testing.with_usage(message.Usage(30, 9, 39, None))
+        |> testing.with_usage(message.Usage(30, 9, 39, None, None, None))
         |> testing.events_for(message.OpenAI, _),
     ])
   let agent =
@@ -118,7 +118,7 @@ pub fn two_tool_calls_round_trip_through_llm_wire_test() {
   )
 
   let assert Ok(snapshot) = fabric.snapshot(run)
-  snapshot.usage |> should.equal(run.TokenUsage(41, 16, 0, None))
+  snapshot.usage |> should.equal(run.TokenUsage(41, 16, 0, None, None, None))
   let assert [
     _,
     model.AssistantMessage(model.AssistantTurn("", [first, second], _)),
@@ -286,7 +286,7 @@ pub fn refusal_and_truncation_through_llm_wire_end_the_run_test() {
   let fake =
     fake_provider.start([
       testing.refusal("not allowed")
-        |> testing.with_usage(message.Usage(3, 1, 4, None)),
+        |> testing.with_usage(message.Usage(3, 1, 4, None, None, None)),
       testing.output_limited("partial ans"),
     ])
   let agent =
@@ -304,7 +304,7 @@ pub fn refusal_and_truncation_through_llm_wire_end_the_run_test() {
   fabric.await(refused, within: duration.milliseconds(10_000))
   |> should.equal(Ok(run.Finished(run.Refused("not allowed"))))
   let assert Ok(snapshot) = fabric.snapshot(refused)
-  snapshot.usage |> should.equal(run.TokenUsage(3, 1, 0, None))
+  snapshot.usage |> should.equal(run.TokenUsage(3, 1, 0, None, None, None))
   let assert Ok(limited) =
     fabric.start(
       support.store(),
@@ -347,7 +347,8 @@ pub fn provider_content_filters_end_the_run_as_refused_test() {
   ]
   |> list.each(fn(example) {
     let #(provider, reply, reason) = example
-    let reply = testing.with_usage(reply, message.Usage(3, 1, 4, None))
+    let reply =
+      testing.with_usage(reply, message.Usage(3, 1, 4, None, None, None))
     let #(reply, config) = case provider {
       None -> #(reply, fake_provider.scripted)
       Some(provider) -> #(testing.events_for(provider, reply), fn(fake) {
@@ -378,7 +379,8 @@ pub fn provider_content_filters_end_the_run_as_refused_test() {
     case provider {
       None -> {
         let assert Ok(snapshot) = fabric.snapshot(handle)
-        snapshot.usage |> should.equal(run.TokenUsage(3, 1, 0, None))
+        snapshot.usage
+        |> should.equal(run.TokenUsage(3, 1, 0, None, None, None))
       }
       Some(_) -> Nil
     }
@@ -615,7 +617,7 @@ pub fn a_reported_thought_count_reaches_the_run_usage_test() {
   let fake =
     fake_provider.start([
       testing.text("Sunny in Paris.")
-      |> testing.with_usage(message.Usage(11, 7, 18, Some(4)))
+      |> testing.with_usage(message.Usage(11, 7, 18, Some(4), None, None))
       |> testing.events_for(message.OpenAI, _),
     ])
   let agent =
@@ -633,7 +635,7 @@ pub fn a_reported_thought_count_reaches_the_run_usage_test() {
   fabric.await(run, within: duration.milliseconds(10_000))
   |> should.equal(Ok(run.Finished(run.Completed("Sunny in Paris."))))
   let assert Ok(snapshot) = fabric.snapshot(run)
-  snapshot.usage |> should.equal(run.TokenUsage(11, 7, 0, Some(4)))
+  snapshot.usage |> should.equal(run.TokenUsage(11, 7, 0, Some(4), None, None))
   fake_provider.stop(fake)
 }
 

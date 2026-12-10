@@ -422,7 +422,7 @@ fn store_stopping_root(store: store.Store, id: String) -> Nil {
       depth: 0,
       limits: limits(4, 2),
       turns_used: 1,
-      usage: run.TokenUsage(0, 0, 0, None),
+      usage: run.TokenUsage(0, 0, 0, None, None, None),
       replies: run.EveryReply([]),
       initial_message_count: 1,
       transcript: [
@@ -479,7 +479,7 @@ fn store_orphaned_child(
       depth: 1,
       limits: limits(1, 2),
       turns_used: 1,
-      usage: run.TokenUsage(0, 0, 0, None),
+      usage: run.TokenUsage(0, 0, 0, None, None, None),
       replies: run.EveryReply([]),
       initial_message_count: 1,
       transcript:,

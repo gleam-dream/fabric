@@ -26,7 +26,13 @@ pub fn answering(text: String) -> Model {
   model.new(fn(_request) {
     Ok(FinalAnswer(
       text,
-      Some(Usage(input_tokens: 10, output_tokens: 5, thought_tokens: None)),
+      Some(Usage(
+        input_tokens: 10,
+        output_tokens: 5,
+        thought_tokens: None,
+        cache_read_tokens: None,
+        cache_write_tokens: None,
+      )),
     ))
   })
 }
@@ -41,7 +47,13 @@ pub fn call_once_then(
 ) -> fn(model.Request) -> Result(model.Reply, model.ModelError) {
   fn(request: model.Request) {
     let usage =
-      Some(Usage(input_tokens: 10, output_tokens: 5, thought_tokens: None))
+      Some(Usage(
+        input_tokens: 10,
+        output_tokens: 5,
+        thought_tokens: None,
+        cache_read_tokens: None,
+        cache_write_tokens: None,
+      ))
     case results(request.messages) {
       [] ->
         Ok(ToolRequest(

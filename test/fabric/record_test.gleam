@@ -112,7 +112,7 @@ fn base() -> State {
       max_depth: 2,
     ),
     turns_used: 2,
-    usage: run.TokenUsage(120, 40, 1, None),
+    usage: run.TokenUsage(120, 40, 1, None, None, None),
     replies: run.RepliesMissing([]),
     initial_message_count: 1,
     transcript: [
@@ -413,7 +413,7 @@ pub fn a_version_1_record_is_read_as_a_root_run_without_sub_agents_test() {
         max_depth: 0,
       ),
       turns_used: 1,
-      usage: run.TokenUsage(0, 0, 0, None),
+      usage: run.TokenUsage(0, 0, 0, None, None, None),
       replies: run.RepliesMissing([]),
       initial_message_count: 1,
       transcript: [model.UserMessage("pay")],
@@ -744,7 +744,10 @@ pub fn the_thought_total_is_an_optional_key_of_usage_test() {
   record.decode(encoded) |> should.equal(Ok(without))
 
   let thinking =
-    controller.State(..without, usage: run.TokenUsage(120, 40, 1, Some(25)))
+    controller.State(
+      ..without,
+      usage: run.TokenUsage(120, 40, 1, Some(25), None, None),
+    )
   let encoded = record.encode(thinking)
   string.contains(encoded, "\"thought_tokens\":25") |> should.be_true
   record.decode(encoded) |> should.equal(Ok(thinking))
@@ -772,16 +775,16 @@ fn replied() -> State {
   controller.State(
     ..base(),
     turns_used: 4,
-    usage: run.TokenUsage(120, 40, 1, Some(12)),
+    usage: run.TokenUsage(120, 40, 1, Some(12), None, None),
     replies: run.EveryReply([
       run.ReplyRecord(
         turn: 1,
-        usage: Some(model.Usage(100, 30, Some(12))),
+        usage: Some(model.Usage(100, 30, Some(12), None, None)),
         duration: duration.milliseconds(1250),
       ),
       run.ReplyRecord(
         turn: 2,
-        usage: Some(model.Usage(20, 10, None)),
+        usage: Some(model.Usage(20, 10, None, None, None)),
         duration: duration.milliseconds(0),
       ),
       run.ReplyRecord(turn: 4, usage: None, duration: duration.milliseconds(7)),
@@ -839,14 +842,14 @@ pub fn a_record_without_replies_reads_as_missing_them_test() {
   string.contains(stored_earlier, "\"replies\"") |> should.be_false
   let read = record_state(stored_earlier)
   read.replies |> should.equal(run.RepliesMissing([]))
-  read.usage |> should.equal(run.TokenUsage(120, 40, 1, Some(12)))
+  read.usage |> should.equal(run.TokenUsage(120, 40, 1, Some(12), None, None))
   read.turns_used |> should.equal(4)
 
   let not_called =
     controller.State(
       ..base(),
       turns_used: 0,
-      usage: run.TokenUsage(0, 0, 0, None),
+      usage: run.TokenUsage(0, 0, 0, None, None, None),
       replies: run.EveryReply([]),
     )
   record.decode(rewritten_by_an_older_release(record.encode(not_called)))
@@ -860,12 +863,12 @@ pub fn a_record_without_replies_reads_as_missing_them_test() {
 pub fn a_record_that_lost_replies_never_reads_as_holding_them_all_test() {
   let lost =
     record_state(rewritten_by_an_older_release(record.encode(replied())))
-  let late = reply(5, Some(model.Usage(1, 1, None)))
+  let late = reply(5, Some(model.Usage(1, 1, None, None, None)))
   let appended =
     controller.State(
       ..lost,
       turns_used: 5,
-      usage: run.TokenUsage(121, 41, 1, Some(12)),
+      usage: run.TokenUsage(121, 41, 1, Some(12), None, None),
       replies: run.RepliesMissing([late]),
     )
   let encoded = record.encode(appended)
@@ -906,9 +909,9 @@ pub fn a_reply_with_a_negative_duration_or_token_count_is_corrupt_test() {
   |> should.equal(Error(record.Corrupt("a reply has a negative duration")))
   list.each(
     [
-      model.Usage(-1, 0, None),
-      model.Usage(0, -1, None),
-      model.Usage(0, 0, Some(-1)),
+      model.Usage(-1, 0, None, None, None),
+      model.Usage(0, -1, None, None, None),
+      model.Usage(0, 0, Some(-1), None, None),
     ],
     fn(usage) {
       read_with(run.RepliesMissing([timed(1, Some(usage), 0)]))
@@ -917,6 +920,30 @@ pub fn a_reply_with_a_negative_duration_or_token_count_is_corrupt_test() {
       )
     },
   )
+}
+
+/// A stored reply cannot report more cached input than input: its cache
+/// reads and writes are parts of its input.
+pub fn a_reply_with_more_cached_input_than_input_is_corrupt_test() {
+  list.each(
+    [
+      model.Usage(10, 0, None, Some(11), None),
+      model.Usage(10, 0, None, None, Some(11)),
+      model.Usage(10, 0, None, Some(6), Some(5)),
+    ],
+    fn(usage) {
+      read_with(run.RepliesMissing([timed(1, Some(usage), 0)]))
+      |> should.equal(
+        Error(record.Corrupt("a reply reports more cached input than input")),
+      )
+    },
+  )
+  let assert Ok(_) =
+    read_with(
+      run.RepliesMissing([
+        timed(1, Some(model.Usage(10, 0, None, Some(6), Some(4))), 0),
+      ]),
+    )
 }
 
 /// Each reply answers its own attempt of the run: the turns rise from 1
@@ -955,7 +982,7 @@ pub fn every_reply_adds_up_to_the_runs_usage_test() {
     run.EveryReply([
       first,
       second,
-      timed(4, Some(model.Usage(0, 0, None)), 7),
+      timed(4, Some(model.Usage(0, 0, None, None, None)), 7),
     ]),
   )
   |> should.equal(adds_up)
@@ -992,9 +1019,9 @@ pub fn the_stored_record_with_replies_is_what_this_release_writes_test() {
       root: "run-01",
       correlation: correlation.from_key("run-01"),
       turns_used: 2,
-      usage: run.TokenUsage(12, 4, 1, Some(1)),
+      usage: run.TokenUsage(12, 4, 1, Some(1), None, None),
       replies: run.EveryReply([
-        timed(1, Some(model.Usage(12, 4, Some(1))), 1250),
+        timed(1, Some(model.Usage(12, 4, Some(1), None, None)), 1250),
         timed(2, None, 7),
       ]),
       transcript: [model.UserMessage("go")],

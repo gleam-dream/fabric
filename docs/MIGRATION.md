@@ -11,20 +11,22 @@ This guide has one part for each breaking release, newest first. An application 
 
 Fabric 0.9.0 is a breaking release. Change the dependency to `fabric >= 0.9.0 and < 0.10.0` in `gleam.toml`, then work through the sections below. Neither `fabric_postgres` nor `fabric_sandbox` is released with 0.9.0, as [the last section](#the-postgresql-adapter-stays-on-fabric-08) describes.
 
-| Change                                                                                                            | Who must act                                                                                                    |
-| ----------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| [`open` and `recover` refuse a sub-agent's own id](#open-and-recover-refuse-a-sub-agents-own-id)                  | Applications that open or recover a sub-agent run by its id, and code that matches `fabric.Error`               |
-| [`graph.RunnerBusy` is removed](#graphrunnerbusy-is-removed)                                                      | Code that matches `graph.Error` exhaustively or names `RunnerBusy`                                              |
-| [`model.Message` has two new variants](#modelmessage-has-two-new-variants)                                        | Code that matches `model.Message` exhaustively                                                                  |
-| [`agent.ConfigError` and `agent.Limit` have new variants](#agentconfigerror-and-agentlimit-have-new-variants)     | Code that matches either exhaustively                                                                           |
-| [A string tool output reaches the model as text](#a-string-tool-output-reaches-the-model-as-text)                 | Applications that read transcripts, histories or prompts that hold tool results, and tests that do              |
-| [Graph callback failures read "timed out" and "crashed: …"](#graph-callback-failures-read-timed-out-and-crashed-) | Applications that read the text of a graph callback failure                                                     |
-| [`tool.Call` has `ancestors` and `source` fields](#toolcall-has-ancestors-and-source-fields)                      | Code that builds a `tool.Call`, such as tests of a tool's handler                                               |
-| [`run.ActionRecord` has a `caller` field](#runactionrecord-has-a-caller-field)                                    | Code that constructs a `run.ActionRecord` by position, and code that reads a run's actions as the model's calls |
-| [Records move to version 11 and histories to version 2](#records-move-to-version-11-and-histories-to-version-2)   | Applications that deploy node by node or keep `history.codec` output that older nodes read                      |
-| [The PostgreSQL adapter stays on Fabric 0.8](#the-postgresql-adapter-stays-on-fabric-08)                          | Applications that use `fabric_postgres`                                                                         |
+| Change                                                                                                            | Who must act                                                                                                                               |
+| ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| [`open` and `recover` refuse a sub-agent's own id](#open-and-recover-refuse-a-sub-agents-own-id)                  | Applications that open or recover a sub-agent run by its id, and code that matches `fabric.Error`                                          |
+| [`graph.RunnerBusy` is removed](#graphrunnerbusy-is-removed)                                                      | Code that matches `graph.Error` exhaustively or names `RunnerBusy`                                                                         |
+| [`model.Message` has two new variants](#modelmessage-has-two-new-variants)                                        | Code that matches `model.Message` exhaustively                                                                                             |
+| [`agent.ConfigError` and `agent.Limit` have new variants](#agentconfigerror-and-agentlimit-have-new-variants)     | Code that matches either exhaustively                                                                                                      |
+| [A string tool output reaches the model as text](#a-string-tool-output-reaches-the-model-as-text)                 | Applications that read transcripts, histories or prompts that hold tool results, and tests that do                                         |
+| [Graph callback failures read "timed out" and "crashed: …"](#graph-callback-failures-read-timed-out-and-crashed-) | Applications that read the text of a graph callback failure                                                                                |
+| [`tool.Call` has `ancestors` and `source` fields](#toolcall-has-ancestors-and-source-fields)                      | Code that constructs a `tool.Call` with every field, such as tests of a tool's handler                                                     |
+| [`run.ActionRecord` has a `caller` field](#runactionrecord-has-a-caller-field)                                    | Code that constructs a `run.ActionRecord` with every field, and code that reads a run's actions as the model's calls                       |
+| [`model.Usage` and `run.TokenUsage` count cached input](#modelusage-and-runtokenusage-count-cached-input)         | Code that constructs either with every field, budgets of Anthropic agents with prompt caching, and code that reads the default status line |
+| [Fabric moves to llm_wire 0.4](#fabric-moves-to-llm_wire-04)                                                      | Applications that depend on llm_wire themselves, graphs with a classification decision on a custom wire, and agents on Gemini              |
+| [Records move to version 11 and histories to version 2](#records-move-to-version-11-and-histories-to-version-2)   | Applications that deploy node by node or keep `history.codec` output that older nodes read                                                 |
+| [The PostgreSQL adapter stays on Fabric 0.8](#the-postgresql-adapter-stays-on-fabric-08)                          | Applications that use `fabric_postgres`                                                                                                    |
 
-New in 0.9.0 and not breaking: `model.call`, which runs a model's function in the caller's process, so one model can wrap another to change its requests, observe its replies or route between models ([ADR 0037](https://github.com/gleam-dream/fabric/blob/main/docs/adr/0037-let-applications-call-a-model.md)); and the model-managed view: `agent.with_view(window)` gives the model a view of its transcript that it edits with four view tools (`fabric/view`), `agent.with_status_line` formats the status line that ends each request, and `agent.with_recall_scope` decides which earlier runs a recall may read ([ADR 0033](https://github.com/gleam-dream/fabric/blob/main/docs/adr/0033-let-the-model-manage-its-view.md), [ADR 0034](https://github.com/gleam-dream/fabric/blob/main/docs/adr/0034-continue-a-conversation-from-its-view.md)). An agent without a view runs as in 0.8. Fabric 0.9.0 depends on the same ranges of llm_wire, http_gun, json_blueprint and sinal as Fabric 0.8.1, so no sibling package moves.
+New in 0.9.0 and not breaking: `model.call`, which runs a model's function in the caller's process, so one model can wrap another to change its requests, observe its replies or route between models ([ADR 0037](https://github.com/gleam-dream/fabric/blob/main/docs/adr/0037-let-applications-call-a-model.md)); and the model-managed view: `agent.with_view(window)` gives the model a view of its transcript that it edits with four view tools (`fabric/view`), `agent.with_status_line` formats the status line that ends each request, and `agent.with_recall_scope` decides which earlier runs a recall may read ([ADR 0033](https://github.com/gleam-dream/fabric/blob/main/docs/adr/0033-let-the-model-manage-its-view.md), [ADR 0034](https://github.com/gleam-dream/fabric/blob/main/docs/adr/0034-continue-a-conversation-from-its-view.md)). An agent without a view runs as in 0.8. Fabric 0.9.0 depends on llm_wire 0.4, as [its section](#fabric-moves-to-llm_wire-04) describes, and on the same ranges of http_gun, json_blueprint and sinal as Fabric 0.8.1.
 
 ### `open` and `recover` refuse a sub-agent's own id
 
@@ -124,13 +126,48 @@ Compare calls by their fields: `reads` holds a function, so two calls of the sam
 
 The policy sees each call as it sees a model's (`policy.ToolCall` with the nested id). An approval cannot be asked for from code, so `RequireApproval` and `HandOver` refuse such a call. Each nested call whose body runs emits the `tool_dispatched` and `tool_settled` telemetry events, with its nested id (`c1/1`), as a model's call does.
 
-**Who is affected.** Code that constructs a `run.ActionRecord` by position, code that treats every action of a snapshot as a call the model made, and telemetry handlers that expect `tool_dispatched` and `tool_settled` only for the model's calls.
+**Who is affected.** Code that constructs a `run.ActionRecord` with every field, by label or by position, and code that matches it by position with every field: it no longer compiles. Code that reads fields by label, matches with `..` or updates with `..` compiles unchanged. Code that treats every action of a snapshot as a call the model made must skip the nested ones, and so must telemetry handlers that expect `tool_dispatched` and `tool_settled` only for the model's calls.
 
 **What to do.** Add `caller: None` where you construct a record, and skip actions with a `caller` where only the model's calls matter.
 
+### `model.Usage` and `run.TokenUsage` count cached input
+
+**What changed.** A reply's `model.Usage` has two more fields, `cache_read_tokens` and `cache_write_tokens`: the parts of its input the provider reports as read from or written to its prompt cache, `None` where it reports none. `input_tokens` counts every input token, the cached ones included; a reply whose cache reads and writes add up to more than its input is an `InvalidReply` model failure, like one with a negative count. `run.TokenUsage` sums the cache counts in two fields of the same names, each `None` while no reply has reported one; `run.no_tokens()` is the empty total. The default status line shows the cached share of the input after it, as in `total in 12k (75% cached) out 900`, when the provider reported cache reads: a whole percent, rounded down, and left out when it rounds down to 0. The record stores the counts from version 11.
+
+On Anthropic, `input_tokens` now counts more. With llm_wire 0.3 an Anthropic reply's input was only its uncached input; llm_wire 0.4 adds the cache reads and cache writes to it, as OpenAI and Google already counted them. So for an Anthropic agent with prompt caching, the input the token budgets count (`agent.with_token_budget`, `agent.with_family_budget`, `graph.with_family_budget`) rises, and so do the stored input totals and anything built on them, such as a dashboard. A budget tuned on 0.8 can now end such a run earlier with `BudgetExhausted`.
+
+**Who is affected.** Code that constructs a `model.Usage` or a `run.TokenUsage` with every field, by label or by position, such as a scripted model, and code that matches either by position with every field: it no longer compiles. Code that reads fields by label (`usage.input_tokens`) or matches with `..` compiles unchanged. Applications that run Anthropic models with prompt caching under a token budget, or that chart input totals. Code that compares the default status line's text.
+
+**What to do.** Add the two fields:
+
+```gleam
+model.Usage(
+  input_tokens: 10,
+  output_tokens: 5,
+  thought_tokens: None,
+  cache_read_tokens: None,
+  cache_write_tokens: None,
+)
+```
+
+Write `run.no_tokens()` for an empty total, and match by label with `..` where only some counts matter. Raise the token budgets of Anthropic agents that use prompt caching by their cached share of the input.
+
+### Fabric moves to llm_wire 0.4
+
+**What changed.** Fabric 0.9 requires `llm_wire >= 0.4.0 and < 0.5.0`, whose `message.Usage` carries the cache counts above. Its other changes reach Fabric's users through Fabric, as its [changelog](https://github.com/gleam-dream/llm_wire/blob/main/CHANGELOG.md) and [migration guide](https://github.com/gleam-dream/llm_wire/blob/main/docs/MIGRATION.md) describe:
+
+- **Anthropic input counts cached input**, as [the section above](#modelusage-and-runtokenusage-count-cached-input) describes.
+- **Classification state is checked on every wire.** A graph's classification decision (`fabric/graph/classify`) prepares its request with `classify.prepare`, which now refuses state that is not text, an object or an array, holds a duplicate object key, or nests deeper than 128 levels, on every wire, not only TypeSafe. Such a decision fails before any request is sent.
+- **Some stored classification receipts no longer decode.** The decision's receipts are read with `classify.receipt_codec`. A stored custom-wire receipt whose state is null, a number or a boolean, holds a duplicate key, or nests deeper than 128 levels no longer decodes, so a graph record that holds one can no longer be read. TypeSafe receipts are unaffected.
+- **Gemini quota errors are retried differently.** A `RESOURCE_EXHAUSTED` error that names a per-day quota is no longer retried: the run ends with a `Rejected` model failure, since waiting does not refill the quota. Any other Gemini quota error that carries a `RetryInfo` delay and no `Retry-After` now has that delay as its provider delay: where it is longer than Fabric's own backoff (`agent.with_model_retry_delay`), Fabric waits it before the next attempt, capped at 10 minutes. Each retry still spends a model turn.
+
+**Who is affected.** Applications that name llm_wire in their own `gleam.toml`; code that constructs an llm_wire `message.Usage`, such as a test that scripts a provider's usage; graphs with a classification decision on a custom wire; and agents on Gemini that meet its quotas.
+
+**What to do.** Raise the requirement to `llm_wire >= 0.4.0 and < 0.5.0` and run `gleam deps update llm_wire`. Add `cache_read_tokens` and `cache_write_tokens` to each `message.Usage` you build. Send a classification's scalar state inside an object or as text. Before upgrading, finish or read with 0.8 any graph record that holds a custom-wire receipt with such state. Expect Gemini runs that spend a daily quota to fail at once rather than after their retries.
+
 ### Records move to version 11 and histories to version 2
 
-**What changed.** Fabric 0.9 writes run records as version 11 by default, and reads versions 1 through 11. Version 11 is needed to store original input that holds the stubs and condensations of an earlier run's view, or a run's source run (`input.with_source`); with an earlier writer such a start is refused with `fabric.HistoryUnsupported` before anything is stored. Fabric's own elisions for an agent with a view are kept under an optional key that any version may hold and an older reader ignores. `history.codec` writes `fabric.history.v2` only for a history that holds a stub or a condensation, and `fabric.history.v1` otherwise; it reads both.
+**What changed.** Fabric 0.9 writes run records as version 11 by default, and reads versions 1 through 11. Version 11 is needed to store original input that holds the stubs and condensations of an earlier run's view, or a run's source run (`input.with_source`); with an earlier writer such a start is refused with `fabric.HistoryUnsupported` before anything is stored. A read called from a tool body (`tool.call_reads`) is recorded from version 11; with an earlier writer the body's call gets `tool.Unavailable`. Cache token counts are stored from version 11; an earlier writer leaves them out, so a run it stored reads back without them. Fabric's own elisions for an agent with a view are kept under an optional key that any version may hold and an older reader ignores. `history.codec` writes `fabric.history.v2` only for a history that holds a stub or a condensation, and `fabric.history.v1` otherwise; it reads both.
 
 **Who is affected.** Applications that deploy node by node or may roll back: a 0.8 node cannot read a version 11 record, or a version 2 history. Applications that start runs from the history of an agent with a view.
 

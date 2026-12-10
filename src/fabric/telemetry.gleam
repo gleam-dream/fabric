@@ -919,7 +919,8 @@ fn action_fields() -> Fields(Action) {
 
 /// Both keys present, or both absent for an unreported attempt. A map with
 /// only one of them is a partial report and decodes as `None` too.
-/// `thought_tokens` is optional beside them (see `model_turn`).
+/// `thought_tokens`, `cache_read_tokens` and `cache_write_tokens` are
+/// optional beside them (see `model_turn`).
 fn tokens() -> Fields(Option(Usage)) {
   use input <- fields.include(
     fields.optional(fields.int("input_tokens")),
@@ -933,8 +934,21 @@ fn tokens() -> Fields(Option(Usage)) {
     fields.optional(fields.int("thought_tokens")),
     get: fn(tokens) { option.then(tokens, fn(usage) { usage.thought_tokens }) },
   )
+  use cache_read <- fields.include(
+    fields.optional(fields.int("cache_read_tokens")),
+    get: fn(tokens) {
+      option.then(tokens, fn(usage) { usage.cache_read_tokens })
+    },
+  )
+  use cache_write <- fields.include(
+    fields.optional(fields.int("cache_write_tokens")),
+    get: fn(tokens) {
+      option.then(tokens, fn(usage) { usage.cache_write_tokens })
+    },
+  )
   fields.success(case input, output {
-    Some(input), Some(output) -> Some(Usage(input, output, thought))
+    Some(input), Some(output) ->
+      Some(Usage(input, output, thought, cache_read, cache_write))
     _, _ -> None
   })
 }

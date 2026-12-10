@@ -311,7 +311,11 @@ pub fn unreported_usage_is_observed_as_unknown_not_zero_test() {
         1, _ -> Error(model.error(model.Overloaded, "overloaded"))
         _, [] ->
           Ok(model.ToolRequest(model.AssistantTurn("", [weather], None), None))
-        _, _ -> Ok(model.FinalAnswer("done", Some(model.Usage(20, 5, None))))
+        _, _ ->
+          Ok(model.FinalAnswer(
+            "done",
+            Some(model.Usage(20, 5, None, None, None)),
+          ))
       }
     })
   let agent =
@@ -856,9 +860,13 @@ pub fn thought_tokens_are_measured_where_reported_test() {
         [] ->
           Ok(model.ToolRequest(
             model.AssistantTurn("", [weather], None),
-            Some(model.Usage(10, 5, None)),
+            Some(model.Usage(10, 5, None, None, None)),
           ))
-        _ -> Ok(model.FinalAnswer("done", Some(model.Usage(20, 9, Some(6)))))
+        _ ->
+          Ok(model.FinalAnswer(
+            "done",
+            Some(model.Usage(20, 9, Some(6), None, None)),
+          ))
       }
     })
   let agent =

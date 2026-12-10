@@ -54,7 +54,13 @@ fn echo_call(id: String) -> model.Reply {
       ],
       None,
     ),
-    Some(Usage(input_tokens: 12, output_tokens: 4, thought_tokens: Some(1))),
+    Some(Usage(
+      input_tokens: 12,
+      output_tokens: 4,
+      thought_tokens: Some(1),
+      cache_read_tokens: None,
+      cache_write_tokens: None,
+    )),
   )
 }
 
@@ -109,7 +115,13 @@ pub fn a_completed_run_keeps_each_reply_with_its_usage_and_duration_test() {
   first.turn |> should.equal(1)
   first.usage
   |> should.equal(
-    Some(Usage(input_tokens: 12, output_tokens: 4, thought_tokens: Some(1))),
+    Some(Usage(
+      input_tokens: 12,
+      output_tokens: 4,
+      thought_tokens: Some(1),
+      cache_read_tokens: None,
+      cache_write_tokens: None,
+    )),
   )
   second.turn |> should.equal(2)
   // An unreported usage stays unreported; it is never zero.
@@ -243,6 +255,8 @@ fn summed(replies: List(run.ReplyRecord)) -> run.TokenUsage {
       [] -> None
       counts -> Some(int.sum(counts))
     },
+    cache_read_tokens: None,
+    cache_write_tokens: None,
   )
 }
 
@@ -289,6 +303,8 @@ pub fn the_replies_of_a_run_add_up_to_its_usage_test() {
                 input_tokens: 30,
                 output_tokens: 9,
                 thought_tokens: None,
+                cache_read_tokens: None,
+                cache_write_tokens: None,
               )),
             ))
           _ ->
@@ -298,6 +314,8 @@ pub fn the_replies_of_a_run_add_up_to_its_usage_test() {
                 input_tokens: 40,
                 output_tokens: 2,
                 thought_tokens: Some(0),
+                cache_read_tokens: None,
+                cache_write_tokens: None,
               )),
             ))
         }
@@ -310,7 +328,7 @@ pub fn the_replies_of_a_run_add_up_to_its_usage_test() {
   let assert run.EveryReply(replies) = snapshot.replies
   list.map(replies, fn(reply) { reply.turn }) |> should.equal([1, 3, 4, 5])
   summed(replies) |> should.equal(snapshot.usage)
-  snapshot.usage |> should.equal(run.TokenUsage(82, 15, 1, Some(1)))
+  snapshot.usage |> should.equal(run.TokenUsage(82, 15, 1, Some(1), None, None))
 }
 
 /// The wait before a retry is not part of any reply's duration: the reply
@@ -358,10 +376,22 @@ pub fn the_wait_before_a_retry_is_outside_a_replys_duration_test() {
 // --- a reply and its commit ------------------------------------------------------
 
 const first_usage =
-  Usage(input_tokens: 12, output_tokens: 4, thought_tokens: Some(1))
+  Usage(
+    input_tokens: 12,
+    output_tokens: 4,
+    thought_tokens: Some(1),
+    cache_read_tokens: None,
+    cache_write_tokens: None,
+  )
 
 const final_usage =
-  Usage(input_tokens: 20, output_tokens: 5, thought_tokens: None)
+  Usage(
+    input_tokens: 20,
+    output_tokens: 5,
+    thought_tokens: None,
+    cache_read_tokens: None,
+    cache_write_tokens: None,
+  )
 
 /// Calls `echo` once, then answers. The first attempt waits at the probe's
 /// barrier and every call is counted.
@@ -435,7 +465,7 @@ pub fn a_reply_whose_commit_was_lost_leaves_neither_reply_nor_usage_test() {
   let assert run.EveryReply(replies) = snapshot.replies
   list.map(replies, fn(reply) { #(reply.turn, reply.usage) })
   |> should.equal([#(2, Some(first_usage)), #(3, Some(final_usage))])
-  snapshot.usage |> should.equal(run.TokenUsage(32, 9, 0, Some(1)))
+  snapshot.usage |> should.equal(run.TokenUsage(32, 9, 0, Some(1), None, None))
   summed(replies) |> should.equal(snapshot.usage)
   // The lost reply's call, its reissue and the final call.
   probe.count(probe, "model") |> should.equal(3)
@@ -460,7 +490,7 @@ pub fn a_reply_whose_commit_was_stored_is_kept_once_with_its_usage_test() {
   let assert run.EveryReply(replies) = snapshot.replies
   list.map(replies, fn(reply) { #(reply.turn, reply.usage) })
   |> should.equal([#(1, Some(first_usage)), #(2, Some(final_usage))])
-  snapshot.usage |> should.equal(run.TokenUsage(32, 9, 0, Some(1)))
+  snapshot.usage |> should.equal(run.TokenUsage(32, 9, 0, Some(1), None, None))
   summed(replies) |> should.equal(snapshot.usage)
   probe.count(probe, "model") |> should.equal(2)
 }
@@ -475,9 +505,27 @@ pub fn a_reply_whose_commit_was_stored_is_kept_once_with_its_usage_test() {
 pub fn a_reply_reporting_a_negative_token_count_is_an_invalid_reply_test() {
   list.each(
     [
-      Usage(input_tokens: -1, output_tokens: 1, thought_tokens: None),
-      Usage(input_tokens: 1, output_tokens: -1, thought_tokens: None),
-      Usage(input_tokens: 1, output_tokens: 1, thought_tokens: Some(-1)),
+      Usage(
+        input_tokens: -1,
+        output_tokens: 1,
+        thought_tokens: None,
+        cache_read_tokens: None,
+        cache_write_tokens: None,
+      ),
+      Usage(
+        input_tokens: 1,
+        output_tokens: -1,
+        thought_tokens: None,
+        cache_read_tokens: None,
+        cache_write_tokens: None,
+      ),
+      Usage(
+        input_tokens: 1,
+        output_tokens: 1,
+        thought_tokens: Some(-1),
+        cache_read_tokens: None,
+        cache_write_tokens: None,
+      ),
     ],
     fn(usage) {
       let dir = restart.temp_dir()
@@ -515,7 +563,8 @@ pub fn a_reply_reporting_a_negative_token_count_is_an_invalid_reply_test() {
       let assert run.Finished(run.Failed(run.ModelFailed(_))) = snapshot.status
       snapshot.turns_used |> should.equal(2)
       turns(snapshot.replies) |> should.equal([1])
-      snapshot.usage |> should.equal(run.TokenUsage(12, 4, 0, Some(1)))
+      snapshot.usage
+      |> should.equal(run.TokenUsage(12, 4, 0, Some(1), None, None))
       restart.remove_dir(dir)
     },
   )

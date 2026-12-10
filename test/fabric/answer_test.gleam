@@ -109,7 +109,7 @@ fn suspended() -> #(State, run.PendingApproval) {
         1,
         ToolRequest(
           model.AssistantTurn("", [transfer(), weather()], None),
-          Some(Usage(1, 1, None)),
+          Some(Usage(1, 1, None, None, None)),
         ),
         duration.milliseconds(0),
       ),
@@ -359,7 +359,7 @@ fn batch(calls: List(model.ToolCall)) -> State {
         1,
         ToolRequest(
           model.AssistantTurn("", calls, None),
-          Some(Usage(1, 1, None)),
+          Some(Usage(1, 1, None, None, None)),
         ),
         duration.milliseconds(0),
       ),

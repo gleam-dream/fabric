@@ -186,7 +186,13 @@ fn note_then_elide(requests: Subject(List(Message))) -> model.Model {
   model.new(fn(request: model.Request) {
     process.send(requests, request.messages)
     let usage =
-      Some(model.Usage(input_tokens: 10, output_tokens: 5, thought_tokens: None))
+      Some(model.Usage(
+        input_tokens: 10,
+        output_tokens: 5,
+        thought_tokens: None,
+        cache_read_tokens: None,
+        cache_write_tokens: None,
+      ))
     let call = fn(id, name, arguments_json) {
       Ok(model.ToolRequest(
         model.AssistantTurn(

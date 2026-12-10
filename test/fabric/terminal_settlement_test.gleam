@@ -35,7 +35,7 @@ fn state(id, parent, actions) {
     0,
     controller.Limits(5, None, 3, 3),
     1,
-    run.TokenUsage(10, 2, 0, None),
+    run.TokenUsage(10, 2, 0, None, None, None),
     run.RepliesMissing([]),
     [model.UserMessage("do it")],
     1,
