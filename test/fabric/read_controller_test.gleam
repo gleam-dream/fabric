@@ -43,6 +43,7 @@ fn env(policy: policy.Policy(Nil)) -> controller.Env(Nil) {
     child_ids: controller.DerivedChildIds,
     handovers: True,
     view: None,
+    prompt_cache: None,
   )
 }
 

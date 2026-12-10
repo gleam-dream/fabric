@@ -8,6 +8,10 @@
 //// under the `llm_wire.turn.v1` tag; earlier records still decode.
 //// llm_wire validates provider data and exact result coverage before I/O.
 ////
+//// A request's cache breakpoints (`agent.with_prompt_cache`) go to llm_wire,
+//// which marks them with `cache_control` on Anthropic and leaves them out
+//// on OpenAI and Google.
+////
 //// A call's arguments are replayed exactly as the model sent them, even
 //// when they were not a JSON object and were answered with
 //// `invalid_arguments`; llm_wire encodes such text for each provider
@@ -69,6 +73,7 @@ import json/blueprint/codec
 import json/blueprint/contract
 import json/blueprint/value
 import llm_wire
+import llm_wire/cache
 import llm_wire/error
 import llm_wire/generation
 import llm_wire/message
@@ -129,6 +134,7 @@ fn call(
     llm_wire.request(model_id, messages)
     |> llm_wire.with_generation(settings)
     |> llm_wire.with_tools(tools)
+    |> llm_wire.with_cache_breakpoints(cache_breakpoints(request))
   let client = http_gun.with_correlation(client, request.correlation)
   case request.answer {
     None -> execute(client, config, wire_request, Ok)
@@ -262,6 +268,27 @@ fn wire_messages(
   }
   use rest <- result.map(list.try_map(request.messages, wire_message))
   list.append(system, rest)
+}
+
+/// The request's cache breakpoints in llm_wire's count, which places the
+/// system prompt first as a message of its own: a position after it moves
+/// by one, and `after: 0` still ends after the tools and the system prompt.
+fn cache_breakpoints(request: Request) -> List(cache.CacheBreakpoint) {
+  let shift = case request.system {
+    Some(_) -> 1
+    None -> 0
+  }
+  list.map(request.cache_breakpoints, fn(mark) {
+    let after = case mark.after {
+      0 -> 0
+      after -> after + shift
+    }
+    let ttl = case mark.ttl {
+      model.FiveMinutes -> cache.FiveMinutes
+      model.OneHour -> cache.OneHour
+    }
+    cache.CacheBreakpoint(after:, ttl:)
+  })
 }
 
 /// Call ids and tool names in history are checked by `llm_wire.prepare`.

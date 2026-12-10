@@ -78,6 +78,7 @@ pub fn runtime(
               messages: state.transcript,
               tools: registry.declarations(env.registry),
               answer: env.answer,
+              cache_breakpoints: [],
             )
           use reply <- result.try(
             model_port.call(config.model, request)
@@ -223,6 +224,7 @@ fn env(
     child_ids: controller.DerivedChildIds,
     handovers: True,
     view: None,
+    prompt_cache: None,
   )
 }
 

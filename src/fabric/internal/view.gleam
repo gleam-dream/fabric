@@ -61,8 +61,16 @@ pub type Setting {
 /// `reserved` included. `elided` names the results Fabric elided for the
 /// window in this view, newest first, which earlier views had not: the
 /// caller records them, and passes them back as `by_fabric` from then on.
+/// `frontier` and `latest` are where the view's stable prefixes end, in
+/// messages (`ends`).
 pub type Built {
-  Built(messages: List(Message), tokens: Int, elided: List(String))
+  Built(
+    messages: List(Message),
+    tokens: Int,
+    elided: List(String),
+    frontier: Option(Int),
+    latest: Option(Int),
+  )
 }
 
 /// The view of `messages` within `window` tokens, of which `reserved` (the
@@ -1162,12 +1170,82 @@ fn fit(
     })
   case fit_loop(tokens, candidates, window, []) {
     Error(tokens) -> Error(tokens)
-    Ok(#(_, [])) -> Ok(Built(base, tokens, []))
+    Ok(#(_, [])) -> {
+      let #(frontier, latest) = ends(items, state, by_fabric)
+      Ok(Built(base, tokens, [], frontier, latest))
+    }
     Ok(#(tokens, elided)) -> {
       let forced = list.fold(elided, by_fabric, set.insert)
-      Ok(Built(render(items, state, window, forced), tokens, elided))
+      let #(frontier, latest) = ends(items, state, forced)
+      Ok(Built(
+        render(items, state, window, forced),
+        tokens,
+        elided,
+        frontier,
+        latest,
+      ))
     }
   }
+}
+
+/// Where the view's stable prefixes end, counted in the messages `render`
+/// shows, for the request's cache breakpoints (ADR 0043). `frontier` is the
+/// end of the exchange that holds the newest condensation's summary, and
+/// `latest` the end of the latest exchange, unless one of its results is
+/// elided or the exchange is condensed: the next request would not repeat
+/// this one up to there. Each ends on a result, never on an assistant
+/// message, so no prefix ends on a block a provider cannot mark.
+fn ends(
+  items: List(Item),
+  state: State,
+  forced: Set(String),
+) -> #(Option(Int), Option(Int)) {
+  let holder =
+    list.fold(state.condensed, None, fn(newest, range) {
+      case newest {
+        Some(number) if number >= range.by.0 -> newest
+        _ ->
+          case condensed_into(state, range.by.0) {
+            Ok(_) -> newest
+            Error(Nil) -> Some(range.by.0)
+          }
+      }
+    })
+  let #(_, _, frontier, latest) =
+    list.fold(items, #(0, 0, None, None), fn(acc, item) {
+      let #(count, last, frontier, latest) = acc
+      case item {
+        Loose(_, editable) ->
+          case editable && inside(state, last) {
+            True -> acc
+            False -> #(count + 1, last, frontier, latest)
+          }
+        Folded(number, ..) -> #(count, number, frontier, latest)
+        Exchange(number, _, results) ->
+          case condensed_into(state, number), results {
+            Ok(_), _ -> #(count, number, frontier, None)
+            Error(Nil), [] -> #(count + 1, number, frontier, None)
+            Error(Nil), _ -> {
+              let end = count + 1 + list.length(results)
+              let frontier = case holder == Some(number) {
+                True -> Some(end)
+                False -> frontier
+              }
+              let elided =
+                list.any(results, fn(entry) {
+                  shown(state, forced, result_handle(number, entry.index))
+                  != Whole
+                })
+              let latest = case elided {
+                True -> None
+                False -> Some(end)
+              }
+              #(end, number, frontier, latest)
+            }
+          }
+      }
+    })
+  #(frontier, latest)
 }
 
 /// The candidates elided, newest first, until `tokens` fits the window.

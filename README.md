@@ -247,6 +247,10 @@ flowchart LR
   deadline; token and family budgets are opt-in. See [agent](https://github.com/gleam-dream/fabric/blob/main/src/fabric/agent.gleam)
   and [graph](https://github.com/gleam-dream/fabric/blob/main/src/fabric/graph.gleam) for the available limits.
 
+## Prompt caching
+
+Every request an agent sends marks where its stable prefixes end (`model.Request` `cache_breakpoints`): after the tools and the system prompt, at the end of the exchange holding a model-managed view's newest condensation, and at the end of the latest exchange. Anthropic caches a prefix only up to such a mark and bills a later read of it at a fraction of the input price; OpenAI and Google cache by their own rules and receive the same request with or without the marks. A prefix stays cached for five minutes by default. `agent.with_prompt_cache(spec, model.OneHour)` keeps it for an hour, for an agent whose turns are further apart, such as one waiting on people, and `agent.without_prompt_cache` sends no marks. A cache write costs more than uncached input, so a mark pays off only when the next request comes within that time; `run.TokenUsage` reports the cache reads and writes ([ADR 0043](https://github.com/gleam-dream/fabric/blob/main/docs/adr/0043-mark-where-the-cached-prefix-ends.md)).
+
 ## Tools that only read
 
 Declare a tool that changes nothing with `tool.read` instead of `tool.bind`. One run then reads one world: a call whose arguments decode to the same value as an earlier successful call of that tool in the run is answered with the recorded result, without running the body, and identical calls in one model turn run the body once. The policy and any approval still apply to every call. A failed read is not remembered, a sub-agent's run keeps its own reads, and `run.ActionRecord.recalled_from` names the call a result came from. A tool that must see the source again on every call, such as polling a job's status, stays bound with `tool.bind`; `tool.with_replay` remains for idempotent writes.

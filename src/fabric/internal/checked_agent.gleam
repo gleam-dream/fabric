@@ -188,5 +188,8 @@ pub type Admitted(context) {
     /// Which runs a recall may read (`agent.with_recall_scope`); `None`:
     /// the run's own family.
     recall_scope: Option(fn(context, RunId) -> Bool),
+    /// How long a provider caches the request's stable prefixes
+    /// (`agent.with_prompt_cache`); `None`: no cache marks.
+    prompt_cache: Option(model.CacheTtl),
   )
 }

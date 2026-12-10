@@ -117,6 +117,8 @@ import sinal/correlation.{type Correlation}
 /// `view` is the agent's model-managed view (`agent.with_view`): with one,
 /// each request carries the view derived from the transcript, and its
 /// `CallModel` the meter the status line is formatted from.
+/// `prompt_cache` is how long a provider caches the stable prefixes each
+/// request marks (`agent.with_prompt_cache`); `None` marks none.
 pub type Env(context) {
   Env(
     registry: Registry(context),
@@ -131,6 +133,7 @@ pub type Env(context) {
     child_ids: ChildIds,
     handovers: Bool,
     view: Option(view_core.Setting),
+    prompt_cache: Option(model.CacheTtl),
   )
 }
 
@@ -2407,10 +2410,23 @@ fn call_model(env: Env(context), state: State) -> #(State, List(Effect)) {
           messages: state.transcript,
           tools:,
           answer: env.answer,
+          cache_breakpoints: [],
         )
       case env.view {
         None -> #(State(..state, turns_used: turn, phase: AwaitingModel(turn)), [
-          CallModel(turn, request, None),
+          CallModel(
+            turn,
+            model.Request(
+              ..request,
+              cache_breakpoints: cache_breakpoints(
+                env,
+                request,
+                None,
+                last_exchange_end(request.messages),
+              ),
+            ),
+            None,
+          ),
         ])
         Some(setting) ->
           case
@@ -2451,7 +2467,16 @@ fn call_model(env: Env(context), state: State) -> #(State, List(Effect)) {
                 [
                   CallModel(
                     turn,
-                    model.Request(..request, messages: built.messages),
+                    model.Request(
+                      ..request,
+                      messages: built.messages,
+                      cache_breakpoints: cache_breakpoints(
+                        env,
+                        request,
+                        built.frontier,
+                        built.latest,
+                      ),
+                    ),
                     Some(meter),
                   ),
                 ],
@@ -2482,6 +2507,52 @@ fn call_model(env: Env(context), state: State) -> #(State, List(Effect)) {
       }
     }
   }
+}
+
+/// The cache breakpoints of `request` (ADR 0043): after the tools and the
+/// system prompt when it has either, at the view's `frontier` and at the end
+/// of the `latest` exchange, each with the agent's time to live. A position
+/// already marked is not marked again, so llm_wire never refuses two that
+/// cover the same messages; `request.messages` holds no system text, so
+/// equal positions are the only such pairs.
+fn cache_breakpoints(
+  env: Env(context),
+  request: model.Request,
+  frontier: Option(Int),
+  latest: Option(Int),
+) -> List(model.CacheBreakpoint) {
+  case env.prompt_cache {
+    None -> []
+    Some(ttl) -> {
+      let start = case request.system, request.tools {
+        None, [] -> []
+        _, _ -> [0]
+      }
+      list.flatten([start, option.values([frontier, latest])])
+      |> list.fold([], fn(marked, after) {
+        case marked {
+          [last, ..] if last >= after -> marked
+          _ -> [after, ..marked]
+        }
+      })
+      |> list.reverse
+      |> list.map(model.CacheBreakpoint(after: _, ttl: ttl))
+    }
+  }
+}
+
+/// The end of the latest exchange of `messages`: just after its last
+/// result, so the prefix never ends on an assistant message. `None` before
+/// any exchange.
+fn last_exchange_end(messages: List(Message)) -> Option(Int) {
+  list.index_fold(messages, None, fn(end, message, index) {
+    case message {
+      model.ToolResultMessage(..)
+      | model.ElidedResultMessage(..)
+      | model.CondensedMessage(..) -> Some(index + 1)
+      _ -> end
+    }
+  })
 }
 
 /// The approximate tokens a request takes besides its messages: the system
