@@ -40,8 +40,10 @@ call instead of one turn per read.
   Saves are keyed by the Fabric action id, and each persisted save carries the
   tree its action started from. A rerun of the same action, after its task
   crashed or its node restarted, starts from that tree, never from what the
-  crashed attempt saved. Its repeated reads that succeeded are answered from
-  the run's record.
+  crashed attempt saved. When that tree is no longer held (its save failed,
+  then the node restarted), the rerun fails with that reason and leaves the
+  workspace as it is, rather than start from another tree. Its repeated reads
+  that succeeded are answered from the run's record.
 
 Rejected: a Lua module per read, which costs a call to discover; and passing
 outputs as JSON text, which leaves every caller to decode.
@@ -56,5 +58,9 @@ outputs as JSON text, which leaves every caller to decode.
   the same batch have since run on top of its first attempt. The rerun's
   result becomes the run's latest tree, and those later calls' writes are
   lost from it.
+- A rerun whose starting tree is gone fails, and the model sees why. The call
+  may have applied once, so a new call may repeat its work; starting empty
+  would drop the run's files, and starting from the latest tree would apply
+  the call twice.
 - A changed set of reads changes the tool's description, and so the requests
   Fabric sends.
