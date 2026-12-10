@@ -8,7 +8,7 @@
 //// - `BENCH_MODEL`: the model id; each provider has a default.
 //// - `BENCH_TASKS`: `lookup,ledger,logs,sales` by default.
 //// - `BENCH_ARMS`: `full,compact,view,code,code_only` by default.
-//// - `BENCH_ROUNDS` (1), `BENCH_WINDOW` (24000), `BENCH_GAP_MS` (0).
+//// - `BENCH_ROUNDS` (1), `BENCH_WINDOW` (48000), `BENCH_GAP_MS` (0).
 //// - `BENCH_OUT`: the JSON Lines file rows are appended to. After the
 ////   runs, each arm's total cost at the price table (`fabric_bench/price`)
 ////   is printed, for a model the table prices, unless a run of the arm has
@@ -61,7 +61,7 @@ fn number(name: String, default: Int) -> Result(Int, String) {
 }
 
 fn start() -> Result(Nil, String) {
-  use window <- result.try(number("BENCH_WINDOW", 24_000))
+  use window <- result.try(number("BENCH_WINDOW", 48_000))
   use rounds <- result.try(number("BENCH_ROUNDS", 1))
   use gap_ms <- result.try(number("BENCH_GAP_MS", 0))
   use tasks <- result.try(

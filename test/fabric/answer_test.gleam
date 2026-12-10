@@ -54,6 +54,7 @@ fn env(desk: Desk) -> controller.Env(Desk) {
     child_ids: controller.DerivedChildIds,
     handovers: True,
     view: None,
+    status_lines: True,
     prompt_cache: None,
   )
 }
@@ -113,6 +114,7 @@ fn suspended() -> #(State, run.PendingApproval) {
           Some(Usage(1, 1, None, None, None)),
         ),
         duration.milliseconds(0),
+        None,
       ),
     )
   let #(state, _) = step(env, state, controller.ToolStarting(ActionId(1, "w")))
@@ -363,6 +365,7 @@ fn batch(calls: List(model.ToolCall)) -> State {
           Some(Usage(1, 1, None, None, None)),
         ),
         duration.milliseconds(0),
+        None,
       ),
     )
   state

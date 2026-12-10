@@ -85,7 +85,7 @@ pub fn unreadable_history_refuses_restoration_test() {
       "null",
       "[]",
       "{}",
-      "{\"format\":\"fabric.history.v3\",\"messages\":[]}",
+      "{\"format\":\"fabric.history.v4\",\"messages\":[]}",
       "{\"format\":1,\"messages\":[]}",
       "{\"messages\":[]}",
       "{\"format\":\"fabric.history.v1\"}",
@@ -263,4 +263,86 @@ pub fn a_view_history_is_admitted_as_input_test() {
   |> should.equal(Error(input.UnexpectedToolResult("a")))
   input.new([model.ElidedResultMessage("a", retained(1))], "next")
   |> should.equal(Error(input.HistoryMustStartWithUser))
+}
+
+// --- status lines (ADR 0044) -------------------------------------------------------
+
+fn with_status_line() -> List(model.Message) {
+  [
+    model.UserMessage("first"),
+    model.StatusLine("[status] turn 1 · view ≈12"),
+    model.AssistantMessage(model.AssistantTurn("done", [], None)),
+  ]
+}
+
+/// A history holding a status line takes the v3 envelope and restores
+/// exactly; one without keeps the lowest envelope that holds it.
+pub fn a_status_line_restores_in_the_v3_envelope_test() {
+  let assert Ok(encoded) =
+    codec.encode_json(history.codec(), with_status_line())
+  string.starts_with(encoded, "{\"format\":\"fabric.history.v3\",")
+  |> should.be_true
+  string.contains(
+    encoded,
+    "{\"tag\":\"status_line\",\"value\":\"[status] turn 1 · view ≈12\"}",
+  )
+  |> should.be_true
+  codec.decode_json(history.codec(), encoded)
+  |> should.equal(Ok(with_status_line()))
+  // Stubs and a status line together still take v3.
+  let both = list.append(view_history(), [model.StatusLine("s")])
+  let assert Ok(encoded) = codec.encode_json(history.codec(), both)
+  string.starts_with(encoded, "{\"format\":\"fabric.history.v3\",")
+  |> should.be_true
+  codec.decode_json(history.codec(), encoded) |> should.equal(Ok(both))
+  // Without one, v1 and v2 are written as before.
+  let assert Ok(plain) =
+    codec.encode_json(history.codec(), [model.UserMessage("q")])
+  string.starts_with(plain, "{\"format\":\"fabric.history.v1\",")
+  |> should.be_true
+  let assert Ok(view) = codec.encode_json(history.codec(), view_history())
+  string.starts_with(view, "{\"format\":\"fabric.history.v2\",")
+  |> should.be_true
+}
+
+pub fn a_status_line_in_a_v1_or_v2_envelope_is_refused_test() {
+  let assert Ok(encoded) =
+    codec.encode_json(history.codec(), with_status_line())
+  list.each(["fabric.history.v1", "fabric.history.v2"], fn(format) {
+    codec.decode_json(
+      history.codec(),
+      string.replace(encoded, "fabric.history.v3", format),
+    )
+    |> should.be_error
+  })
+}
+
+/// A run's input never carries a status line: the history it starts from
+/// leaves the lines out.
+pub fn input_leaves_status_lines_out_test() {
+  let assert Ok(prompted) = input.new(with_status_line(), "next")
+  input.messages(prompted)
+  |> should.equal([
+    model.UserMessage("first"),
+    model.AssistantMessage(model.AssistantTurn("done", [], None)),
+    model.UserMessage("next"),
+  ])
+  let calling = [
+    model.UserMessage("first"),
+    model.StatusLine("s1"),
+    model.AssistantMessage(model.AssistantTurn(
+      "",
+      [model.tool_call("a", "lookup", "{}")],
+      None,
+    )),
+    model.ToolResultMessage("a", "r"),
+  ]
+  let assert Ok(continued) = input.continuation(calling)
+  list.any(input.messages(continued), fn(message) {
+    case message {
+      model.StatusLine(_) -> True
+      _ -> False
+    }
+  })
+  |> should.be_false
 }

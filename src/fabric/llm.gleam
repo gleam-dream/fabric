@@ -305,6 +305,8 @@ fn wire_message(message: model.Message) -> Result(message.Message, ModelError) {
       Ok(message.ToolResult(call_id, "[result elided]"))
     model.CondensedMessage(call_id, summary, _) ->
       Ok(message.ToolResult(call_id, "[condensed] " <> summary))
+    // A status line is a user message of its own (ADR 0044).
+    model.StatusLine(text) -> Ok(message.User(text))
   }
 }
 

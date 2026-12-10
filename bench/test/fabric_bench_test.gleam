@@ -17,11 +17,17 @@ pub fn main() -> Nil {
   gleeunit.main()
 }
 
+/// The window of the scripted runs, small enough that the long tasks
+/// outgrow it.
 const window = 24_000
 
 fn settings(model_name: String) -> runner.Settings {
   runner.Settings(window:, round: 1, model_name:, gap_ms: 0)
 }
+
+/// The window the cassettes were recorded at, `dev/bench-live`'s default:
+/// room for the replay data Gemini's turns carry (ADR 0045).
+const recorded_window = 48_000
 
 fn scripted_run(name: String, arm: Arm) -> runner.Row {
   let assert Ok(task) = task.named(name)
@@ -163,7 +169,18 @@ fn replayed_in(name: String, arm: Arm, path: String) -> Nil {
       provider.replay_key,
       provider.recorded_model,
     )
-  let row = runner.run(task, arm, model, settings(provider.recorded_model))
+  let row =
+    runner.run(
+      task,
+      arm,
+      model,
+      runner.Settings(
+        window: recorded_window,
+        round: 1,
+        model_name: provider.recorded_model,
+        gap_ms: 0,
+      ),
+    )
   // Every request matched the recording, in order, and none is left over:
   // a change to what Fabric sends fails here until the run is recorded again.
   let assert Ok(verdict) = http_testing.verify(client)

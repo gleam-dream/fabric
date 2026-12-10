@@ -178,14 +178,15 @@ pub fn a_view_marks_its_frontier_after_a_condensation_test() {
   let requests = requests(seen)
   list.map(requests, positions)
   |> should.equal([
+    // Each exchange starts with the status line its reply answered.
     [0],
-    [0, 3],
-    [0, 5],
-    // x1 is condensed; x3 holds its summary and is also the latest
-    // exchange, so the frontier and the end are one mark.
-    [0, 5],
+    [0, 4],
+    [0, 7],
+    // x1 is condensed with its status line; x3 holds its summary and is
+    // also the latest exchange, so the frontier and the end are one mark.
+    [0, 7],
     // The frontier stays at the end of x3 while x4 follows it.
-    [0, 5, 7],
+    [0, 7, 10],
   ])
   list.each(requests, ends_on_results)
 }
@@ -209,12 +210,12 @@ pub fn a_latest_exchange_fabric_elided_is_not_marked_test() {
   list.map(requests, positions)
   |> should.equal([
     [0],
-    [0, 3],
+    [0, 4],
     // Fabric elided x2's result for the window: the next request will not
     // repeat this one up to the end of x2, so no mark is written there.
     [0],
     // The model's elision in x3 leaves x3 whole, so its end is marked.
-    [0, 7],
+    [0, 10],
   ])
   list.each(requests, ends_on_results)
 }

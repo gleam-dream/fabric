@@ -354,8 +354,8 @@ pub fn legacy_records_cannot_hide_provider_data_and_malformed_data_is_corrupt_te
   let encoded = record.encode(state)
   list.each(
     [
-      string.replace(encoded, "\"version\":11", "\"version\":3"),
-      string.replace(encoded, "\"version\":11", "\"version\":2"),
+      string.replace(encoded, "\"version\":12", "\"version\":3"),
+      string.replace(encoded, "\"version\":12", "\"version\":2"),
       string.replace(encoded, "\"format\":\"example.v1\"", "\"format\":7"),
       string.replace(encoded, "\"value\":\"opaque\"", "\"value\":null"),
     ],
@@ -371,15 +371,15 @@ pub fn legacy_records_cannot_hide_provider_data_and_malformed_data_is_corrupt_te
 
 pub fn the_record_is_versioned_json_test() {
   let encoded = record.encode(base())
-  string.starts_with(encoded, "{\"format\":\"fabric.run\",\"version\":11,")
+  string.starts_with(encoded, "{\"format\":\"fabric.run\",\"version\":12,")
   |> should.be_true
 }
 
 pub fn another_version_is_unsupported_test() {
   let encoded =
     record.encode(base())
-    |> string.replace("\"version\":11,", "\"version\":12,")
-  record.decode(encoded) |> should.equal(Error(record.UnsupportedVersion(12)))
+    |> string.replace("\"version\":12,", "\"version\":13,")
+  record.decode(encoded) |> should.equal(Error(record.UnsupportedVersion(13)))
 }
 
 /// A version 1 record (written before sub-agents) is read as a root run
@@ -548,7 +548,7 @@ pub fn a_child_that_never_started_is_explicit_test() {
     )
   let version_2 =
     record.encode(tombstone)
-    |> string.replace("\"version\":11,", "\"version\":2,")
+    |> string.replace("\"version\":12,", "\"version\":2,")
   let assert Ok(read) = record.decode(version_2)
   read.phase |> should.equal(controller.NeverStarted)
   controller.child_result(read) |> should.equal(Ok(controller.ChildMissing))
@@ -623,7 +623,7 @@ pub fn a_version_2_tombstone_keeps_its_old_meaning_test() {
   string.contains(encoded, "never_started") |> should.be_false
   record.decode(encoded) |> should.equal(Ok(tombstone))
   old_record.decode(record.encode(tombstone))
-  |> should.equal(Error(old_record.UnsupportedVersion(11)))
+  |> should.equal(Error(old_record.UnsupportedVersion(12)))
 }
 
 pub fn a_version_2_write_never_discards_or_reinterprets_a_transcript_test() {
@@ -673,7 +673,7 @@ pub fn terminal_child_settlement_is_versioned_and_requires_its_parent_link_test(
     },
   )
   let legacy =
-    record.encode(state) |> string.replace("\"version\":11", "\"version\":5")
+    record.encode(state) |> string.replace("\"version\":12", "\"version\":5")
   let assert Error(record.Corrupt(_)) = record.decode(legacy)
   list.each(
     [
@@ -718,7 +718,7 @@ pub fn derived_child_ids_require_version_9_test() {
     )
   let assert Error(record.Corrupt(_)) =
     record.decode(
-      record.encode(state) |> string.replace("\"version\":11", "\"version\":8"),
+      record.encode(state) |> string.replace("\"version\":12", "\"version\":8"),
     )
   // A child id derived for another action is not this delegation's child.
   let misnamed =
@@ -995,7 +995,7 @@ pub fn every_reply_adds_up_to_the_runs_usage_test() {
 /// in its round-trip test (`record_test.gleam` there), because it builds
 /// against the published core and cannot encode a record of this one.
 const stored_with_replies =
-  "{\"format\":\"fabric.run\",\"version\":11,\"write\":\"w\",\"run\":\"run-01\",\"agent\":{\"name\":\"desk\",\"version\":3},\"incarnation\":1,\"parent\":null,\"depth\":0,\"limits\":{\"max_turns\":8,\"token_budget\":20000,\"max_children\":3,\"max_depth\":2},\"turns_used\":2,\"usage\":{\"input_tokens\":12,\"output_tokens\":4,\"unreported_replies\":1,\"thought_tokens\":1},\"transcript\":[{\"tag\":\"user\",\"text\":\"go\"}],\"history\":[],\"approvals_issued\":0,\"phase\":{\"tag\":\"ended\",\"outcome\":{\"tag\":\"completed\",\"text\":\"done\"}},\"initial_message_count\":1,\"family_budget\":null,\"replies\":{\"tag\":\"every\",\"replies\":[{\"turn\":1,\"usage\":{\"input_tokens\":12,\"output_tokens\":4,\"thought_tokens\":1},\"duration_ms\":1250},{\"turn\":2,\"usage\":null,\"duration_ms\":7}]}}"
+  "{\"format\":\"fabric.run\",\"version\":12,\"write\":\"w\",\"run\":\"run-01\",\"agent\":{\"name\":\"desk\",\"version\":3},\"incarnation\":1,\"parent\":null,\"depth\":0,\"limits\":{\"max_turns\":8,\"token_budget\":20000,\"max_children\":3,\"max_depth\":2},\"turns_used\":2,\"usage\":{\"input_tokens\":12,\"output_tokens\":4,\"unreported_replies\":1,\"thought_tokens\":1},\"transcript\":[{\"tag\":\"user\",\"text\":\"go\"}],\"history\":[],\"approvals_issued\":0,\"phase\":{\"tag\":\"ended\",\"outcome\":{\"tag\":\"completed\",\"text\":\"done\"}},\"initial_message_count\":1,\"family_budget\":null,\"replies\":{\"tag\":\"every\",\"replies\":[{\"turn\":1,\"usage\":{\"input_tokens\":12,\"output_tokens\":4,\"thought_tokens\":1},\"duration_ms\":1250},{\"turn\":2,\"usage\":null,\"duration_ms\":7}]}}"
 
 /// `encoded` with its random write token replaced by `w`.
 fn with_fixed_write_token(encoded: String) -> String {
@@ -1082,7 +1082,7 @@ pub fn view_history_requires_version_11_test() {
     "the stubs and condensations of a view require version 11",
   )) = record.encode_as(state, record.V10)
   let assert Error(record.Corrupt(_)) =
-    record.decode(encoded |> string.replace("\"version\":11", "\"version\":10"))
+    record.decode(encoded |> string.replace("\"version\":12", "\"version\":10"))
   // A handle below 1 or a negative size is corrupt.
   let assert Error(record.Corrupt(_)) =
     record.decode(
@@ -1090,6 +1090,37 @@ pub fn view_history_requires_version_11_test() {
     )
   let assert Error(record.Corrupt(_)) =
     record.decode(encoded |> string.replace("\"tokens\":0", "\"tokens\":-1"))
+}
+
+/// A reply's status line is recorded from version 12: earlier writers
+/// refuse it and earlier versions read it as corrupt.
+pub fn status_lines_require_version_12_test() {
+  let state =
+    controller.State(..base(), initial_message_count: 1, transcript: [
+      model.UserMessage("go"),
+      model.StatusLine("[status] turn 1 · view ≈3"),
+      model.AssistantMessage(model.AssistantTurn(
+        "",
+        [call("a", "lookup_weather")],
+        None,
+      )),
+    ])
+  let encoded = record.encode(state)
+  string.contains(
+    encoded,
+    "{\"tag\":\"status_line\",\"text\":\"[status] turn 1 · view ≈3\"}",
+  )
+  |> should.be_true
+  record.decode(encoded) |> should.equal(Ok(state))
+  let assert Error(record.Unrepresentable(
+    11,
+    "a recorded status line requires version 12",
+  )) = record.encode_as(state, record.V11)
+  let assert Error(record.Corrupt(_)) =
+    record.decode(encoded |> string.replace("\"version\":12", "\"version\":11"))
+  // A version 11 record holds no line and reads as before.
+  let assert Ok(eleven) = record.encode_as(base(), record.V11)
+  record.decode(eleven) |> should.equal(Ok(base()))
 }
 
 /// `base` with a read the body of `d` called from code.
@@ -1116,7 +1147,7 @@ pub fn a_caller_is_stored_from_version_11_test() {
   let assert Error(record.Unrepresentable(_, _)) =
     record.encode_as(state, record.V10)
   // A version 10 record carries no caller: the key is not read.
-  let as_10 = string.replace(encoded, "\"version\":11,", "\"version\":10,")
+  let as_10 = string.replace(encoded, "\"version\":12,", "\"version\":10,")
   let assert Ok(read) = record.decode(as_10)
   list.all(read.history, fn(action) { action.caller == None })
   |> should.be_true

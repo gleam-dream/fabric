@@ -39,6 +39,7 @@ fn env() -> controller.Env(Nil) {
     child_ids: controller.DerivedChildIds,
     handovers: True,
     view: None,
+    status_lines: True,
     prompt_cache: None,
   )
 }
@@ -81,6 +82,7 @@ fn cancelled() -> State {
       None,
     ),
     duration.milliseconds(0),
+    None,
   ))
   |> step(controller.ToolStarting(a))
   |> step(controller.ToolStarting(b))

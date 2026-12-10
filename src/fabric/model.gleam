@@ -63,11 +63,13 @@ pub type AssistantTurn {
   AssistantTurn(text: String, calls: List(ToolCall), data: Option(ProviderData))
 }
 
-/// A message of a conversation. The last two appear only in history carried
-/// over from an earlier run whose agent had a view (`agent.with_view`):
-/// `fabric.generated_messages` and `fabric.handover_history` return that
-/// run's final view, in which content the view elided or condensed is a
-/// reference to the record that keeps it. A run never appends them itself.
+/// A message of a conversation. `ElidedResultMessage` and
+/// `CondensedMessage` appear only in history carried over from an earlier
+/// run whose agent had a view (`agent.with_view`): `fabric.generated_messages`
+/// and `fabric.handover_history` return that run's final view, in which
+/// content the view elided or condensed is a reference to the record that
+/// keeps it. A run never appends them itself. `StatusLine` appears only in a
+/// run with a view (ADR 0044).
 pub type Message {
   UserMessage(text: String)
   /// `turn.calls` is empty for a plain answer.
@@ -86,6 +88,13 @@ pub type Message {
   /// summary and can recall each result; any other model a result holding
   /// the summary.
   CondensedMessage(call_id: String, summary: String, results: List(Retained))
+  /// The status line a request of an agent with a view ended with
+  /// (`agent.with_status_line`), sent as a user message of its own. The
+  /// record keeps each line as sent, before the assistant message of the
+  /// reply that answered it, and the view keeps it with that reply's
+  /// exchange. A run's final view and the history a run is started from
+  /// hold none: another run's standing would mislead the model.
+  StatusLine(text: String)
 }
 
 /// Where the record of an earlier run keeps one result its view elided or

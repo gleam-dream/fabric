@@ -44,8 +44,14 @@ pub type Message {
     reply: Subject(CommandReply),
   )
   /// The model call of attempt `turn` ended with `result` after `took`,
-  /// measured by the calling task on its node's monotonic clock.
-  ModelDone(turn: Int, result: Result(Reply, ModelError), took: Duration)
+  /// measured by the calling task on its node's monotonic clock. `status`
+  /// is the status line its request ended with, if any.
+  ModelDone(
+    turn: Int,
+    result: Result(Reply, ModelError),
+    took: Duration,
+    status: Option(String),
+  )
   /// Storage could not grant capacity. Leave the committed work for recovery.
   CapacityUnavailable(String)
   /// The fence: a tool task asks to start an action's body.

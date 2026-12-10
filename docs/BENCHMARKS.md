@@ -212,6 +212,32 @@ One round per task: these runs confirm that the ported benchmark reproduces
 the prototype's view results, and that Gemini accepts the status line as a
 user message of its own after a turn's function responses, and nothing more.
 
+On 10 December 2026, after each reply began to record the status line it
+answered ([ADR 0044](adr/0044-record-the-status-line-as-sent.md)) and the
+view's size began to count provider replay data
+([ADR 0045](adr/0045-count-replay-data-in-the-views-size.md)),
+`dev/bench-live --record --gap-ms 4000` recorded every cassette again at the
+new default window of 48k tokens, which leaves room for the thought
+signatures Gemini's turns carry. All twelve runs passed their checks, none
+was refused for its size, and Fabric elided nothing for the window. The
+recording cost $1.16 at the price table: $0.94 for the view arm, $0.11 for
+each code arm. Raw data:
+[`bench/results/2026-12-10-gemini-4-neon-recording-48k.jsonl`](../bench/results/2026-12-10-gemini-4-neon-recording-48k.jsonl).
+The view arm, against the cassettes it replaced (24k window, status line
+unrecorded); input counts cached input, output counts thoughts:
+
+| Task   | Turns | Input tokens      | Cached         | Output tokens   | View edits by the model                      |
+| ------ | ----- | ----------------- | -------------- | --------------- | -------------------------------------------- |
+| lookup | 2 → 2 | 1,834 → 1,870     | 0 → 0          | 432 → 448       | none → none                                  |
+| ledger | 6 → 5 | 98,063 → 114,486  | 1,342 → 28,417 | 7,448 → 7,656   | 4 elisions, 4 notes → 1 elision, 2 condenses |
+| logs   | 7 → 7 | 144,969 → 142,242 | 2,720 → 36,335 | 18,412 → 13,771 | 1 elision, 5 notes → 3 condenses             |
+| sales  | 3 → 2 | 4,807 → 3,033     | 0 → 0          | 911 → 967       | none → none                                  |
+
+One round each, so the change in what the model chose to edit says little.
+The cached share of the long tasks rose from about 2% to about a quarter,
+which fits each request now repeating the one before it whole until an edit;
+one round cannot separate that from the wider window and the fewer edits.
+
 ### Comparison of the three arms
 
 Taken on 9 December 2026 with `bench/` at the top of the 0.9 stack, after the
@@ -311,7 +337,7 @@ reply reported usage; a reply without usage would make its run's cost low.
 
 - One model and one provider; other models may manage their view differently
   or not at all.
-- The 24k window is small on purpose, to force edits; at a provider's real
+- The comparisons' 24k window is small on purpose, to force edits; at a provider's real
   window the long tasks fit the full transcript.
 - Four tasks with generated data and three rounds are a small sample. The
   numbers describe these runs and set no threshold.

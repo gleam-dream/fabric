@@ -1,5 +1,6 @@
 //// The requests an agent with a view sends through llm_wire, per provider:
-//// the status line is a user message of its own after the view, and a
+//// the status line is a user message of its own after the view, the lines
+//// of earlier replies stay with their exchanges, and a
 //// condensation reaches the provider as the condense call's result, with
 //// the condensed exchanges gone. Vertex sends Gemini's body.
 
@@ -153,10 +154,12 @@ fn is_result_of(provider: message.Provider, item: Dynamic, call_id: String) {
 
 fn check(provider: message.Provider) -> Nil {
   let assert [first, fetching, condensing] = bodies(provider)
-  list.each([first, fetching, condensing], fn(body) {
-    // One status line per request, in the last message, which is a user
-    // message holding only the line.
-    list.length(string.split(body, "[status] ")) |> should.equal(2)
+  // Each request ends with its status line, a user message holding only
+  // the line, and keeps the lines of earlier replies; condensing x1 drops
+  // the line its reply answered.
+  list.each([#(first, 1), #(fetching, 2), #(condensing, 2)], fn(pair) {
+    let #(body, lines) = pair
+    list.length(string.split(body, "[status] ")) |> should.equal(lines + 1)
     let assert Ok(last) = list.last(items(provider, body))
     let assert Ok(line) = user_text(provider, last)
     string.starts_with(line, "[status] turn ") |> should.be_true

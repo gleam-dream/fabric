@@ -36,7 +36,7 @@
 import fabric/internal/run_id
 import fabric/model.{
   type AssistantTurn, type Message, type Retained, type ToolCall,
-  AssistantMessage, CondensedMessage, ElidedResultMessage, Retained,
+  AssistantMessage, CondensedMessage, ElidedResultMessage, Retained, StatusLine,
   ToolResultMessage, UserMessage,
 }
 import fabric/run
@@ -164,6 +164,8 @@ pub fn final(
           #(list.append(list.reverse(shown), messages), number)
         }
         Folded(number, ..) -> #(messages, number)
+        // A run's status lines stay in the run that sent them.
+        Status(_) -> #(messages, last)
       }
     })
   list.reverse(messages)
@@ -239,7 +241,7 @@ pub fn retained_target(
         list.fold(items, 0, fn(last, item) {
           case item {
             Exchange(number, ..) | Folded(number, ..) -> number
-            Loose(..) -> last
+            Loose(..) | Status(..) -> last
           }
         })
       case recall_target(state, current, text) {
@@ -394,6 +396,10 @@ type Item {
   /// a condensation may span; a run's own prompt and generated messages are
   /// protected.
   Loose(message: Message, editable: Bool)
+  /// A recorded status line (ADR 0044). It belongs to the exchange of the
+  /// reply that answered it, the next exchange: a condensation of that
+  /// exchange drops it, an elision keeps it. No handle names it.
+  Status(text: String)
   Exchange(number: Int, turn: AssistantTurn, results: List(Entry))
   /// The results a condensation carried over from an earlier run's view
   /// held, numbered as one exchange. `by` names the exchange and call whose
@@ -452,6 +458,7 @@ fn parse(messages: List(Message), editable: Int) -> List(Item) {
         CondensedMessage(call_id, summary, results) ->
           attach(items, call_id, "", None, Some(#(summary, results)))
           |> result.lazy_unwrap(loose)
+        StatusLine(text) -> [Status(text), ..items]
         _ -> loose()
       }
     })
@@ -632,7 +639,7 @@ fn apply_edits(items: List(Item), applied: Set(#(Int, String))) -> State {
     )
   list.fold(items, initial, fn(state, item) {
     case item {
-      Loose(_, editable: True) -> state
+      Loose(_, editable: True) | Status(_) -> state
       Loose(_, editable: False) -> State(..state, loose_pending: True)
       Folded(number, summary, results, by) -> {
         let indices = list.index_map(results, fn(_, index) { index + 1 })
@@ -1015,44 +1022,54 @@ fn render(
   window: Int,
   forced: Set(String),
 ) -> List(Message) {
-  let #(messages, _) =
-    list.fold(items, #([], 0), fn(acc, item) {
-      let #(messages, last) = acc
+  // `messages` and `pending` are newest first; a status line waits in
+  // `pending` for the exchange it belongs to.
+  let #(messages, _, pending) =
+    list.fold(items, #([], 0, []), fn(acc, item) {
+      let #(messages, last, pending) = acc
       case item {
-        Loose(message, editable) ->
+        Status(text) -> #(messages, last, [StatusLine(text), ..pending])
+        Loose(message, editable) -> {
+          let messages = list.append(pending, messages)
           case editable && inside(state, last) {
-            True -> #(messages, last)
-            False -> #([message, ..messages], last)
+            True -> #(messages, last, [])
+            False -> #([message, ..messages], last, [])
           }
-        // A condensed exchange leaves the view; its summary is the result
-        // of the condense call that made it.
-        Exchange(number, turn, results) -> {
-          let shown = case condensed_into(state, number) {
-            Ok(_) -> []
-            Error(Nil) -> [
-              AssistantMessage(turn),
-              ..list.map(results, fn(entry) {
-                let handle = result_handle(number, entry.index)
-                ToolResultMessage(
-                  entry.call_id,
-                  show(
-                    state,
-                    number,
-                    turn,
-                    entry,
-                    shown(state, forced, handle),
-                    window,
-                  ),
-                )
-              })
-            ]
-          }
-          #(list.append(list.reverse(shown), messages), number)
         }
-        Folded(number, ..) -> #(messages, number)
+        // A condensed exchange leaves the view, its status line with it;
+        // its summary is the result of the condense call that made it.
+        Exchange(number, turn, results) ->
+          case condensed_into(state, number) {
+            Ok(_) -> #(messages, number, [])
+            Error(Nil) -> {
+              let shown = [
+                AssistantMessage(turn),
+                ..list.map(results, fn(entry) {
+                  let handle = result_handle(number, entry.index)
+                  ToolResultMessage(
+                    entry.call_id,
+                    show(
+                      state,
+                      number,
+                      turn,
+                      entry,
+                      shown(state, forced, handle),
+                      window,
+                    ),
+                  )
+                })
+              ]
+              #(
+                list.append(list.reverse(shown), list.append(pending, messages)),
+                number,
+                [],
+              )
+            }
+          }
+        Folded(number, ..) -> #(messages, number, pending)
       }
     })
-  list.reverse(messages)
+  list.reverse(list.append(pending, messages))
 }
 
 fn shown(state: State, forced: Set(String), handle: String) -> Shown {
@@ -1165,7 +1182,7 @@ fn fit(
                 }
               })
           }
-        Loose(..) | Folded(..) -> []
+        Loose(..) | Folded(..) | Status(_) -> []
       }
     })
   case fit_loop(tokens, candidates, window, []) {
@@ -1211,22 +1228,25 @@ fn ends(
           }
       }
     })
-  let #(_, _, frontier, latest) =
-    list.fold(items, #(0, 0, None, None), fn(acc, item) {
-      let #(count, last, frontier, latest) = acc
+  // `pending` counts the status lines waiting for their exchange, as in
+  // `render`.
+  let #(_, _, _, frontier, latest) =
+    list.fold(items, #(0, 0, 0, None, None), fn(acc, item) {
+      let #(count, last, pending, frontier, latest) = acc
       case item {
+        Status(_) -> #(count, last, pending + 1, frontier, latest)
         Loose(_, editable) ->
           case editable && inside(state, last) {
-            True -> acc
-            False -> #(count + 1, last, frontier, latest)
+            True -> #(count + pending, last, 0, frontier, latest)
+            False -> #(count + pending + 1, last, 0, frontier, latest)
           }
-        Folded(number, ..) -> #(count, number, frontier, latest)
+        Folded(number, ..) -> #(count, number, pending, frontier, latest)
         Exchange(number, _, results) ->
           case condensed_into(state, number), results {
-            Ok(_), _ -> #(count, number, frontier, None)
-            Error(Nil), [] -> #(count + 1, number, frontier, None)
+            Ok(_), _ -> #(count, number, 0, frontier, None)
+            Error(Nil), [] -> #(count + pending + 1, number, 0, frontier, None)
             Error(Nil), _ -> {
-              let end = count + 1 + list.length(results)
+              let end = count + pending + 1 + list.length(results)
               let frontier = case holder == Some(number) {
                 True -> Some(end)
                 False -> frontier
@@ -1240,7 +1260,7 @@ fn ends(
                 True -> None
                 False -> Some(end)
               }
-              #(end, number, frontier, latest)
+              #(end, number, 0, frontier, latest)
             }
           }
       }
@@ -1266,10 +1286,30 @@ fn fit_loop(
 // --- sizes ---------------------------------------------------------------------
 
 fn turn_tokens(turn: AssistantTurn) -> Int {
+  let bytes = fn(text: Option(String)) {
+    case text {
+      Some(text) -> string.byte_size(text)
+      None -> 0
+    }
+  }
+  let replay =
+    list.fold(turn.calls, 0, fn(total, call) {
+      total + bytes(call.provider_state)
+    })
+    + bytes(option.map(turn.data, fn(data) { data.value }))
   tokens_of(turn.text)
   + list.fold(turn.calls, 0, fn(total, call) {
     total + tokens_of(call.name) + tokens_of(call.arguments_json)
   })
+  + replay_tokens(replay)
+}
+
+/// The approximate size of `bytes` of provider replay data, in tokens:
+/// about 0.4 a byte, the rate measured from Gemini's billing of its thought
+/// signatures (ADR 0045). Opaque base64 packs fewer bytes into a token than
+/// text does.
+fn replay_tokens(bytes: Int) -> Int {
+  { bytes * 2 + 4 } / 5
 }
 
 fn message_tokens(message: Message) -> Int {
@@ -1279,6 +1319,7 @@ fn message_tokens(message: Message) -> Int {
     AssistantMessage(turn) -> turn_tokens(turn)
     ElidedResultMessage(_, retained) -> retained.tokens
     CondensedMessage(_, summary, _) -> tokens_of(summary)
+    StatusLine(text) -> tokens_of(text)
   }
 }
 
@@ -1305,8 +1346,10 @@ pub fn applied(
       case message {
         AssistantMessage(turn) -> turn.calls != []
         CondensedMessage(..) -> True
-        UserMessage(_) | ToolResultMessage(..) | ElidedResultMessage(..) ->
-          False
+        UserMessage(_)
+        | ToolResultMessage(..)
+        | ElidedResultMessage(..)
+        | StatusLine(_) -> False
       }
     })
   let batches = list.chunk(history, fn(action) { action.id.turn })

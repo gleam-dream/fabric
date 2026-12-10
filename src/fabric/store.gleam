@@ -98,7 +98,7 @@ pub type UnwritableVersion {
 }
 
 /// Chooses the record format for writes through this Store value. The
-/// default is 11; versions 2 through 11 can be written, and 1 through 11
+/// default is 12; versions 2 through 12 can be written, and 1 through 12
 /// read.
 /// Configure before starting the store and use the returned value for
 /// every handle and sweeper. Existing values and runners are unchanged.
@@ -115,7 +115,11 @@ pub type UnwritableVersion {
 /// the stubs and condensations of an earlier run's view
 /// (`fabric.generated_messages` of an agent with a view); an earlier writer
 /// refuses such a run with `fabric.HistoryUnsupported` before storing
-/// anything. Upgrade all readers before selecting a newer writer.
+/// anything. Version 12 records the status line each request of an agent
+/// with a view ended with (`agent.with_status_line`); an earlier writer
+/// sends the line unrecorded, so the next request does not repeat it and
+/// its cached prefix ends before it. Keep writing 11 until every node
+/// reads 12. Upgrade all readers before selecting a newer writer.
 /// Records are changed only by ordinary writes, never by this setting.
 pub fn with_record_version(
   store: Store,

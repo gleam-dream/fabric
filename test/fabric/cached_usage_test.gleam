@@ -87,6 +87,7 @@ fn answered_state(usage: model.Usage) -> controller.State {
       child_ids: controller.DerivedChildIds,
       handovers: True,
       view: None,
+      status_lines: True,
       prompt_cache: None,
     )
   let assert Ok(prompt) = input.new([], "go")

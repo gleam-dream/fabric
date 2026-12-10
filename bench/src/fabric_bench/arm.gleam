@@ -17,8 +17,9 @@
 //// `code` and `code_only`.
 ////
 //// Sizes are estimated as Fabric's view estimates them, a quarter of a
-//// token per byte, system prompt and tool declarations included, so the
-//// arms are measured alike.
+//// token per byte of text and about 0.4 a byte of provider replay data,
+//// system prompt and tool declarations included, so the arms are measured
+//// alike.
 
 import fabric/model.{
   type Message, type Model, AssistantMessage, ToolResultMessage, UserMessage,
@@ -29,7 +30,7 @@ import fabric/view
 import gleam/bit_array
 import gleam/int
 import gleam/list
-import gleam/option.{None, Some}
+import gleam/option.{type Option, None, Some}
 import json/blueprint/codec
 import json/blueprint/value
 
@@ -188,7 +189,7 @@ pub fn estimate(messages: List(Message)) -> Int {
   list.fold(messages, 0, fn(total, message) {
     total
     + case message {
-      UserMessage(text) -> tokens_of(text)
+      UserMessage(text) | model.StatusLine(text) -> tokens_of(text)
       ToolResultMessage(_, content) -> tokens_of(content)
       // A carried stub or condensation, from a run continued from a view.
       model.ElidedResultMessage(..) -> tokens_of(cleared)
@@ -198,6 +199,7 @@ pub fn estimate(messages: List(Message)) -> Int {
         + list.fold(turn.calls, 0, fn(total, call) {
           total + tokens_of(call.name) + tokens_of(call.arguments_json)
         })
+        + replay_tokens(turn)
     }
   })
 }
@@ -214,6 +216,23 @@ fn reserved(request: model.Request) -> Int {
     + tokens_of(spec.description)
     + tokens_of(value.to_string(codec.schema_value(spec.schema)))
   })
+}
+
+/// The replay data `turn` carries, at about 0.4 tokens a byte, as Fabric's
+/// view estimates it.
+fn replay_tokens(turn: model.AssistantTurn) -> Int {
+  let bytes = fn(data: Option(String)) {
+    case data {
+      Some(data) -> bit_array.byte_size(bit_array.from_string(data))
+      None -> 0
+    }
+  }
+  let total =
+    list.fold(turn.calls, 0, fn(total, call) {
+      total + bytes(call.provider_state)
+    })
+    + bytes(option.map(turn.data, fn(data) { data.value }))
+  { total * 2 + 4 } / 5
 }
 
 /// A quarter of a token per byte, as Fabric's view estimates.

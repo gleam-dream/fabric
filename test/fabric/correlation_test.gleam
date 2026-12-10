@@ -410,6 +410,7 @@ pub fn a_sub_agents_record_keeps_its_root_test() {
       child_ids: controller.DerivedChildIds,
       handovers: True,
       view: None,
+      status_lines: True,
       prompt_cache: None,
     )
   let #(root, _) =
@@ -462,6 +463,7 @@ pub fn the_record_keeps_only_a_chosen_correlation_test() {
         child_ids: controller.DerivedChildIds,
         handovers: True,
         view: None,
+        status_lines: True,
         prompt_cache: None,
       ),
       "plain-run",

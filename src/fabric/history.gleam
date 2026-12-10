@@ -15,22 +15,27 @@ import json/blueprint/codec
 
 /// The envelope's format: `fabric.history.v2` adds the stubs and
 /// condensations of a view (`model.ElidedResultMessage`,
-/// `model.CondensedMessage`).
+/// `model.CondensedMessage`), and `fabric.history.v3` status lines
+/// (`model.StatusLine`).
 type Format {
   V1
   V2
+  V3
 }
 
 /// Encodes any ordered message list, including empty lists and partial
-/// generated suffixes, in a `fabric.history.v2` envelope when it holds the
-/// stubs or condensations of a view, and otherwise in the
-/// `fabric.history.v1` envelope that Fabric wrote before views, which every
-/// earlier release reads. Both are read. Decoding restores every field
+/// generated suffixes, in the lowest format that holds it: a
+/// `fabric.history.v3` envelope when it holds a status line, a
+/// `fabric.history.v2` envelope when it holds the stubs or condensations
+/// of a view, and otherwise the `fabric.history.v1` envelope that Fabric
+/// wrote before views, which every earlier release reads. All three are
+/// read. Decoding restores every field
 /// without interpreting opaque strings or normalizing arguments. `None` and
 /// `Some("")` remain distinct; a stub or condensation names its run, the
 /// result's handle in that run's view (exchange and result, each at least
 /// 1) and its size in tokens (at least 0). A `fabric.history.v1` envelope
-/// that holds a stub or a condensation is refused.
+/// that holds a stub or a condensation is refused, and a `fabric.history.v1`
+/// or `fabric.history.v2` envelope that holds a status line.
 ///
 /// Objects are closed and all fields are required; absent replay metadata is
 /// explicit `null`. Unknown fields, unsupported formats and malformed values
@@ -40,11 +45,16 @@ type Format {
 pub fn codec() -> codec.Codec(List(model.Message)) {
   use format <- codec.field(
     "format",
-    codec.string_enum([#("fabric.history.v1", V1), #("fabric.history.v2", V2)]),
+    codec.string_enum([
+      #("fabric.history.v1", V1),
+      #("fabric.history.v2", V2),
+      #("fabric.history.v3", V3),
+    ]),
     get: fn(messages) {
-      case list.any(messages, of_view) {
-        True -> V2
-        False -> V1
+      case list.any(messages, is_status), list.any(messages, of_view) {
+        True, _ -> V3
+        False, True -> V2
+        False, False -> V1
       }
     },
   )
@@ -61,18 +71,28 @@ fn of_view(message: model.Message) -> Bool {
     model.ElidedResultMessage(..) | model.CondensedMessage(..) -> True
     model.UserMessage(_)
     | model.AssistantMessage(_)
-    | model.ToolResultMessage(..) -> False
+    | model.ToolResultMessage(..)
+    | model.StatusLine(_) -> False
+  }
+}
+
+fn is_status(message: model.Message) -> Bool {
+  case message {
+    model.StatusLine(_) -> True
+    _ -> False
   }
 }
 
 fn messages_codec(format: Format) -> codec.Codec(List(model.Message)) {
   let check = fn(messages) {
-    case format, list.any(messages, of_view) {
-      V1, True ->
+    case format, list.any(messages, of_view), list.any(messages, is_status) {
+      V1, True, _ ->
         Error(
           "a view's stubs and condensations require format fabric.history.v2",
         )
-      _, _ -> Ok(messages)
+      V1, _, True | V2, _, True ->
+        Error("a status line requires format fabric.history.v3")
+      _, _, _ -> Ok(messages)
     }
   }
   codec.list(message_codec())
@@ -96,6 +116,11 @@ fn message_codec() -> codec.Codec(model.Message) {
     use condensed <- codec.variant("condensed", condensed_codec(), fn(c) {
       model.CondensedMessage(c.0, c.1, c.2)
     })
+    use status_line <- codec.variant(
+      "status_line",
+      codec.string(),
+      model.StatusLine,
+    )
     codec.match(fn(message) {
       case message {
         model.UserMessage(text) -> user(text)
@@ -104,6 +129,7 @@ fn message_codec() -> codec.Codec(model.Message) {
         model.ElidedResultMessage(id, retained) -> elided(#(id, retained))
         model.CondensedMessage(id, summary, results) ->
           condensed(#(id, summary, results))
+        model.StatusLine(text) -> status_line(text)
       }
     })
   })

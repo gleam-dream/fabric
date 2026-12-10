@@ -36,12 +36,21 @@ fn reply(request: model.Request) -> Result(Reply, model.ModelError) {
       cache_read_tokens: None,
       cache_write_tokens: None,
     ))
-  // The status line is the last message of a view's request; the scripted
-  // model reads the view before it.
-  let request = case has(view.note_tool), list.reverse(request.messages) {
-    True, [model.UserMessage(_), ..view] ->
-      model.Request(..request, messages: list.reverse(view))
-    _, _ -> request
+  // A view's request carries status lines: the last message, and the
+  // recorded line before each earlier reply. The scripted model reads the
+  // view without them.
+  let request = case has(view.note_tool) {
+    True ->
+      model.Request(
+        ..request,
+        messages: list.filter(request.messages, fn(message) {
+          case message {
+            model.StatusLine(_) -> False
+            _ -> True
+          }
+        }),
+      )
+    False -> request
   }
   let step = Step(request:, usage:, view: has(view.note_tool))
   // The lua tool's description names the reads its code may call.

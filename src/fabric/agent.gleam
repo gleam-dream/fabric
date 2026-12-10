@@ -570,11 +570,13 @@ pub fn with_answer_attempts(
 /// provider refuses an oversized request, without calling the model.
 ///
 /// `window` bounds the input Fabric sends: the system prompt, the tool
-/// declarations and the view. It reserves nothing for the reply or for the
-/// status line, so set it below the provider's context window by at least
-/// the output cap (`model.Request` `max_output_tokens`) and a status line.
-/// Sizes are estimates, a quarter of a token per byte, so leave headroom
-/// for that too.
+/// declarations and the view, with the status lines it keeps. It reserves
+/// nothing for the reply or for the status line of the request being sent,
+/// so set it below the provider's context window by at least the output
+/// cap (`model.Request` `max_output_tokens`) and a status line. Sizes are
+/// estimates: a quarter of a token per byte of text, and about 0.4 a byte
+/// of the provider replay data a reply carries (thought signatures, say),
+/// so leave headroom for that too.
 ///
 /// Every request then ends with a status line (`with_status_line`,
 /// `view.default_status_line` otherwise). `build` refuses a window below 1
@@ -609,11 +611,16 @@ pub fn with_recall_scope(
 }
 
 /// Formats the status line of each request of an agent with a view
-/// (`with_view`), from the run's `view.Meter`: a user message of its own
-/// after the view, so that every message before it stays the same from one
-/// request to the next. The line is never recorded and never enters the
-/// view. A formatter that returns
-/// `""` appends nothing. One that crashes fails the model call as a
+/// (`with_view`), from the run's `view.Meter`: a message of its own
+/// (`model.StatusLine`, sent as a user message) after the view, so that
+/// every message before it stays the same from one request to the next.
+/// The reply records the line as sent, right before its assistant message,
+/// and later requests repeat it with its exchange: condensing the exchange
+/// drops it, eliding results keeps it. A failed call records nothing, and
+/// its retry formats a new line. `fabric.generated_messages`, the final
+/// view and imported history leave the lines out. A store writing a record
+/// version before 12 (`store.with_record_version`) sends the line
+/// unrecorded. A formatter that returns `""` appends and records nothing. One that crashes fails the model call as a
 /// crashing model does (`model.Crashed`, not retried). `build` refuses a
 /// status line without a view (`StatusLineWithoutView`).
 pub fn with_status_line(
