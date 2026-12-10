@@ -88,7 +88,8 @@ pub type Meter {
 /// Usage a provider did not report shows as unknown, and a total that
 /// misses some shows as at least its sum. Where the provider reported cache
 /// reads, the share of the input read from its cache follows the input, as
-/// in `in 12k (75% cached)`.
+/// in `in 12k (75% cached)`: a whole percent, rounded down, and left out
+/// when it rounds down to 0.
 pub fn default_status_line(meter: Meter) -> String {
   let Meter(turn:, view_tokens:, window:, usage:, replies:) = meter
   let kept = case replies {
@@ -160,12 +161,15 @@ fn reply_usage(reply: run.ReplyRecord) -> String {
   }
 }
 
-/// The share of `input` read from the provider's cache, when it reported
-/// one.
+/// The share of `input` read from the provider's cache, rounded down to a
+/// whole percent, when it reported one that is at least 1%.
 fn cached(read: Option(Int), input: Int) -> String {
   case read {
     Some(read) if input > 0 ->
-      " (" <> int.to_string(read * 100 / input) <> "% cached)"
+      case read * 100 / input {
+        0 -> ""
+        share -> " (" <> int.to_string(share) <> "% cached)"
+      }
     _ -> ""
   }
 }

@@ -106,7 +106,12 @@
 //// reported such a count; a key is absent while none has. A record of an
 //// earlier version has none, and its keys of those names are not read. A
 //// writer before version 11 leaves them out, so a run it stored reads
-//// back without cache counts, its other totals whole.
+//// back without cache counts, its other totals whole. That loss is a
+//// deliberate exception to the rule that a reader can tell a dropped
+//// value from one never reported (as it can for the replies): such a run's
+//// counts read as `None`, never reported. It is harmless, because cache
+//// counts are parts of the input and no budget or limit reads them; only
+//// the status line's cached share goes missing.
 ////
 //// The model's replies (`run.Replies`) are stored as `"replies"`, in any
 //// version and in every write: `{"tag": "every", "replies": [...]}` when
@@ -119,7 +124,8 @@
 //// attempt (`turns_used` 0), when there was no reply to lose and it reads
 //// as `every` with none. Replies appended later stay under `missing`, so
 //// no write turns a record that lost replies into one that holds them all.
-//// Decoding refuses a reply with a negative duration or token count,
+//// Decoding refuses a reply with a negative duration or token count, or
+//// with cache reads and writes that add up to more than its input,
 //// replies whose turns do not rise from 1 to at most `turns_used`, and an
 //// `every` list whose usage does not add up to the record's `"usage"`.
 ////
@@ -1227,7 +1233,8 @@ fn validate_initial(state: State, version: Int) -> Result(Nil, String) {
   }
 }
 
-/// A stored reply has a non-negative duration and token counts. The replies
+/// A stored reply has a non-negative duration and token counts, and no
+/// more cached input than input. The replies
 /// answer different attempts of the run, in order: their turns rise, from 1
 /// at least to `turns_used` at most. A record that holds every reply holds
 /// the ones its totals were summed from, so their usage adds up to
@@ -1239,17 +1246,14 @@ fn validate_replies(state: State) -> Result(Nil, String) {
   }
   use Nil <- result.try(
     list.try_each(replies, fn(reply) {
-      let counts = case reply.usage {
-        Some(usage) -> controller.model_usage_counts(usage)
-        None -> []
+      let usage = case reply.usage {
+        Some(usage) -> controller.usage_problem(usage)
+        None -> Ok(Nil)
       }
-      case
-        duration.to_milliseconds(reply.duration) < 0,
-        list.any(counts, fn(count) { count < 0 })
-      {
+      case duration.to_milliseconds(reply.duration) < 0, usage {
         True, _ -> Error("a reply has a negative duration")
-        _, True -> Error("a reply reports a negative token count")
-        False, False -> Ok(Nil)
+        False, Error(problem) -> Error("a reply reports " <> problem)
+        False, Ok(Nil) -> Ok(Nil)
       }
     }),
   )

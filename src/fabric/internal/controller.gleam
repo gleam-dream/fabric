@@ -2597,26 +2597,40 @@ fn add_count(sum: Option(Int), count: Option(Int)) -> Option(Int) {
 }
 
 /// A reply's usage as a provider can have reported it. A negative token
-/// count is no count: the reply is unreadable (`model.InvalidReply`, not
-/// retried), so that the totals and the recorded replies never hold one.
-/// This is the one place a reply enters the controller.
+/// count is no count, and the cached part of the input cannot exceed the
+/// input: such a reply is unreadable (`model.InvalidReply`, not retried), so
+/// that the totals and the recorded replies never hold one. This is the one
+/// place a reply enters the controller.
 fn usage_reported(reply: Reply) -> Result(Nil, ModelError) {
-  let counts = case reply_usage(reply) {
-    Some(usage) -> model_usage_counts(usage)
-    None -> []
+  case reply_usage(reply) {
+    None -> Ok(Nil)
+    Some(usage) ->
+      usage_problem(usage)
+      |> result.map_error(fn(problem) {
+        model.error(model.InvalidReply, "the model reported " <> problem)
+      })
   }
-  case list.any(counts, fn(count) { count < 0 }) {
-    False -> Ok(Nil)
-    True ->
-      Error(model.error(
-        model.InvalidReply,
-        "the model reported a negative token count",
-      ))
+}
+
+/// What makes `usage` one no provider can have reported, if anything: a
+/// negative count, or cache reads and writes that add up to more than the
+/// input they are part of. The record reader applies the same check.
+pub fn usage_problem(usage: model.Usage) -> Result(Nil, String) {
+  let cached =
+    option.unwrap(usage.cache_read_tokens, 0)
+    + option.unwrap(usage.cache_write_tokens, 0)
+  case
+    list.any(model_usage_counts(usage), fn(count) { count < 0 }),
+    cached > usage.input_tokens
+  {
+    True, _ -> Error("a negative token count")
+    False, True -> Error("more cached input than input")
+    False, False -> Ok(Nil)
   }
 }
 
 /// Every count of a reply's usage, the unreported ones as zero.
-pub fn model_usage_counts(usage: model.Usage) -> List(Int) {
+fn model_usage_counts(usage: model.Usage) -> List(Int) {
   [
     usage.input_tokens,
     usage.output_tokens,

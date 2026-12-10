@@ -134,9 +134,10 @@ pub type Request {
 /// thought count where it reports one, and `None` where it does not.
 /// `cache_read_tokens` and `cache_write_tokens` are the parts of the input
 /// the provider reports as read from or written to its prompt cache, and
-/// `None` where it reports none. No count is negative: Fabric reads a reply
-/// that reports a negative count as an `InvalidReply` failure and applies
-/// nothing of it. Build one by label: Fabric may add fields.
+/// `None` where it reports none. No count is negative, and the cache counts
+/// add up to no more than `input_tokens`: Fabric reads a reply that breaks
+/// either as an `InvalidReply` failure and applies nothing of it. Read it
+/// by label: Fabric may add fields.
 pub type Usage {
   Usage(
     input_tokens: Int,

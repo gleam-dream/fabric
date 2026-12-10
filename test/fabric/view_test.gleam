@@ -910,13 +910,14 @@ pub fn unreported_usage_shows_as_unknown_test() {
 }
 
 /// The share of the input a provider read from its cache shows beside the
-/// input it is part of; without a cache report, nothing shows.
+/// input it is part of, rounded down to a whole percent; without a cache
+/// report, nothing shows. The totals are the sums of the replies.
 pub fn the_status_line_shows_the_cached_share_of_the_input_test() {
   public.default_status_line(public.Meter(
     turn: 3,
     view_tokens: 2150,
     window: 8000,
-    usage: run.TokenUsage(12_400, 900, 0, None, Some(9300), Some(3100)),
+    usage: run.TokenUsage(12_400, 900, 0, None, Some(3000), Some(3100)),
     replies: run.EveryReply([
       run.ReplyRecord(
         1,
@@ -931,6 +932,32 @@ pub fn the_status_line_shows_the_cached_share_of_the_input_test() {
     ]),
   ))
   |> should.equal(
-    "[status] turn 3 · view ≈2.1k of 8.0k tokens · total in 12k (75% cached) out 900 · last reply in 3.1k (96% cached) out 300, 2.4 s · model time 9.8 s",
+    "[status] turn 3 · view ≈2.1k of 8.0k tokens · total in 12k (24% cached) out 900 · last reply in 3.1k (96% cached) out 300, 2.4 s · model time 9.8 s",
+  )
+}
+
+/// A cached share that rounds down to 0% is left out, like a cache report
+/// of none.
+pub fn a_cached_share_below_one_percent_is_left_out_test() {
+  public.default_status_line(public.Meter(
+    turn: 3,
+    view_tokens: 2150,
+    window: 8000,
+    usage: run.TokenUsage(12_400, 900, 0, None, Some(100), None),
+    replies: run.EveryReply([
+      run.ReplyRecord(
+        1,
+        Some(model.Usage(9300, 600, None, Some(100), None)),
+        duration.milliseconds(7400),
+      ),
+      run.ReplyRecord(
+        2,
+        Some(model.Usage(3100, 300, None, Some(0), None)),
+        duration.milliseconds(2400),
+      ),
+    ]),
+  ))
+  |> should.equal(
+    "[status] turn 3 · view ≈2.1k of 8.0k tokens · total in 12k out 900 · last reply in 3.1k out 300, 2.4 s · model time 9.8 s",
   )
 }

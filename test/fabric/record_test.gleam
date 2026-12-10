@@ -922,6 +922,30 @@ pub fn a_reply_with_a_negative_duration_or_token_count_is_corrupt_test() {
   )
 }
 
+/// A stored reply cannot report more cached input than input: its cache
+/// reads and writes are parts of its input.
+pub fn a_reply_with_more_cached_input_than_input_is_corrupt_test() {
+  list.each(
+    [
+      model.Usage(10, 0, None, Some(11), None),
+      model.Usage(10, 0, None, None, Some(11)),
+      model.Usage(10, 0, None, Some(6), Some(5)),
+    ],
+    fn(usage) {
+      read_with(run.RepliesMissing([timed(1, Some(usage), 0)]))
+      |> should.equal(
+        Error(record.Corrupt("a reply reports more cached input than input")),
+      )
+    },
+  )
+  let assert Ok(_) =
+    read_with(
+      run.RepliesMissing([
+        timed(1, Some(model.Usage(10, 0, None, Some(6), Some(4))), 0),
+      ]),
+    )
+}
+
 /// Each reply answers its own attempt of the run: the turns rise from 1
 /// and none is beyond the turns the run has used. The check applies to
 /// kept replies as to every reply.
