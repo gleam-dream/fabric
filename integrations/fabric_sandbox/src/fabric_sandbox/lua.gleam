@@ -12,6 +12,13 @@
 //// - `fs.list([prefix])` returns the sorted paths that start with `prefix`,
 ////   normalized as a path is, keeping a trailing `/`.
 //// - `fs.exists(path)` returns whether the file exists.
+//// - `fs.read_tree(tree, path)` returns a file of another tree, named by
+////   its id as a tool result names it, such as a sub-agent's final tree.
+//// - `fs.list_tree(tree, [prefix])` lists that tree's paths as `fs.list`
+////   does.
+////
+//// Another tree is read only, and only through `Reach.trees`: a tree no
+//// one holds any more, or a malformed id, raises a Lua error.
 ////
 //// A refused operation (a missing file, a bad path, a passed limit) raises
 //// a Lua error that names the reason; `pcall` catches it.
@@ -98,6 +105,25 @@ pub fn string_bytes(bounds: Bounds) -> Int {
   bounds.heap_bytes / 4
 }
 
+/// What an evaluation reaches beyond its own workspace and its output.
+pub opaque type Reach {
+  Reach(trees: fn(String) -> Result(Workspace, String))
+}
+
+/// Nothing beyond the workspace: `fs.read_tree` and `fs.list_tree` raise.
+pub fn reach() -> Reach {
+  Reach(trees: fn(_) { Error("no other tree is reachable here") })
+}
+
+/// Lets `fs.read_tree` and `fs.list_tree` read the trees `find` returns,
+/// by the id text a tool result names; `find` answers why it has none.
+pub fn with_trees(
+  _reach: Reach,
+  find: fn(String) -> Result(Workspace, String),
+) -> Reach {
+  Reach(trees: find)
+}
+
 /// Runs `code` over `workspace`. Blocks the caller for at most the bound's
 /// time; the evaluation runs in a process of its own.
 pub fn evaluate(
@@ -105,10 +131,29 @@ pub fn evaluate(
   code: String,
   bounds: Bounds,
 ) -> Evaluation {
+  evaluate_reaching(workspace, code, bounds, reach())
+}
+
+/// `evaluate`, with `reach` for what lies beyond the workspace.
+pub fn evaluate_reaching(
+  workspace: Workspace,
+  code: String,
+  bounds: Bounds,
+  reach: Reach,
+) -> Evaluation {
+  let trees = reach.trees
+  let tree_read = fn(id: BitArray, path_bytes: BitArray) {
+    use found <- result.try(tree(trees, id))
+    read(found, path_bytes)
+  }
+  let tree_list = fn(id: BitArray, prefix: BitArray) {
+    use found <- result.map(tree(trees, id))
+    list(found, prefix)
+  }
   ffi_evaluate(
     code,
     workspace,
-    Files(read:, write:, delete:, list:, exists:),
+    Files(read:, write:, delete:, list:, exists:, tree_read:, tree_list:),
     prelude(string_bytes(bounds)),
     bounds.timeout_ms,
     #(
@@ -130,7 +175,20 @@ type Files {
     delete: fn(Workspace, BitArray) -> Result(Workspace, String),
     list: fn(Workspace, BitArray) -> List(String),
     exists: fn(Workspace, BitArray) -> Bool,
+    tree_read: fn(BitArray, BitArray) -> Result(BitArray, String),
+    tree_list: fn(BitArray, BitArray) -> Result(List(String), String),
   )
+}
+
+/// The tree named by the id text `id`.
+fn tree(
+  trees: fn(String) -> Result(Workspace, String),
+  id: BitArray,
+) -> Result(Workspace, String) {
+  case bit_array.to_string(id) {
+    Ok(text) -> trees(text)
+    Error(Nil) -> Error("no tree has the id " <> lossy_text(id))
+  }
 }
 
 @external(erlang, "fabric_sandbox_ffi", "evaluate")

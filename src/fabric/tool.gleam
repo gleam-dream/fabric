@@ -133,8 +133,32 @@ pub type Failure {
 /// so it can key an idempotent request), and `correlation` is the run's
 /// (see `fabric.start`): pass it to the packages the handler calls, such as
 /// `http_gun.with_correlation` or Saga's `execution.with_correlation`.
+///
+/// `action.turn` is the model turn whose reply asked for this call.
+///
+/// `ancestors` is the run's ancestor chain, parent first and root last:
+/// empty for a root run. Each link names an ancestor run and what in it
+/// started the run below: `run.AgentParent(run, action)` the delegating
+/// action, with the turn it was asked for in `action.turn`;
+/// `run.GraphParent` and `run.GraphBranch` the graph activation whose node
+/// started it. `source` is the run the family carries on from: the run
+/// its root's input named (`input.with_source`), for a root run its own.
+///
+/// A tool that keeps state beside the transcript starts a run's state from
+/// them: `fabric_sandbox` starts a sub-agent's workspace from its parent's
+/// tree as the turn before the delegating turn left it, and a
+/// continuation's from its source's last tree. Fabric reads the chain
+/// above the parent from the stored records of the ancestors for each
+/// call, as far as they can be read (at most 64 links), so a recovered
+/// run's calls carry it too.
 pub type Call {
-  Call(run: run.RunId, action: run.ActionId, correlation: Correlation)
+  Call(
+    run: run.RunId,
+    action: run.ActionId,
+    correlation: Correlation,
+    ancestors: List(run.Parent),
+    source: Option(run.RunId),
+  )
 }
 
 /// A tool bound to its handler, for an agent's tool list. Build one with

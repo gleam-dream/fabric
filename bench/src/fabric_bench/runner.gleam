@@ -165,8 +165,8 @@ pub fn run(
 }
 
 /// The sandbox's `lua` tool over a workspace seeded with `files` for the
-/// run `id`: the seed is saved as the run's latest tree, which the first
-/// call restores.
+/// run `id`: the seed is saved as the run's latest tree, at turn 0, which
+/// the first call restores.
 fn sandbox_tool(
   id: run.RunId,
   files: List(#(String, String)),
@@ -179,10 +179,19 @@ fn sandbox_tool(
       workspace.limits(),
       list.map(files, fn(file) { #(file.0, bit_array.from_string(file.1)) }),
     )
+  let owner = run.id_to_string(id)
+  let tree = workspace.tree(seeded)
   let assert Ok(Nil) =
     kept.save(
-      run.id_to_string(id),
-      workspace.tree(seeded),
+      persistence.Saved(
+        owner:,
+        root: owner,
+        source: None,
+        turn: 0,
+        call: "seed",
+        started_from: tree,
+        tree:,
+      ),
       workspace.files(seeded),
     )
   let sandbox =

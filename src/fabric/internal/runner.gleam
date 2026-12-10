@@ -247,6 +247,9 @@ pub fn work(setup: Setup(context), context: context) -> Work {
       let run_id = state.run
       let root = state.root
       let correlation = state.correlation
+      let parent = state.parent
+      let source = state.source
+      let store = setup.store
       let handler = case
         setup.env.view,
         call.name == view.recall_tool,
@@ -278,9 +281,17 @@ pub fn work(setup: Setup(context), context: context) -> Work {
       // Runs in the action's task.
       fn() {
         let task = process.self()
+        // Read here, in the action's task, so the runner never waits on it.
+        let #(ancestors, source) = ancestry.chain(store, parent, source)
         handler(
           context,
-          tool.Call(run: run_id.from_string(run_id), action: id, correlation:),
+          tool.Call(
+            run: run_id.from_string(run_id),
+            action: id,
+            correlation:,
+            ancestors:,
+            source: option.map(source, run_id.from_string),
+          ),
           arguments,
           fn(outcome, summary) {
             case settles {

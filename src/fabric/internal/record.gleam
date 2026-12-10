@@ -137,6 +137,12 @@
 //// provider delay as `"retry_after_ms"`; one stored without a kind reads
 //// as `other` (`overloaded` when it was retryable).
 ////
+//// A run whose input named the run it carries on from
+//// (`input.with_source`) stores that run's id as `"source"`, from version
+//// 11; earlier writers refuse such a run before it is stored
+//// (`fabric.HistoryUnsupported`), and a version 11 record without the key
+//// names no source.
+////
 //// Fabric's elisions from the view of an agent with a view
 //// (`agent.with_view`) are stored as `"view_elided"`, a list of result
 //// handles, in any version, once there is one. A reader that ignores the
@@ -226,6 +232,14 @@ pub fn encode_as(
       Error(Unrepresentable(
         writer_number(target),
         "the stubs and condensations of a view require version 11",
+      ))
+    False -> Ok(Nil)
+  })
+  use Nil <- result.try(case target != V11 && state.source != None {
+    True ->
+      Error(Unrepresentable(
+        writer_number(target),
+        "a run's source run requires version 11",
       ))
     False -> Ok(Nil)
   })
@@ -507,6 +521,11 @@ fn encode_version(state: State, version: Int, phase: Phase) -> String {
     [] -> fields
     elided ->
       list.append(fields, [#("view_elided", json.array(elided, json.string))])
+  }
+  // The run this one carries on from, only when its input named one.
+  let fields = case state.source {
+    None -> fields
+    Some(source) -> list.append(fields, [#("source", json.string(source))])
   }
   // Written in every record: its absence is how a reader learns that a
   // release that kept no replies wrote the record last.
@@ -1389,6 +1408,16 @@ fn state_decoder(found: Int) -> Decoder(State) {
     [],
     decode.list(decode.string),
   )
+  use source <- decode.then(case found >= 11 {
+    True ->
+      decode.optional_field(
+        "source",
+        None,
+        decode.map(decode.string, Some),
+        decode.success,
+      )
+    False -> decode.success(None)
+  })
   decode.success(State(
     run:,
     agent:,
@@ -1409,6 +1438,7 @@ fn state_decoder(found: Int) -> Decoder(State) {
     root:,
     root_exact:,
     view_elided:,
+    source:,
   ))
 }
 

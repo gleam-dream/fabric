@@ -8,7 +8,7 @@ import fabric_sandbox/support
 import fabric_sandbox/workspace
 import gleam/erlang/process
 import gleam/list
-import gleam/option.{None, Some}
+import gleam/option.{None}
 import gleam/string
 import gleam/time/duration
 import gleam/time/timestamp
@@ -189,23 +189,39 @@ pub fn a_released_run_continues_from_its_saved_tree_test() {
 
 pub fn a_latest_tree_no_longer_held_starts_empty_test() {
   let runs = support.store()
-  let gone = workspace.tree(workspace.new(workspace.limits()))
+  let id = run.new_id()
+  let gone =
+    workspace.tree(workspace.restore(workspace.limits(), [#("a", <<"gone">>)]))
   let forgetful =
     Persistence(
-      save: fn(_, _, _) { Ok(Nil) },
-      latest: fn(_) { Ok(Some(gone)) },
+      save: fn(_, _) { Ok(Nil) },
+      saves: fn(owner) {
+        Ok([
+          persistence.Saved(
+            owner:,
+            root: owner,
+            source: None,
+            turn: 0,
+            call: "c",
+            started_from: gone,
+            tree: gone,
+          ),
+        ])
+      },
       load: fn(_) { Error(NotRetained) },
     )
   let sandbox =
     fabric_sandbox.new(process.new_name("sandbox-test"))
     |> fabric_sandbox.with_persistence(forgetful)
   let assert Ok(Nil) = fabric_sandbox.start(sandbox)
-  let assert [result] = support.run(runs, sandbox, run.new_id(), ["print(1)"])
+  let assert [result] = support.run(runs, sandbox, id, ["print(1)"])
   let assert [note, ..] = string.split(result, "\n")
   assert note
-    == "-- workspace tree "
+    == "-- tree "
     <> workspace.tree_to_string(gone)
-    <> " is no longer retained; this workspace started empty"
+    <> " of this run "
+    <> run.id_to_string(id)
+    <> " is no longer retained; this workspace starts empty"
   let assert Ok(Nil) = store.stop(runs)
 }
 
@@ -213,8 +229,8 @@ pub fn unavailable_storage_fails_the_call_and_a_failed_save_is_noted_test() {
   let runs = support.store()
   let broken =
     Persistence(
-      save: fn(_, _, _) { Error("disk full") },
-      latest: fn(_) { Ok(None) },
+      save: fn(_, _) { Error("disk full") },
+      saves: fn(_) { Ok([]) },
       load: fn(_) { Error(LoadUnavailable("down")) },
     )
   let sandbox =
@@ -227,7 +243,7 @@ pub fn unavailable_storage_fails_the_call_and_a_failed_save_is_noted_test() {
     string.split(result, "\n"),
     "-- the workspace tree was not saved (disk full)",
   )
-  let unreadable = Persistence(..broken, latest: fn(_) { Error("timeout") })
+  let unreadable = Persistence(..broken, saves: fn(_) { Error("timeout") })
   let sandbox =
     fabric_sandbox.new(process.new_name("sandbox-test"))
     |> fabric_sandbox.with_persistence(unreadable)
@@ -249,7 +265,7 @@ pub fn an_unanswered_lookup_is_unavailable_test() {
     == Error(LoadUnavailable("the sandbox did not answer"))
   let memory = process.new_name("sandbox-test-trees")
   let assert Ok(Nil) = process.register(silent(), memory)
-  assert persistence.in_memory(memory).latest("owner")
+  assert persistence.in_memory(memory).saves("owner")
     == Error("the in-memory workspace store did not answer")
 }
 

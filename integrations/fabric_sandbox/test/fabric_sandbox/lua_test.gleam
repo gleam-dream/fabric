@@ -490,3 +490,59 @@ pub fn output_is_kept_up_to_the_file_limit_test() {
   assert output == <<"line\nline\n">>
   assert output_bytes == 50
 }
+
+// fs.read_tree and fs.list_tree ----------------------------------------------
+
+fn reaching(code: String) -> String {
+  let other =
+    workspace.restore(workspace.limits(), [
+      #("a/one.txt", <<"1">>),
+      #("b.txt", <<"2">>),
+    ])
+  let reach =
+    lua.reach()
+    |> lua.with_trees(fn(id) {
+      case id == "known" {
+        True -> Ok(other)
+        False -> Error("no tree has the id " <> id)
+      }
+    })
+  case
+    lua.evaluate_reaching(
+      workspace.new(workspace.limits()),
+      code,
+      lua.bounds(),
+      reach,
+    )
+  {
+    lua.Finished(output:, error: None, ..) -> lua.lossy_text(output)
+    lua.Finished(output:, error: Some(message), ..) ->
+      lua.lossy_text(output) <> "error: " <> message
+    other -> string.inspect(other)
+  }
+}
+
+pub fn read_tree_reads_another_tree_test() {
+  assert reaching("print(fs.read_tree('known', 'b.txt'))") == "2\n"
+  assert reaching("print(table.concat(fs.list_tree('known'), ','))")
+    == "a/one.txt,b.txt\n"
+  assert reaching("print(table.concat(fs.list_tree('known', 'a/'), ','))")
+    == "a/one.txt\n"
+}
+
+pub fn read_tree_raises_for_an_unknown_tree_or_file_test() {
+  assert string.contains(
+    reaching("fs.read_tree('gone', 'b.txt')"),
+    "error: no tree has the id gone",
+  )
+  assert string.contains(reaching("fs.read_tree('known', 'c.txt')"), "error: ")
+  assert reaching("print(pcall(fs.list_tree, 'gone'))")
+    |> string.starts_with("false\t")
+}
+
+pub fn without_reach_read_tree_raises_test() {
+  assert string.contains(
+    output("fs.read_tree('known', 'b.txt')"),
+    "error: no other tree is reachable here",
+  )
+}

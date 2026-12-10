@@ -283,3 +283,65 @@ fn lineage(
       |> result.replace_error(Nil)
   }
 }
+
+/// The ancestor chain above a run whose own link is `parent` and whose
+/// input named `source`: the links, parent first and root last, and the
+/// source the root's input named (`tool.Call`). Each ancestor's record is
+/// read for the link above it, at most `max_links` and never a run already
+/// seen; the chain ends at the last link whose record could not be read,
+/// with no source, since the root is then unknown.
+pub fn chain(
+  runs: store.Store,
+  parent: Option(run.Parent),
+  source: Option(String),
+) -> #(List(run.Parent), Option(String)) {
+  chain_from(runs, parent, source, [], max_links)
+}
+
+fn chain_from(
+  runs: store.Store,
+  parent: Option(run.Parent),
+  source: Option(String),
+  links: List(run.Parent),
+  left: Int,
+) -> #(List(run.Parent), Option(String)) {
+  case parent {
+    None -> #(list.reverse(links), source)
+    Some(link) -> {
+      let id = run.id_to_string(link.run)
+      let seen =
+        list.any(links, fn(earlier) { run.id_to_string(earlier.run) == id })
+      let links = [link, ..links]
+      let above = case seen || left <= 0 {
+        True -> Error(Nil)
+        False ->
+          store.get(runs, id)
+          |> result.replace_error(Nil)
+          |> result.try(fn(entry) { above(link, entry.record) })
+      }
+      case above {
+        Ok(#(stored, next, source)) if stored == id ->
+          chain_from(runs, next, source, links, left - 1)
+        _ -> #(list.reverse(links), None)
+      }
+    }
+  }
+}
+
+/// The run id, parent and source of an ancestor's record, decoded as the
+/// record kind the link names. A graph run names no source.
+fn above(
+  link: run.Parent,
+  encoded: String,
+) -> Result(#(String, Option(run.Parent), Option(String)), Nil) {
+  case link {
+    run.AgentParent(..) ->
+      agent_record.decode(encoded)
+      |> result.map(fn(state) { #(state.run, state.parent, state.source) })
+      |> result.replace_error(Nil)
+    run.GraphParent(..) | run.GraphBranch(..) ->
+      graph_record.decode(encoded)
+      |> result.map(fn(state) { #(state.run, state.parent, None) })
+      |> result.replace_error(Nil)
+  }
+}

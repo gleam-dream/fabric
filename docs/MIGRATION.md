@@ -19,6 +19,7 @@ Fabric 0.9.0 is a breaking release. Change the dependency to `fabric >= 0.9.0 an
 | [`agent.ConfigError` and `agent.Limit` have new variants](#agentconfigerror-and-agentlimit-have-new-variants)     | Code that matches either exhaustively                                                              |
 | [A string tool output reaches the model as text](#a-string-tool-output-reaches-the-model-as-text)                 | Applications that read transcripts, histories or prompts that hold tool results, and tests that do |
 | [Graph callback failures read "timed out" and "crashed: …"](#graph-callback-failures-read-timed-out-and-crashed-) | Applications that read the text of a graph callback failure                                        |
+| [`tool.Call` has `ancestors` and `source` fields](#toolcall-has-ancestors-and-source-fields)                      | Code that builds a `tool.Call`, such as tests of a tool's handler                                  |
 | [Records move to version 11 and histories to version 2](#records-move-to-version-11-and-histories-to-version-2)   | Applications that deploy node by node or keep `history.codec` output that older nodes read         |
 | [The PostgreSQL adapter stays on Fabric 0.8](#the-postgresql-adapter-stays-on-fabric-08)                          | Applications that use `fabric_postgres`                                                            |
 
@@ -93,9 +94,21 @@ case message {
 
 **What to do.** Match `timed out` and the `crashed: ` prefix. A record a 0.8 node stored keeps the text it was written with.
 
+### `tool.Call` has `ancestors` and `source` fields
+
+**What changed.** `tool.Call` gains `ancestors: List(run.Parent)`, the run's ancestor chain, parent first and root last (empty for a root run): `run.AgentParent` names the parent run and the delegating action, whose `turn` is the turn it was asked for; `run.GraphParent` and `run.GraphBranch` name the graph activation that started the run. It also gains `source: Option(RunId)`, the run the family carries on from: the run its root's input names with the new `input.with_source`, for a root run its own. Fabric reads the chain from the stored records of the ancestors for each call, so a recovered run's calls carry it too. A run whose input names a source needs record version 11; with an earlier writer the start is refused with `fabric.HistoryUnsupported` before anything is stored.
+
+**Who is affected.** Code that builds a `tool.Call`, usually a test that calls a handler or `tool.idempotency_key` directly. A `tool.Call` built with every field, by label or by position, no longer compiles; a match with `..` compiles unchanged, and so does code that reads fields by label.
+
+**What to do.** Add the two fields:
+
+```gleam
+tool.Call(run: id, action: action, correlation:, ancestors: [], source: None)
+```
+
 ### Records move to version 11 and histories to version 2
 
-**What changed.** Fabric 0.9 writes run records as version 11 by default, and reads versions 1 through 11. Version 11 is needed to store original input that holds the stubs and condensations of an earlier run's view; with an earlier writer such a start is refused with `fabric.HistoryUnsupported` before anything is stored. Fabric's own elisions for an agent with a view are kept under an optional key that any version may hold and an older reader ignores. `history.codec` writes `fabric.history.v2` only for a history that holds a stub or a condensation, and `fabric.history.v1` otherwise; it reads both.
+**What changed.** Fabric 0.9 writes run records as version 11 by default, and reads versions 1 through 11. Version 11 is needed to store original input that holds the stubs and condensations of an earlier run's view, or a run's source run (`input.with_source`); with an earlier writer such a start is refused with `fabric.HistoryUnsupported` before anything is stored. Fabric's own elisions for an agent with a view are kept under an optional key that any version may hold and an older reader ignores. `history.codec` writes `fabric.history.v2` only for a history that holds a stub or a condensation, and `fabric.history.v1` otherwise; it reads both.
 
 **Who is affected.** Applications that deploy node by node or may roll back: a 0.8 node cannot read a version 11 record, or a version 2 history. Applications that start runs from the history of an agent with a view.
 

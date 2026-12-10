@@ -135,6 +135,7 @@ fn base() -> State {
     root: "run-01",
     root_exact: True,
     view_elided: [],
+    source: None,
   )
 }
 
@@ -432,6 +433,7 @@ pub fn a_version_1_record_is_read_as_a_root_run_without_sub_agents_test() {
       root: "run-old",
       root_exact: True,
       view_elided: [],
+      source: None,
     )
   record.decode(version_1) |> should.equal(Ok(expected))
   // It is written back in the current version.

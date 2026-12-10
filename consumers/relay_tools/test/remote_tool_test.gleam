@@ -177,7 +177,13 @@ pub fn a_typed_tool_answers_with_its_structured_output_test() {
   correlation |> should.equal(correlation.from_key("question-7"))
   key
   |> should.equal(
-    tool.idempotency_key(tool.Call(id, run.ActionId(1, "c1"), correlation)),
+    tool.idempotency_key(tool.Call(
+      id,
+      run.ActionId(1, "c1"),
+      correlation,
+      [],
+      None,
+    )),
   )
 }
 

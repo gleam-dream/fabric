@@ -80,14 +80,41 @@ writes a CSV file in one call and totals it in the next.
 Each run has its own workspace, keyed by its run id, and its calls take turns
 with it. In Lua, over paths relative to the workspace root:
 
-| Function               | Does                                                                                             |
-| ---------------------- | ------------------------------------------------------------------------------------------------ |
-| `fs.read(path)`        | returns the file's contents                                                                      |
-| `fs.write(path, text)` | creates or replaces the file                                                                     |
-| `fs.delete(path)`      | removes the file                                                                                 |
-| `fs.list([prefix])`    | returns the sorted paths that start with `prefix`, normalized like a path (`./notes` is `notes`) |
-| `fs.exists(path)`      | returns whether the file exists                                                                  |
-| `print(...)`           | writes a line of the result                                                                      |
+| Function                       | Does                                                                                             |
+| ------------------------------ | ------------------------------------------------------------------------------------------------ |
+| `fs.read(path)`                | returns the file's contents                                                                      |
+| `fs.write(path, text)`         | creates or replaces the file                                                                     |
+| `fs.delete(path)`              | removes the file                                                                                 |
+| `fs.list([prefix])`            | returns the sorted paths that start with `prefix`, normalized like a path (`./notes` is `notes`) |
+| `fs.exists(path)`              | returns whether the file exists                                                                  |
+| `fs.read_tree(tree, path)`     | returns a file of another tree, named by the id a result gives, such as a sub-agent's final tree |
+| `fs.list_tree(tree, [prefix])` | lists that tree's paths as `fs.list` does                                                        |
+| `print(...)`                   | writes a line of the result                                                                      |
+
+A run's first call starts from the run's own latest tree. A run with none
+starts from a copy along its ancestor chain (`tool.Call.ancestors`): a sub-agent
+from its parent's tree as the turn before the delegating turn left it, so what
+the parent writes in the delegating turn itself is never seen (write the files,
+then delegate in a later turn; the tool's description says so). A parent with no
+tree then passes on its own seed, up to the root, whose seed is the last tree of
+the run its input names with `input.with_source` (`tool.Call.source`). A graph
+has no workspace and passes on its own seed too. The result notes the tree it
+started from, or that the tree it should have started from is no longer
+retained. Each run then writes only its own copy, so sub-agents working at once
+never see each other's writes.
+
+`fs.read_tree` and `fs.list_tree` read a tree by the id a result names, within
+the run's family: trees whose owner has the same root run, and those of the runs
+the family carries on from. A tree outside it reads exactly as a tree that is
+not held. `fabric_sandbox.with_tree_scope(sandbox, fn(run, owner) { .. })`
+widens it, as `agent.with_recall_scope` does for recalls.
+
+Every call is saved under its action. A rerun of the same action, after its task
+died or its node restarted, starts from the tree that action started from, not
+from what its first attempt saved, so the workspace sees each action once. When
+that tree is no longer held (its save failed, or the persistence keeps nothing,
+and the node restarted), the rerun fails and leaves the workspace as it is; the
+model can call again as a new call.
 
 A refused operation (a missing file, a `..` path, a passed limit) raises a Lua
 error naming the reason. The result is what `print` wrote, then the values the
@@ -134,24 +161,36 @@ collection.
 
 Size the node's memory for the sum of three things: the runs calling `lua` at
 once (one run's calls take turns) times the heap bound, up to twice that for code
-that doubles strings; the live workspaces times the bytes of all files
-until their runs are released; and, with `persistence.in_memory`, every tree
-saved since it started. Under the defaults, ten runs evaluating at once can take
+that doubles strings; the bytes of all files times the trees held until their
+runs are released, which per run are its live workspace, the tree its previous
+turns left (kept while that run's sub-agents may still start from it) and, once
+its sub-agents are released, their final trees (one per distinct tree); and,
+with `persistence.in_memory`, every tree saved since it started, held once
+per tree id, plus a small record of every call. Under the defaults, ten runs evaluating at once can take
 4 GB.
 
 ## Persistence
 
 Live workspaces are held by the sandbox process. `fabric_sandbox.release(sandbox, run)`
 drops a run's live workspace once its run has ended; the application calls it,
-because the sandbox does not watch runs.
+because the sandbox does not watch runs; release every run whose agent has the
+tool. A released sub-agent's final tree stays held for the parent that delegated
+it, while the sandbox holds that parent, so the parent can still read it with
+`fs.read_tree`, until the parent is released. Any other run's final tree, such
+as a continuation's source or an agent a graph node ran, goes with it.
 
 A workspace outlives the sandbox process only through the persistence port in
-`fabric_sandbox/persistence`: `save` a tree under its id as an owner's latest,
-the owner's `latest` tree id, and `load` a tree by id. `persistence.none()`, the
+`fabric_sandbox/persistence`: `save` a tree with the call that left it (its
+owner, the owner's root and source, the action's turn and call id, and the tree
+it started from), an owner's `saves` in order, and `load` a tree by id with the
+saves that left it. The sandbox derives from these a run's latest tree, a
+parent's latest tree saved before a delegating turn, a rerun's starting tree
+and a tree's owners. `persistence.none()`, the
 default, keeps nothing. `persistence.in_memory` keeps every saved tree for the
 life of its process, for tests and single-node work. A run whose workspace is not
 live starts from its latest saved tree; when that tree is no longer held, its
-first result says so and the workspace starts empty.
+first result says so, naming the run whose tree it was, and the workspace starts
+empty.
 
 ## Lua
 
