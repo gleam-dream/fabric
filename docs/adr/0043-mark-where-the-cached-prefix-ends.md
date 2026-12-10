@@ -33,7 +33,10 @@ the end of each request is lost by any edit, and the benchmark's view arm read
     run's own. An agent without a view, or a view with no condensation, has
     no frontier. Edits after the frontier leave this prefix cached;
   - at the end of the latest exchange, before the new status line, unless
-    that exchange's reply was elided or condensed.
+    that exchange's reply was elided or condensed. Then the next request
+    does not repeat this request's bytes up to that point, so a cache write
+    there, billed at 1.25 times uncached input (twice for one hour), would
+    never be read.
 - **The marks are always valid for llm_wire.** A mark at a position already
   marked is left out, and since Fabric counts no system messages, equal
   positions are the only duplicates llm_wire refuses. Every mark after 0 ends
