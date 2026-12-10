@@ -2,7 +2,7 @@
 # evaluator over it, offered to an agent as one `lua` tool. A separate
 # package, so that Fabric itself does not depend on Luerl.
 name = "fabric_sandbox"
-version = "0.1.0"
+version = "0.1.1"
 target = "erlang"
 gleam = ">= 1.18.0"
 licenses = ["Apache-2.0"]
