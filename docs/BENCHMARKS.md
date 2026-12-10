@@ -156,7 +156,14 @@ nix develop -c dev/bench-live --rounds 3 --gap-ms 4000
 nix develop -c dev/bench-live --record --gap-ms 4000
 # or only some arms, among view, code and code_only
 nix develop -c dev/bench-live --record --arms code_only --gap-ms 4000
+# record on Anthropic, with a cap on what the runs may spend in US dollars
+nix develop -c dev/bench-live --provider anthropic --record --spend-cap 3 --gap-ms 1000
 ```
+
+`--spend-cap` prices each reply at the bench's price table as it arrives
+and refuses the next model call, unsent, once the total reaches the cap; the
+run whose call is refused fails, so its cassette is not replaced.
+Anthropic cassettes go to `bench/test/cassettes/anthropic/`.
 
 `--gap-ms` paces model calls for a provider's request rate. Recording writes
 `bench/test/cassettes/<task>.json` for the view arm and

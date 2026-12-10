@@ -15,16 +15,24 @@
 ////   a reply without usage (`unreported_replies`), whose cost is unknown.
 //// - `BENCH_RECORD`: a directory; each run records its exchanges to
 ////   `<task>.json` there for the view arm and `<task>-<arm>.json` for a
-////   code arm (`cassette`). Recording takes one round of the view and code
-////   arms only.
+////   code arm (`cassette`), in the folder of its recording
+////   (`provider.recordings`: Gemini at the top, Anthropic in `anthropic/`).
+////   Recording takes one round of the view and code arms only, of a model
+////   the replay tests replay.
+//// - `BENCH_SPEND_CAP_USD`: the most live runs may spend, over every run
+////   of the invocation, at the price table. A call once it is reached is
+////   refused without being sent and fails its run (`fabric_bench/spend`).
 
 import envoy
+import fabric/model
 import fabric_bench/arm.{type Arm}
 import fabric_bench/price
 import fabric_bench/provider
 import fabric_bench/runner
 import fabric_bench/scripted
+import fabric_bench/spend
 import fabric_bench/task
+import gleam/float
 import gleam/int
 import gleam/io
 import gleam/json
@@ -89,6 +97,7 @@ fn start() -> Result(Nil, String) {
     "BENCH_RECORD records one round of the view and code arms: set BENCH_ARMS to some of view,code,code_only and BENCH_ROUNDS=1",
   )
   use source <- result.try(source(setting("BENCH_PROVIDER", "scripted")))
+  use source <- result.try(capped(source, envoy.get("BENCH_SPEND_CAP_USD")))
   use rows <- result.try(
     list.try_map(tasks, fn(task) {
       list.try_map(arms, fn(arm) {
@@ -153,10 +162,39 @@ fn guard(refused: Bool, problem: String, next: fn() -> Result(a, String)) {
   }
 }
 
-/// Where a run's model comes from.
+/// Where a run's model comes from. `wrap` is applied to a live model, to
+/// cap its spend.
 type Source {
   Scripted
-  Live(provider: provider.Provider, key: String, model: String)
+  Live(
+    provider: provider.Provider,
+    key: String,
+    model: String,
+    wrap: fn(model.Model) -> model.Model,
+  )
+}
+
+/// `source` with its spend capped at `cap` US dollars over every run of
+/// this invocation, when a cap is given (`BENCH_SPEND_CAP_USD`).
+fn capped(source: Source, cap: Result(String, Nil)) -> Result(Source, String) {
+  case source, cap {
+    _, Error(Nil) -> Ok(source)
+    Scripted, Ok(_) -> Error("BENCH_SPEND_CAP_USD needs a live provider")
+    Live(model: name, ..), Ok(text) -> {
+      use cap <- result.try(
+        float.parse(text)
+        |> result.replace_error("BENCH_SPEND_CAP_USD is not a number like 1.5"),
+      )
+      use at <- result.try(
+        price.of(name)
+        |> result.replace_error(
+          "BENCH_SPEND_CAP_USD needs a price for " <> name,
+        ),
+      )
+      use spent <- result.try(spend.start(cap))
+      Ok(Live(..source, wrap: spend.capped(_, spent, at)))
+    }
+  }
 }
 
 fn source(name: String) -> Result(Source, String) {
@@ -171,11 +209,14 @@ fn source(name: String) -> Result(Source, String) {
       use key <- result.try(
         envoy.get(variable) |> result.replace_error(variable <> " is not set"),
       )
-      Ok(Live(
-        chosen,
-        key,
-        setting("BENCH_MODEL", provider.default_model(chosen)),
-      ))
+      Ok(
+        Live(
+          chosen,
+          key,
+          setting("BENCH_MODEL", provider.default_model(chosen)),
+          fn(model) { model },
+        ),
+      )
     }
   }
 }
@@ -199,13 +240,13 @@ fn once(
   let settings = settings(source, round, window, gap_ms)
   case source {
     Scripted -> Ok(runner.run(task, arm, scripted.model(), settings))
-    Live(provider:, key:, model:) -> {
+    Live(provider:, key:, model:, wrap:) -> {
       use client <- result.try(provider.live())
       let row =
         runner.run(
           task,
           arm,
-          provider.model(client, provider, key, model),
+          wrap(provider.model(client, provider, key, model)),
           settings,
         )
       http_gun.stop(client)
@@ -225,26 +266,31 @@ fn recorded(
 ) -> Result(runner.Row, String) {
   case source {
     Scripted -> Error("BENCH_RECORD needs a live provider")
-    Live(provider: chosen, model:, ..)
-      if chosen != provider.recorded_provider || model != provider.recorded_model
-    ->
-      Error(
-        "the replay tests expect cassettes of "
-        <> provider.recorded_model
-        <> " on Google; change provider.recorded_provider and recorded_model to record another",
-      )
     // The recording is written beside the cassette and replaces it only
     // when the run's answer passes the task's check: a replay test needs a
     // run that succeeded.
-    Live(provider:, key:, model:) -> {
-      let path = directory <> "/" <> arm.cassette(task.name, arm)
+    Live(provider:, key:, model:, wrap:) -> {
+      use replayed <- result.try(
+        provider.recording(provider, model)
+        |> result.replace_error(
+          "the replay tests expect no cassettes of "
+          <> model
+          <> "; add it to provider.recordings to record it",
+        ),
+      )
+      let path =
+        provider.cassette_path(
+          directory,
+          replayed,
+          arm.cassette(task.name, arm),
+        )
       let fresh = path <> ".recording"
       use recording <- result.try(provider.record(fresh))
       let row =
         runner.run(
           task,
           arm,
-          provider.model(recording.client, provider, key, model),
+          wrap(provider.model(recording.client, provider, key, model)),
           settings(source, round, window, gap_ms),
         )
       use _ <- result.try(provider.finish(recording))
