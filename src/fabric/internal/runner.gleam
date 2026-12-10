@@ -133,6 +133,7 @@ fn setup(
       child_ids: store.child_ids(store),
       handovers: store.supports_handover(store),
       view: admitted.view,
+      status_lines: store.supports_status_lines(store),
       prompt_cache: admitted.prompt_cache,
     ),
     model: admitted.model,
@@ -1302,7 +1303,7 @@ fn receive_next(runner: Runner(context)) -> Nil {
         }
       }
     live.CapacityUnavailable(_) -> Error(Superseded)
-    live.ModelDone(turn, result, took) -> {
+    live.ModelDone(turn, result, took, status) -> {
       let #(model_failures, provider_delay) = case result {
         Error(error) ->
           case model.is_retryable(error) {
@@ -1319,7 +1320,7 @@ fn receive_next(runner: Runner(context)) -> Nil {
       let runner =
         Runner(..runner, model_task: None, model_failures:, provider_delay:)
       apply(runner, case result {
-        Ok(reply) -> controller.ModelReplied(turn, reply, took)
+        Ok(reply) -> controller.ModelReplied(turn, reply, took, status)
         Error(error) -> controller.ModelFailed(turn, error)
       })
     }
@@ -1851,14 +1852,17 @@ fn perform(
                     False -> process.send(self, live.Apply(controller.Cancel))
                     True -> {
                       let started = monotonic_ms()
-                      let result =
+                      let #(line, result) =
                         call_model(
                           model,
                           fn() { with_status_line(request, format, status) },
                           model_timeout,
                         )
                       let took = duration.milliseconds(monotonic_ms() - started)
-                      process.send(self, live.ModelDone(turn, result, took))
+                      process.send(
+                        self,
+                        live.ModelDone(turn, result, took, line),
+                      )
                     }
                   }
               }
@@ -2816,59 +2820,71 @@ pub fn live_runner(
 fn monotonic_ms() -> Int
 
 /// Calls the model in the calling task, bounded by `timeout` milliseconds
-/// when there is one. A call still running at its timeout is stopped and
-/// is a retryable failure; a crash is a non-retryable one.
+/// when there is one, with the request `prepare` makes and the status line
+/// it ends with. A call still running at its timeout is stopped and is a
+/// retryable failure; a crash is a non-retryable one. The line is returned
+/// beside the result, `None` when the call failed.
 fn call_model(
   model: Model,
-  request: fn() -> model.Request,
+  prepare: fn() -> #(model.Request, Option(String)),
   timeout: Option(Int),
-) -> Result(model.Reply, model.ModelError) {
+) -> #(Option(String), Result(model.Reply, model.ModelError)) {
   let crashed = fn(crash) {
-    Error(model.error(model.Crashed, "model crashed: " <> crash))
+    #(None, Error(model.error(model.Crashed, "model crashed: " <> crash)))
+  }
+  let call = fn() {
+    let #(request, line) = prepare()
+    #(line, model_port.call(model, request))
   }
   case timeout {
     None ->
-      case executor.rescue(fn() { model_port.call(model, request()) }) {
-        Ok(result) -> result
+      case executor.rescue(call) {
+        Ok(#(line, Ok(reply))) -> #(line, Ok(reply))
+        Ok(#(_, Error(error))) -> #(None, Error(error))
         Error(crash) -> crashed(crash)
       }
     Some(ms) ->
-      case bounded.call(ms, fn() { model_port.call(model, request()) }) {
-        Ok(result) -> result
+      case bounded.call(ms, call) {
+        Ok(#(line, Ok(reply))) -> #(line, Ok(reply))
+        Ok(#(_, Error(error))) -> #(None, Error(error))
         Error(bounded.Crashed(crash)) -> crashed(crash)
-        Error(bounded.TimedOut) ->
+        Error(bounded.TimedOut) -> #(
+          None,
           Error(model.error(
             model.TimedOut,
             "the model call did not finish within "
               <> int.to_string(ms)
               <> " ms (agent.with_model_timeout)",
-          ))
+          )),
+        )
       }
   }
 }
 
 /// `request` with the status line `format` makes of `status` appended as a
-/// user message of its own after the last message, so that no message the
-/// view holds changes and the cached prefix covers every one of them. A
-/// formatter that prints nothing appends nothing. It runs in the model
-/// call's task, so a formatter that crashes fails the call as a crashing
-/// model does.
+/// message of its own after the last message, so that no message the view
+/// holds changes, and the line, which the reply records as sent
+/// (ADR 0044). A formatter that prints nothing appends and records
+/// nothing. It runs in the model call's task, so a formatter that crashes
+/// fails the call as a crashing model does.
 fn with_status_line(
   request: model.Request,
   format: Option(fn(view.Meter) -> String),
   status: Option(view.Meter),
-) -> model.Request {
+) -> #(model.Request, Option(String)) {
   case format, status {
     Some(format), Some(meter) ->
       case format(meter) {
-        "" -> request
-        line ->
+        "" -> #(request, None)
+        line -> #(
           model.Request(
             ..request,
-            messages: list.append(request.messages, [model.UserMessage(line)]),
-          )
+            messages: list.append(request.messages, [model.StatusLine(line)]),
+          ),
+          Some(line),
+        )
       }
-    _, _ -> request
+    _, _ -> #(request, None)
   }
 }
 

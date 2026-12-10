@@ -57,6 +57,7 @@ fn env() -> controller.Env(Nil) {
     child_ids: controller.DerivedChildIds,
     handovers: True,
     view: None,
+    status_lines: True,
     prompt_cache: None,
   )
 }
@@ -106,6 +107,7 @@ fn acting(
       1,
       ToolRequest(model.AssistantTurn("", calls, None), None),
       duration.milliseconds(0),
+      None,
     ),
   )
 }

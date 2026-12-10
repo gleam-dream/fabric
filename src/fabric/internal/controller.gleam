@@ -117,6 +117,9 @@ import sinal/correlation.{type Correlation}
 /// `view` is the agent's model-managed view (`agent.with_view`): with one,
 /// each request carries the view derived from the transcript, and its
 /// `CallModel` the meter the status line is formatted from.
+/// `status_lines` says whether the run's records can hold the status
+/// lines its requests end with (record version 12): when they cannot, a
+/// line is sent unrecorded.
 /// `prompt_cache` is how long a provider caches the stable prefixes each
 /// request marks (`agent.with_prompt_cache`); `None` marks none.
 pub type Env(context) {
@@ -133,6 +136,7 @@ pub type Env(context) {
     child_ids: ChildIds,
     handovers: Bool,
     view: Option(view_core.Setting),
+    status_lines: Bool,
     prompt_cache: Option(model.CacheTtl),
   )
 }
@@ -262,8 +266,9 @@ pub type State {
 }
 
 pub type Event {
-  /// The model's reply to attempt `turn`, whose call took `took`.
-  ModelReplied(turn: Int, reply: Reply, took: Duration)
+  /// The model's reply to attempt `turn`, whose call took `took`. `status`
+  /// is the status line the request ended with, if any.
+  ModelReplied(turn: Int, reply: Reply, took: Duration, status: Option(String))
   ModelFailed(turn: Int, error: ModelError)
   /// The fence: an executor asks to start an action's body.
   ToolStarting(ActionId)
@@ -323,9 +328,10 @@ pub type ChildResult {
 
 pub type Effect {
   /// Call the model with `request`. `status` is the meter of an agent with
-  /// a view: the runner appends the status line it formats to the request's
-  /// last message, in the model call's task, so that a formatter that
-  /// crashes fails that call.
+  /// a view: the runner appends the status line it formats as a message of
+  /// its own after the request's last message, in the model call's task, so
+  /// that a formatter that crashes fails that call, and returns the line
+  /// with the reply (`ModelReplied` `status`) for the record.
   CallModel(turn: Int, request: Request, status: Option(view.Meter))
   Dispatch(List(#(ActionId, ToolCall)))
   StopTools
@@ -591,9 +597,9 @@ fn step_phase(
   case state.phase, event {
     Ended(_), _ | NeverStarted, _ -> Error(RunEnded)
 
-    AwaitingModel(turn), ModelReplied(t, reply, took) if t == turn ->
+    AwaitingModel(turn), ModelReplied(t, reply, took, status) if t == turn ->
       case usage_reported(reply) {
-        Ok(Nil) -> Ok(model_replied(env, state, turn, reply, took))
+        Ok(Nil) -> Ok(model_replied(env, state, turn, reply, took, status))
         // Nothing of an unreadable reply is applied: no reply is recorded
         // and no token is counted.
         Error(error) -> Ok(model_failed(env, state, error))
@@ -1449,7 +1455,15 @@ fn model_replied(
   turn: Int,
   reply: Reply,
   took: Duration,
+  status: Option(String),
 ) -> #(State, List(Effect)) {
+  // The status line the request ended with is recorded as sent, before the
+  // reply's assistant message (ADR 0044); a writer before version 12 cannot
+  // hold it, and the line is sent unrecorded.
+  let line = case env.status_lines, status {
+    True, Some(line) -> [model.StatusLine(line)]
+    _, _ -> []
+  }
   let usage = reply_usage(reply)
   let state =
     State(
@@ -1470,8 +1484,10 @@ fn model_replied(
       let state =
         State(
           ..state,
-          transcript: list.append(state.transcript, [
-            model.AssistantMessage(model.AssistantTurn(text, [], None)),
+          transcript: list.flatten([
+            state.transcript,
+            line,
+            [model.AssistantMessage(model.AssistantTurn(text, [], None))],
           ]),
         )
       case env.check_answer(text) {
@@ -1508,7 +1524,7 @@ fn model_replied(
       [],
     )
     model.ToolRequest(assistant, usage) ->
-      tools_requested(env, state, turn, assistant, usage)
+      tools_requested(env, state, turn, assistant, usage, line)
   }
 }
 
@@ -1543,6 +1559,7 @@ fn tools_requested(
   turn: Int,
   assistant: model.AssistantTurn,
   usage: Option(model.Usage),
+  line: List(Message),
 ) -> #(State, List(Effect)) {
   let calls = assistant.calls
   case protocol_violation(calls) {
@@ -1557,8 +1574,10 @@ fn tools_requested(
       let state =
         State(
           ..state,
-          transcript: list.append(state.transcript, [
-            model.AssistantMessage(assistant),
+          transcript: list.flatten([
+            state.transcript,
+            line,
+            [model.AssistantMessage(assistant)],
           ]),
         )
       let withdrawn =

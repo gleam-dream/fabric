@@ -75,6 +75,13 @@
 //// (`fabric.HistoryUnsupported`), and earlier versions read the tags as
 //// corrupt.
 ////
+//// Version 12 records the status line each request of an agent with a view
+//// ended with (`model.StatusLine`, ADR 0044), tagged `status_line` in the
+//// transcript, before the assistant message of the reply that answered
+//// it. With an earlier writer the controller records no line
+//// (`controller.Env.status_lines`), so nothing is refused at a commit, and
+//// earlier versions read the tag as corrupt.
+////
 //// A run whose correlation the caller chose (`fabric.start`) or inherited
 //// from its parent stores it as `"correlation"`, in any version; a reader
 //// that ignores the key derives the correlation from the run id, which is
@@ -199,7 +206,7 @@ import sinal/correlation.{type Correlation}
 
 pub const format = "fabric.run"
 
-pub const version = 11
+pub const version = 12
 
 /// The writer window is narrower than the reader's accepted versions.
 pub type WriteVersion {
@@ -213,6 +220,7 @@ pub type WriteVersion {
   V9
   V10
   V11
+  V12
 }
 
 pub fn writer(version: Int) -> Result(WriteVersion, Nil) {
@@ -227,6 +235,7 @@ pub fn writer(version: Int) -> Result(WriteVersion, Nil) {
     9 -> Ok(V9)
     10 -> Ok(V10)
     11 -> Ok(V11)
+    12 -> Ok(V12)
     _ -> Error(Nil)
   }
 }
@@ -245,17 +254,28 @@ pub fn encode_as(
     validate_initial(state, writer_number(target))
     |> result.map_error(Unrepresentable(writer_number(target), _)),
   )
-  use Nil <- result.try(case target != V11 && has_view_history(state) {
+  use Nil <- result.try(case target != V12 && has_status_lines(state) {
     True ->
       Error(Unrepresentable(
         writer_number(target),
-        "the stubs and condensations of a view require version 11",
+        "a recorded status line requires version 12",
       ))
     False -> Ok(Nil)
   })
   use Nil <- result.try(
+    case target != V12 && target != V11 && has_view_history(state) {
+      True ->
+        Error(Unrepresentable(
+          writer_number(target),
+          "the stubs and condensations of a view require version 11",
+        ))
+      False -> Ok(Nil)
+    },
+  )
+  use Nil <- result.try(
     case
-      target != V11
+      target != V12
+      && target != V11
       && list.any(state_actions(state), fn(action) { action.caller != None })
     {
       True ->
@@ -266,16 +286,20 @@ pub fn encode_as(
       False -> Ok(Nil)
     },
   )
-  use Nil <- result.try(case target != V11 && state.source != None {
-    True ->
-      Error(Unrepresentable(
-        writer_number(target),
-        "a run's source run requires version 11",
-      ))
-    False -> Ok(Nil)
-  })
   use Nil <- result.try(
-    case target != V11 && target != V10 && has_handover(state) {
+    case target != V12 && target != V11 && state.source != None {
+      True ->
+        Error(Unrepresentable(
+          writer_number(target),
+          "a run's source run requires version 11",
+        ))
+      False -> Ok(Nil)
+    },
+  )
+  use Nil <- result.try(
+    case
+      target != V12 && target != V11 && target != V10 && has_handover(state)
+    {
       True ->
         Error(Unrepresentable(
           writer_number(target),
@@ -286,7 +310,8 @@ pub fn encode_as(
   )
   use Nil <- result.try(
     case
-      target != V11
+      target != V12
+      && target != V11
       && target != V10
       && target != V9
       && has_derived_child_ids(state)
@@ -301,7 +326,8 @@ pub fn encode_as(
   )
   use Nil <- result.try(
     case
-      target != V11
+      target != V12
+      && target != V11
       && target != V10
       && target != V9
       && target != V8
@@ -328,7 +354,7 @@ pub fn encode_as(
     |> result.map_error(Unrepresentable(writer_number(target), _)),
   )
   use Nil <- result.try(case target, state.family_budget {
-    V11, _ | V10, _ | V9, _ | V8, _ | V7, _ | _, None -> Ok(Nil)
+    V12, _ | V11, _ | V10, _ | V9, _ | V8, _ | V7, _ | _, None -> Ok(Nil)
     _, Some(_) ->
       Error(Unrepresentable(
         writer_number(target),
@@ -337,7 +363,8 @@ pub fn encode_as(
   })
   use Nil <- result.try(
     case
-      target == V11
+      target == V12
+      || target == V11
       || target == V10
       || target == V9
       || target == V8
@@ -353,7 +380,7 @@ pub fn encode_as(
     },
   )
   use Nil <- result.try(case target, state.parent {
-    V5, _ | V6, _ | V7, _ | V8, _ | V9, _ | V10, _ | V11, _ -> Ok(Nil)
+    V5, _ | V6, _ | V7, _ | V8, _ | V9, _ | V10, _ | V11, _ | V12, _ -> Ok(Nil)
     _, Some(run.GraphParent(..)) ->
       Error(Unrepresentable(
         writer_number(target),
@@ -362,7 +389,7 @@ pub fn encode_as(
     _, _ -> Ok(Nil)
   })
   use Nil <- result.try(case target {
-    V6 | V7 | V8 | V9 | V10 | V11 -> Ok(Nil)
+    V6 | V7 | V8 | V9 | V10 | V11 | V12 -> Ok(Nil)
     _ -> {
       let settled =
         list.any(state_actions(state), fn(action) {
@@ -396,7 +423,8 @@ pub fn encode_as(
     _, _ -> Ok(Nil)
   })
   case target, state.phase, state.transcript {
-    V11, _, _ -> Ok(encode(state))
+    V12, _, _ -> Ok(encode(state))
+    V11, _, _ -> Ok(encode_version(state, 11, state.phase))
     V10, _, _ -> Ok(encode_version(state, 10, state.phase))
     V9, _, _ -> Ok(encode_version(state, 9, state.phase))
     V8, _, _ -> Ok(encode_version(state, 8, state.phase))
@@ -430,6 +458,7 @@ fn writer_number(target: WriteVersion) -> Int {
     V9 -> 9
     V10 -> 10
     V11 -> 11
+    V12 -> 12
   }
 }
 
@@ -677,6 +706,7 @@ fn message(message: Message, version: Int) -> Json {
         #("summary", json.string(summary)),
         #("results", json.array(results, retained_json)),
       ])
+    model.StatusLine(text) -> tag("status_line", [#("text", json.string(text))])
   }
 }
 
@@ -697,7 +727,19 @@ fn has_view_history(state: State) -> Bool {
       model.ElidedResultMessage(..) | model.CondensedMessage(..) -> True
       model.UserMessage(_)
       | model.AssistantMessage(_)
-      | model.ToolResultMessage(..) -> False
+      | model.ToolResultMessage(..)
+      | model.StatusLine(_) -> False
+    }
+  })
+}
+
+/// Whether the transcript holds a recorded status line, which version 12
+/// introduced.
+fn has_status_lines(state: State) -> Bool {
+  list.any(state.transcript, fn(message) {
+    case message {
+      model.StatusLine(_) -> True
+      _ -> False
     }
   })
 }
@@ -1726,6 +1768,11 @@ fn message_decoder(version: Int) -> Decoder(Message) {
         use summary <- decode.field("summary", decode.string)
         use results <- decode.field("results", decode.list(retained_decoder()))
         decode.success(model.CondensedMessage(call_id, summary, results))
+      })
+    "status_line" if version >= 12 ->
+      Ok({
+        use text <- decode.field("text", decode.string)
+        decode.success(model.StatusLine(text))
       })
     _ -> Error(Nil)
   }

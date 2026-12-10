@@ -16,7 +16,7 @@
 #   --tasks lookup,ledger,logs,sales     (all)
 #   --arms full,compact,view,code,code_only   (all)
 #   --rounds N                           (1)
-#   --window TOKENS                      (24000)
+#   --window TOKENS                      (48000)
 #   --gap-ms MS    least time between model calls, for rate limits (0)
 #   --out FILE     results, JSON Lines (bench/results/<date>-<model>.jsonl)
 #   --record       record one run per task and arm into bench/test/cassettes,
@@ -33,7 +33,7 @@ tasks=lookup,ledger,logs,sales
 arms=full,compact,view,code,code_only
 arms_given=
 rounds=1
-window=24000
+window=48000
 gap_ms=0
 out=
 record=

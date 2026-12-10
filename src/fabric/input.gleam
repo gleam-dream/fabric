@@ -43,7 +43,8 @@ pub type InputError {
 /// prompt exactly once. A history may hold the stubs and condensations of
 /// an earlier run's view (`fabric.generated_messages`): a stub answers its
 /// call as a result does, and a condensation stands between complete
-/// exchanges as a user message does. Adjacent user messages and repeated call ids in
+/// exchanges as a user message does. A status line in the history is left
+/// out (ADR 0044). Adjacent user messages and repeated call ids in
 /// different assistant turns are valid. Tool results may arrive in any order;
 /// their supplied order is preserved. Provider-specific replay validity is
 /// checked by the model adapter, not by this generic boundary.
@@ -51,6 +52,7 @@ pub fn new(
   history: List(Message),
   prompt: String,
 ) -> Result(Input, InputError) {
+  let history = without_status_lines(history)
   use Nil <- result.try(case history {
     [] | [model.UserMessage(_), ..] -> Ok(Nil)
     _ -> Error(HistoryMustStartWithUser)
@@ -74,6 +76,7 @@ pub fn new(
 /// when the application has something new to say to the model: a
 /// customer's next message, or an instruction the original run never had.
 pub fn continuation(history: List(Message)) -> Result(Input, InputError) {
+  let history = without_status_lines(history)
   use Nil <- result.try(case history {
     [model.UserMessage(_), ..] -> Ok(Nil)
     _ -> Error(HistoryMustStartWithUser)
@@ -83,6 +86,18 @@ pub fn continuation(history: List(Message)) -> Result(Input, InputError) {
     Ok(model.ToolResultMessage(..)) -> Ok(Input(history, None))
     _ -> Error(NotEndingInToolResults)
   }
+}
+
+/// `history` without its status lines (`model.StatusLine`): they belong to
+/// the run that sent them, and another run's standing would mislead the
+/// model (ADR 0044).
+fn without_status_lines(history: List(Message)) -> List(Message) {
+  list.filter(history, fn(message) {
+    case message {
+      model.StatusLine(_) -> False
+      _ -> True
+    }
+  })
 }
 
 /// The existing single-prompt input, with no imported history.
@@ -118,6 +133,7 @@ fn validate(
   pending: List(String),
 ) -> Result(Nil, InputError) {
   case messages, pending {
+    [model.StatusLine(_), ..rest], pending -> validate(rest, pending)
     [], [] -> Ok(Nil)
     [], remaining -> Error(UnresolvedCalls(remaining))
     [model.ToolResultMessage(id, _), ..rest], pending

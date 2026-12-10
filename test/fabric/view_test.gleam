@@ -961,3 +961,161 @@ pub fn a_cached_share_below_one_percent_is_left_out_test() {
     "[status] turn 3 · view ≈2.1k of 8.0k tokens · total in 12k out 900 · last reply in 3.1k out 300, 2.4 s · model time 9.8 s",
   )
 }
+
+// --- recorded status lines (ADR 0044) --------------------------------------------
+
+fn lines(messages: List(Message)) -> List(String) {
+  list.filter_map(messages, fn(message) {
+    case message {
+      model.StatusLine(text) -> Ok(text)
+      _ -> Error(Nil)
+    }
+  })
+}
+
+/// A status line before its exchange, as the record keeps it.
+fn with_line(line: String, exchange: List(Message)) -> List(Message) {
+  [model.StatusLine(line), ..exchange]
+}
+
+pub fn eliding_an_exchange_keeps_its_status_line_test() {
+  let messages =
+    transcript([
+      with_line("s1", read("a", "long content")),
+      with_line("s2", edit("e", public.elide_tool, "{\"handles\":[\"x1\"]}")),
+    ])
+  let shown = view(messages, [#(2, "e")])
+  lines(shown) |> should.equal(["s1", "s2"])
+  // Each line stays right before its exchange's assistant message.
+  let assert [
+    UserMessage("task"),
+    model.StatusLine("s1"),
+    AssistantMessage(_),
+    ..
+  ] = shown
+  string.contains(result_of(shown, "a"), "elided;") |> should.be_true
+  paired(shown) |> should.be_true
+}
+
+pub fn condensing_an_exchange_drops_its_status_line_test() {
+  let messages =
+    transcript([
+      with_line("s1", read("a", "alpha")),
+      with_line("s2", read("b", "beta")),
+      with_line(
+        "s3",
+        edit(
+          "k",
+          public.condense_tool,
+          "{\"from\":\"x1\",\"to\":\"x2\",\"summary\":\"read both\"}",
+        ),
+      ),
+    ])
+  let shown = view(messages, [#(3, "k")])
+  lines(shown) |> should.equal(["s3"])
+  let assert [
+    UserMessage("task"),
+    model.StatusLine("s3"),
+    AssistantMessage(_),
+    ToolResultMessage("k", _),
+  ] = shown
+}
+
+pub fn a_status_line_counts_toward_the_view_size_test() {
+  let line = string.repeat("s", 400)
+  let without = transcript([read("a", "alpha")])
+  let with = transcript([with_line(line, read("a", "alpha"))])
+  let size = fn(messages) {
+    let assert Ok(Built(tokens:, ..)) =
+      view.build(
+        messages,
+        set.new(),
+        editable: 0,
+        by_fabric: [],
+        reserved: 0,
+        window: big,
+      )
+    tokens
+  }
+  { size(with) - size(without) } |> should.equal(100)
+}
+
+// --- replay data in the size (ADR 0045) -------------------------------------------
+
+fn signed(state: Int, data: Int) -> model.AssistantTurn {
+  let replay = fn(bytes) {
+    case bytes {
+      0 -> None
+      bytes -> Some(string.repeat("s", bytes))
+    }
+  }
+  AssistantTurn(
+    "hi",
+    [
+      model.with_provider_replay(
+        call("a", "read", "{}"),
+        id: None,
+        state: replay(state),
+      ),
+    ],
+    replay(data) |> option.map(model.ProviderData("google.parts", _)),
+  )
+}
+
+pub fn replay_data_counts_at_its_own_rate_test() {
+  let size = fn(turn) { view.estimate([AssistantMessage(turn)]) }
+  // Without replay data a turn keeps its 0.9 estimate: a quarter token a
+  // byte of its text, call names and arguments.
+  size(signed(0, 0)) |> should.equal(3)
+  // Replay data adds about 0.4 tokens a byte, a call's state and the
+  // turn's provider data alike.
+  { size(signed(1000, 0)) - size(signed(0, 0)) } |> should.equal(400)
+  { size(signed(0, 1000)) - size(signed(0, 0)) } |> should.equal(400)
+  { size(signed(1000, 1000)) - size(signed(0, 0)) } |> should.equal(800)
+}
+
+/// The fewest exchanges, each a 200-byte read by a turn with `replay`
+/// bytes of call state, at which Fabric elides for a window of 600.
+fn first_overflow(replay: Int) -> Int {
+  overflow_from(replay, 1, [])
+}
+
+fn overflow_from(replay: Int, count: Int, parts: List(List(Message))) -> Int {
+  let id = "r" <> string.inspect(count)
+  let assert [first] = signed(replay, 0).calls
+  let exchange = [
+    AssistantMessage(AssistantTurn(
+      "hi",
+      [
+        model.with_provider_replay(
+          call(id, "read", "{}"),
+          id: None,
+          state: first.provider_state,
+        ),
+      ],
+      None,
+    )),
+    ToolResultMessage(id, string.repeat("x", 200)),
+  ]
+  let parts = list.append(parts, [exchange])
+  case
+    view.build(
+      transcript(parts),
+      set.new(),
+      editable: 0,
+      by_fabric: [],
+      reserved: 0,
+      window: 600,
+    )
+  {
+    Ok(Built(elided: [], ..)) if count < 30 ->
+      overflow_from(replay, count + 1, parts)
+    _ -> count
+  }
+}
+
+pub fn replay_data_makes_overflow_elision_start_sooner_test() {
+  let plain = first_overflow(0)
+  let signed = first_overflow(300)
+  { signed < plain } |> should.be_true
+}

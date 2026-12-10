@@ -31,9 +31,11 @@
 //// Every request of an agent with a view ends with a status line: facts
 //// about the run's standing, formatted from a `Meter` by the agent's
 //// formatter (`agent.with_status_line`, `default_status_line` otherwise).
-//// The line is a user message of its own after the view, in the request
-//// only: it never enters the record or the view, and no message before it
-//// changes for it.
+//// The line is a message of its own after the view (`model.StatusLine`),
+//// so no message before it changes for it. The reply records it as sent,
+//// before its assistant message, and later views keep it with its
+//// exchange: condensing the exchange drops it, eliding results keeps it
+//// (ADR 0044). Final views and imported history leave the lines out.
 
 import fabric/run
 import gleam/float
@@ -70,7 +72,8 @@ pub type Meter {
     /// The model attempt the request is, counting every retry.
     turn: Int,
     /// The approximate size of the view the request carries, in tokens,
-    /// system prompt and tool declarations included, status line excluded.
+    /// system prompt, tool declarations and the status lines of earlier
+    /// replies included, this request's status line excluded.
     view_tokens: Int,
     /// The agent's window (`agent.with_view`), in tokens.
     window: Int,

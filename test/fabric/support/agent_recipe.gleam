@@ -92,7 +92,7 @@ pub fn runtime(
           transition(
             env,
             state,
-            controller.ModelReplied(turn, reply, duration.milliseconds(0)),
+            controller.ModelReplied(turn, reply, duration.milliseconds(0), None),
           )
           |> result.map(record.encode)
         }
@@ -224,6 +224,7 @@ fn env(
     child_ids: controller.DerivedChildIds,
     handovers: True,
     view: None,
+    status_lines: True,
     prompt_cache: None,
   )
 }

@@ -61,6 +61,7 @@ fn env_with(policy: policy.Policy(Nil)) -> controller.Env(Nil) {
     child_ids: controller.DerivedChildIds,
     handovers: True,
     view: None,
+    status_lines: True,
     prompt_cache: None,
   )
 }
@@ -140,6 +141,7 @@ fn tools_requested(
       1,
       ToolRequest(model.AssistantTurn("", calls, None), usage(10)),
       duration.milliseconds(0),
+      None,
     ),
   )
 }
@@ -188,6 +190,7 @@ pub fn final_answer_completes_the_run_test() {
         1,
         FinalAnswer("done", usage(3)),
         duration.milliseconds(0),
+        None,
       ),
     )
   effects |> should.equal([])
@@ -441,6 +444,7 @@ pub fn token_budget_uses_observed_usage_test() {
           usage(12),
         ),
         duration.milliseconds(0),
+        None,
       ),
     )
   effects |> should.equal([])
@@ -471,6 +475,7 @@ pub fn missing_usage_under_a_token_budget_is_reported_test() {
           None,
         ),
         duration.milliseconds(0),
+        None,
       ),
     )
   controller.status(state)
@@ -497,6 +502,7 @@ pub fn missing_usage_without_a_budget_is_counted_test() {
         1,
         FinalAnswer("ok", None),
         duration.milliseconds(0),
+        None,
       ),
     )
   controller.snapshot(state).usage
@@ -521,6 +527,7 @@ pub fn malformed_tool_batches_are_protocol_violations_test() {
         1,
         ToolRequest(model.AssistantTurn("", [], None), usage(1)),
         duration.milliseconds(0),
+        None,
       ),
     )
   let assert run.Finished(run.Failed(run.ModelProtocolViolation(_))) =
@@ -579,6 +586,7 @@ pub fn cancel_while_the_model_is_called_abandons_the_reply_test() {
       1,
       FinalAnswer("late", None),
       duration.milliseconds(0),
+      None,
     ),
   )
   |> should.equal(Error(controller.RunEnded))
@@ -690,6 +698,7 @@ pub fn thought_tokens_are_totalled_without_spending_the_budget_twice_test() {
           )),
         ),
         duration.milliseconds(0),
+        None,
       ),
     )
   controller.snapshot(state).usage
@@ -713,6 +722,7 @@ pub fn thought_tokens_are_totalled_without_spending_the_budget_twice_test() {
           )),
         ),
         duration.milliseconds(0),
+        None,
       ),
     )
   controller.status(state) |> should.equal(run.Finished(run.Completed("ok")))
@@ -742,6 +752,7 @@ pub fn an_unreported_thought_count_is_not_zero_test() {
           )),
         ),
         duration.milliseconds(0),
+        None,
       ),
     )
   controller.snapshot(state).usage
@@ -765,6 +776,7 @@ pub fn an_unreported_thought_count_is_not_zero_test() {
           )),
         ),
         duration.milliseconds(0),
+        None,
       ),
     )
   controller.snapshot(state).usage
@@ -788,6 +800,7 @@ pub fn an_unreported_thought_count_is_not_zero_test() {
           )),
         ),
         duration.milliseconds(0),
+        None,
       ),
     )
   controller.snapshot(state).usage
@@ -811,6 +824,7 @@ pub fn an_applied_reply_is_recorded_once_with_its_usage_and_duration_test() {
           usage(10),
         ),
         duration.milliseconds(420),
+        None,
       ),
     )
   controller.snapshot(state).replies
@@ -830,6 +844,7 @@ pub fn an_applied_reply_is_recorded_once_with_its_usage_and_duration_test() {
       1,
       FinalAnswer("late", usage(3)),
       duration.milliseconds(5),
+      None,
     ),
   )
   |> should.equal(Error(controller.StaleEvent))
@@ -840,7 +855,12 @@ pub fn an_applied_reply_is_recorded_once_with_its_usage_and_duration_test() {
     step(
       env,
       state,
-      controller.ModelReplied(2, FinalAnswer("done", None), duration.seconds(2)),
+      controller.ModelReplied(
+        2,
+        FinalAnswer("done", None),
+        duration.seconds(2),
+        None,
+      ),
     )
   let assert run.EveryReply(replies) = controller.snapshot(state).replies
   replies
@@ -871,7 +891,12 @@ pub fn handoff_and_recovery_keep_the_recorded_replies_test() {
     step(
       env,
       recovered,
-      controller.ModelReplied(2, FinalAnswer("done", None), duration.seconds(1)),
+      controller.ModelReplied(
+        2,
+        FinalAnswer("done", None),
+        duration.seconds(1),
+        None,
+      ),
     )
   let assert run.EveryReply(replies) = controller.snapshot(finished).replies
   list.map(replies, fn(reply) { reply.turn }) |> should.equal([1, 2])
@@ -896,6 +921,7 @@ pub fn a_reply_applied_to_a_record_that_lost_replies_is_kept_as_partial_test() {
         1,
         FinalAnswer("done", usage(3)),
         duration.seconds(1),
+        None,
       ),
     )
   controller.snapshot(state).replies
@@ -929,6 +955,7 @@ pub fn a_reply_with_a_negative_token_count_is_a_model_failure_test() {
           )),
         ),
         duration.milliseconds(5),
+        None,
       ),
     )
   effects |> should.equal([])
@@ -963,6 +990,7 @@ pub fn a_reply_with_more_cached_input_than_input_is_a_model_failure_test() {
           )),
         ),
         duration.milliseconds(5),
+        None,
       ),
     )
   effects |> should.equal([])

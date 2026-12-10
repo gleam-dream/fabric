@@ -43,6 +43,7 @@ fn env(policy: policy.Policy(Nil)) -> controller.Env(Nil) {
     child_ids: controller.DerivedChildIds,
     handovers: True,
     view: None,
+    status_lines: True,
     prompt_cache: None,
   )
 }
@@ -91,6 +92,7 @@ fn requested(env: controller.Env(Nil), calls: List(model.ToolCall)) {
       1,
       model.ToolRequest(model.AssistantTurn("", calls, None), None),
       duration.milliseconds(0),
+      None,
     ),
   )
 }
@@ -336,6 +338,7 @@ pub fn a_reconciled_read_is_not_recalled_test() {
         2,
         model.ToolRequest(model.AssistantTurn("", [call("r2")], None), None),
         duration.milliseconds(0),
+        None,
       ),
     )
   effects |> should.equal([Dispatch([#(ActionId(2, "r2"), call("r2"))])])
@@ -374,6 +377,7 @@ pub fn after_identical_reads_ran_twice_a_later_call_recalls_the_first_test() {
         2,
         model.ToolRequest(model.AssistantTurn("", [call("r3")], None), None),
         duration.milliseconds(0),
+        None,
       ),
     )
   let assert [CallModel(3, _, _)] = effects
@@ -418,6 +422,7 @@ pub fn a_handover_withdraws_a_recalled_read_of_its_reply_test() {
           None,
         ),
         duration.milliseconds(0),
+        None,
       ),
     )
   effects |> should.equal([])
@@ -457,6 +462,7 @@ pub fn a_stop_after_admission_keeps_a_recalled_read_test() {
           None,
         ),
         duration.milliseconds(0),
+        None,
       ),
     )
   let #(state, effects) = step(env, state, controller.Cancel)

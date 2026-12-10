@@ -392,7 +392,8 @@ pub fn start_with_input(
         model.ElidedResultMessage(..) | model.CondensedMessage(..) -> True
         model.UserMessage(_)
         | model.AssistantMessage(_)
-        | model.ToolResultMessage(..) -> False
+        | model.ToolResultMessage(..)
+        | model.StatusLine(_) -> False
       }
     })
   use Nil <- result.try(
@@ -486,7 +487,7 @@ pub fn matches_initial(
 /// store retains it and its recall scope admits it
 /// (`agent.with_recall_scope`), and is told it is no longer retained once
 /// it is pruned. Every other message is as the model last saw it, without
-/// handles or status line; the result of any other view edit is the
+/// handles or status lines; the result of any other view edit is the
 /// result the view showed. Fabric's elisions for the window are left out. Starting a run with such history needs record writer
 /// version 11 (`HistoryUnsupported` otherwise). `snapshot` still returns
 /// the whole record.

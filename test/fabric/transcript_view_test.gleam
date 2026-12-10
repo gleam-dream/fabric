@@ -10,6 +10,7 @@ import fabric/model.{
 }
 import fabric/policy
 import fabric/run
+import fabric/store
 import fabric/support
 import fabric/support/probe
 import fabric/support/restart
@@ -112,7 +113,7 @@ fn content_of(messages: List(Message), id: String) -> String {
 
 fn with_status(message: Message) -> Bool {
   case message {
-    ToolResultMessage(_, text) | UserMessage(text) ->
+    ToolResultMessage(_, text) | UserMessage(text) | model.StatusLine(text) ->
       string.contains(text, "[status]")
     AssistantMessage(_)
     | model.ElidedResultMessage(..)
@@ -147,7 +148,7 @@ pub fn a_model_that_elides_and_recalls_sees_its_view_test() {
   finish(run) |> should.equal(run.Finished(run.Completed("done")))
 
   let first = receive(seen)
-  let assert [UserMessage("read a"), UserMessage(status)] = first
+  let assert [UserMessage("read a"), model.StatusLine(status)] = first
   string.starts_with(status, "[status] turn 1 · view ≈")
   |> should.be_true
 
@@ -166,26 +167,28 @@ pub fn a_model_that_elides_and_recalls_sees_its_view_test() {
   string.contains(content_of(elided, "c2"), "elided x1.1") |> should.be_true
 
   let recalled = receive(seen)
-  // Nothing before the recall changed: the earlier view, every result
-  // included and only its status line left out, is a prefix of the next.
-  let view_of = fn(messages) { list.take(messages, list.length(messages) - 1) }
-  list.take(recalled, list.length(elided) - 1)
-  |> should.equal(view_of(elided))
-  let assert Ok(ToolResultMessage("c2", _)) = list.last(view_of(elided))
+  // Nothing before the recall changed: the earlier request, its status
+  // line included, is a prefix of the next (ADR 0044).
+  list.take(recalled, list.length(elided)) |> should.equal(elided)
+  let assert [ToolResultMessage("c2", _), model.StatusLine(_)] =
+    list.drop(elided, list.length(elided) - 2)
   let assert Ok(#(_, body)) =
     string.split_once(content_of(recalled, "c3"), "\n")
   body |> should.equal(secret)
 
-  // The status line is a user message of its own after the view, in every
-  // request, and no other message carries it.
-  list.each([first, fetched, elided, recalled], fn(messages) {
-    list.filter(messages, with_status) |> list.length |> should.equal(1)
-    let assert Ok(UserMessage(last)) = list.last(messages)
+  // Every request ends with its status line, a message of its own, and
+  // keeps the lines of the earlier requests; no other message carries one.
+  list.index_map([first, fetched, elided, recalled], fn(messages, index) {
+    list.filter(messages, with_status)
+    |> list.length
+    |> should.equal(index + 1)
+    let assert Ok(model.StatusLine(last)) = list.last(messages)
     string.starts_with(last, "[status] ") |> should.be_true
   })
+  Nil
 }
 
-pub fn the_record_keeps_the_transcript_without_labels_or_status_test() {
+pub fn the_record_keeps_the_transcript_without_labels_and_each_status_line_as_sent_test() {
   let seen = process.new_subject()
   let run =
     start(support.agent(view_agent(eliding_model(seen), policy.always_allow())))
@@ -193,7 +196,24 @@ pub fn the_record_keeps_the_transcript_without_labels_or_status_test() {
   let assert Ok(snapshot) = fabric.snapshot(run)
   let assert [UserMessage("read a"), ..] = snapshot.transcript
   content_of(snapshot.transcript, "c1") |> should.equal(secret)
-  list.any(snapshot.transcript, with_status) |> should.be_false
+  // Each reply records the line its request ended with, exactly as sent,
+  // right before its assistant message.
+  let sent =
+    list.map([1, 2, 3, 4], fn(_) {
+      let assert Ok(line) = list.last(receive(seen))
+      line
+    })
+  list.filter(snapshot.transcript, with_status) |> should.equal(sent)
+  list.window_by_2(snapshot.transcript)
+  |> list.each(fn(pair) {
+    case pair {
+      #(model.StatusLine(_), next) -> {
+        let assert AssistantMessage(_) = next
+        Nil
+      }
+      _ -> Nil
+    }
+  })
   list.map(snapshot.actions, fn(action) { action.call.name })
   |> should.equal(["fetch", view.elide_tool, view.recall_tool])
 }
@@ -236,9 +256,9 @@ pub fn a_custom_status_line_formats_the_meter_test() {
   receive(seen)
   |> should.equal([
     UserMessage("read a"),
-    UserMessage("turn=1 window=100000 in=0"),
+    model.StatusLine("turn=1 window=100000 in=0"),
   ])
-  let assert Ok(UserMessage("turn=2 window=100000 in=100")) =
+  let assert Ok(model.StatusLine("turn=2 window=100000 in=100")) =
     list.last(receive(seen))
 }
 
@@ -251,6 +271,9 @@ pub fn a_status_line_of_nothing_appends_nothing_test() {
     ))
   finish(run) |> should.equal(run.Finished(run.Completed("done")))
   receive(seen) |> should.equal([UserMessage("read a")])
+  // Nothing sent, nothing recorded.
+  let assert Ok(snapshot) = fabric.snapshot(run)
+  list.any(snapshot.transcript, with_status) |> should.be_false
 }
 
 pub fn a_crashing_status_line_fails_the_model_turn_test() {
@@ -644,4 +667,83 @@ pub fn recovery_keeps_a_fabric_elision_test() {
   after |> should.equal(before)
   by_fabric(after, "c2") |> should.be_true
   restart.remove_dir(dir)
+}
+
+// --- recorded status lines (ADR 0044) --------------------------------------------
+
+fn status_lines(messages: List(Message)) -> List(String) {
+  list.filter_map(messages, fn(message) {
+    case message {
+      model.StatusLine(text) -> Ok(text)
+      _ -> Error(Nil)
+    }
+  })
+}
+
+/// A call that fails records no line; the retry sends a line formatted
+/// anew, and that line is the one its reply records.
+pub fn a_failed_attempt_records_no_line_and_the_retry_formats_anew_test() {
+  let lines = probe.new()
+  let seen = process.new_subject()
+  let failing =
+    model.new(fn(request: model.Request) {
+      process.send(seen, request.messages)
+      case probe.tick(lines, "call") {
+        1 -> Error(model.error(model.Overloaded, "busy"))
+        _ -> Ok(FinalAnswer("done", usage()))
+      }
+    })
+  let run =
+    start(support.agent(
+      view_agent(failing, policy.always_allow())
+      |> agent.with_model_retry_delay(duration.milliseconds(1))
+      |> agent.with_status_line(fn(_) {
+        "[status] attempt " <> int.to_string(probe.tick(lines, "line"))
+      }),
+    ))
+  finish(run) |> should.equal(run.Finished(run.Completed("done")))
+  status_lines(receive(seen)) |> should.equal(["[status] attempt 1"])
+  status_lines(receive(seen)) |> should.equal(["[status] attempt 2"])
+  let assert Ok(snapshot) = fabric.snapshot(run)
+  status_lines(snapshot.transcript) |> should.equal(["[status] attempt 2"])
+}
+
+/// The messages a run generated, its final view and a handover's history
+/// leave the recorded lines out.
+pub fn generated_messages_and_the_final_view_leave_lines_out_test() {
+  let seen = process.new_subject()
+  let run =
+    start(support.agent(view_agent(eliding_model(seen), policy.always_allow())))
+  finish(run) |> should.equal(run.Finished(run.Completed("done")))
+  let assert Ok(snapshot) = fabric.snapshot(run)
+  { status_lines(snapshot.transcript) != [] } |> should.be_true
+  let assert Some(final) = snapshot.view
+  status_lines(final) |> should.equal([])
+  let assert Ok(generated) = fabric.generated_messages(run)
+  status_lines(generated) |> should.equal([])
+}
+
+/// A writer before version 12 still sends the line but records none, and
+/// refuses nothing.
+pub fn a_writer_before_version_12_sends_the_line_unrecorded_test() {
+  let seen = process.new_subject()
+  let assert Ok(runs) =
+    store.with_record_version(
+      store.in_memory(process.new_name("status-writer-11")),
+      11,
+    )
+  let runs = support.started(runs)
+  let assert Ok(run) =
+    fabric.start(
+      runs,
+      support.agent(view_agent(eliding_model(seen), policy.always_allow())),
+      id: run.new_id(),
+      context: Nil,
+      prompt: "read a",
+      correlation: None,
+    )
+  finish(run) |> should.equal(run.Finished(run.Completed("done")))
+  let assert [_] = status_lines(receive(seen))
+  let assert Ok(snapshot) = fabric.snapshot(run)
+  status_lines(snapshot.transcript) |> should.equal([])
 }
