@@ -46,5 +46,9 @@ outputs as JSON text, which leaves every caller to decode.
   once. Its output can differ from the first attempt's only through
   non-determinism, such as the clock or a read that runs again because it
   failed or was withdrawn.
+- A rerun starts from its own starting tree even when other `lua` calls of
+  the same batch have since run on top of its first attempt. The rerun's
+  result becomes the run's latest tree, and those later calls' writes are
+  lost from it.
 - A changed set of reads changes the tool's description, and so the requests
   Fabric sends.

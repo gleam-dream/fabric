@@ -12,21 +12,26 @@ state they should start from, because `tool.Call` names only its own run.
 
 `tool.Call` names the runs its run came from:
 
-- `ancestors`: the run's ancestor chain, parent first and root last; empty for
-  a root. Each link names the parent run and, for an agent parent, the
-  delegating action that started the child, whose id carries the turn it was
-  in. A link to a graph parent names the graph run and no action, since a
-  graph has no turns.
-- `source`: the run the call's run carries on from, set by the application
-  when it starts a run from another's history (`input.with_source`); `None`
-  otherwise.
+- `ancestors: List(run.Parent)`: the run's ancestor chain, parent first and
+  root last; empty for a root. It replaces a single parent field: the first
+  link is the parent. Each link is the `run.Parent` that started the run
+  below it: `AgentParent(run, action)` names the delegating action, whose id
+  carries the turn it was asked for in; `GraphParent` and `GraphBranch` name
+  the graph activation whose node started it, since a graph has no turns.
+- `source: Option(RunId)`: the run the family carries on from, the one its
+  root's input named (`input.with_source`). Every run of the family carries
+  it, a root its own, so a sub-agent of a continuation can reach the source's
+  state past the root; `None` when the root named none.
 
 The call's own action id carries its run's current turn, so a tool can tell
 which turn each of its calls belongs to.
 
-Fabric fills the chain from the parents it already records, so a recovered
-run's calls carry it too. The run keeps its source in its record from version
-11 (key `"source"`). A store whose writer is older refuses such a start with
+Fabric builds the chain for each call of a sub-agent from the ancestors'
+stored records, so a recovered run's calls carry it too. That costs one store
+read per ancestor per tool call. The chain holds at most 64 links and never
+names a run twice; when a record cannot be read, the chain stops at the last
+link read and `source` is `None`. A run started with a source keeps it in its
+record from version 11 (key `"source"`). A store whose writer is older refuses such a start with
 `HistoryUnsupported` before storing anything, as it refuses a view's history.
 Fabric gives no meaning to these ids beyond naming them; what a tool does with
 them is the tool's own contract.
@@ -44,9 +49,11 @@ notion of state.
 
 ## Consequences
 
-- `tool.Call` gains two fields: code that builds one with every field, by
+- `tool.Call` gains `ancestors` and `source`: code that builds one with every field, by
   label or by position, no longer compiles; a match with `..` compiles
   unchanged (the 0.9 migration guide).
+- Every tool call of a sub-agent reads its ancestors' records, one store read
+  per ancestor, whether or not the tool uses the chain.
 - The sandbox seeds a child's workspace from its parent's tree at the end of
-  the turn before the delegating turn, and a continuation's from its source's
-  latest (sandbox ADR 0002).
+  the turn before the delegating turn, and a root's from its source's last
+  tree (sandbox ADR 0002).
