@@ -25,7 +25,8 @@ call instead of one turn per read.
   from its input and output schemas, with its description:
   `tools.account{id = string} -> {name = string}: Returns an account.` A
   read name that is not a Lua identifier, or is a keyword, is quoted:
-  `tools["get-orders"]{...}`.
+  `tools["get-orders"]{...}`, and so is such a property name:
+  `{["first-name"] = string}`.
 - The tool reserves the read names `all` and `null`
   (`tool.reserving_read_names`), so `agent.build` refuses a code-callable read
   that would hide `tools.all` or `tools.null`.
