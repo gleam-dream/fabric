@@ -9,7 +9,7 @@
 > - Fabric 0.9.0 depends on `llm_wire >= 0.4.0 and < 0.5.0` and `http_gun >= 0.4.0 and < 0.5.0`.
 > - The PostgreSQL adapter for Fabric 0.9 is `fabric_postgres-v0.8.0`: it requires `fabric >= 0.9.0 and < 0.10.0` and changes no adapter API and no table. `fabric_postgres-v0.7.0` remains the adapter for Fabric 0.8.
 >   The optional [sandbox](https://github.com/gleam-dream/fabric/blob/main/integrations/fabric_sandbox/README.md)
->   gives an agent a workspace of files and a `lua` tool over it, and sub-agents a copy of their parent's files; its first release is `fabric_sandbox-v0.1.0`, which also installs from a Git subdirectory.
+>   gives an agent a workspace of files and a `lua` tool over it, and sub-agents a copy of their parent's files; its latest release is `fabric_sandbox-v0.1.1`, which also installs from a Git subdirectory.
 > - Depend on `fabric >= 0.9.0 and < 0.10.0`.
 
 [![CI](https://github.com/gleam-dream/fabric/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/gleam-dream/fabric/actions/workflows/ci.yml)
@@ -59,7 +59,7 @@ installs from a Git subdirectory; its release `fabric_postgres-v0.8.0`
 requires fabric `>= 0.9.0 and < 0.10.0`, and `fabric_postgres-v0.7.0` remains
 the adapter for Fabric 0.8. The optional
 [sandbox](https://github.com/gleam-dream/fabric/blob/main/integrations/fabric_sandbox/README.md)
-installs the same way from its release `fabric_sandbox-v0.1.0`.
+installs the same way from its release `fabric_sandbox-v0.1.1`.
 
 ## Start with an agent
 
