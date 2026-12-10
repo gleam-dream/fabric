@@ -154,11 +154,14 @@ Each bound has a default and a setter. The application passes them with
 | Bound                          | Default    | Setter                           |
 | ------------------------------ | ---------- | -------------------------------- |
 | Output shown in a result       | 16 KiB     | `lua.with_output_bytes`          |
-| Time of one call               | 10 seconds | `lua.with_timeout`               |
+| Time the code of one call runs | 10 seconds | `lua.with_timeout`               |
 | Heap of the evaluating process | 400 MB     | `lua.with_heap_bytes`            |
 | One file                       | 4 MiB      | `workspace.with_max_file_bytes`  |
 | Files in a workspace           | 1,000      | `workspace.with_max_files`       |
 | Bytes of all files             | 32 MiB     | `workspace.with_max_total_bytes` |
+
+The time bound leaves out time the code waits on `tools.*` reads; Fabric's own
+tool timeout still bounds the whole call.
 
 Output past the first bound is cut, and the whole output is written to
 `.sandbox/output.txt` in the workspace, which the result names; the next call
