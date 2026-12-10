@@ -9,7 +9,7 @@ This guide has one part for each breaking release, newest first. An application 
 
 ## Migrating from 0.8 to 0.9
 
-Fabric 0.9.0 is a breaking release. Change the dependency to `fabric >= 0.9.0 and < 0.10.0` in `gleam.toml`, then work through the sections below. Neither `fabric_postgres` nor `fabric_sandbox` is released with 0.9.0, as [the last section](#the-postgresql-adapter-stays-on-fabric-08) describes.
+Fabric 0.9.0 is a breaking release. Change the dependency to `fabric >= 0.9.0 and < 0.10.0` in `gleam.toml`, then work through the sections below. `fabric_postgres-v0.8.0` is the PostgreSQL adapter for 0.9, and `fabric_sandbox-v0.1.0` is the first release of the sandbox, as [the last section](#the-postgresql-adapter-moves-with-fabric-09) describes.
 
 | Change                                                                                                            | Who must act                                                                                                                               |
 | ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -24,7 +24,7 @@ Fabric 0.9.0 is a breaking release. Change the dependency to `fabric >= 0.9.0 an
 | [`model.Usage` and `run.TokenUsage` count cached input](#modelusage-and-runtokenusage-count-cached-input)         | Code that constructs either with every field, budgets of Anthropic agents with prompt caching, and code that reads the default status line |
 | [Fabric moves to llm_wire 0.4](#fabric-moves-to-llm_wire-04)                                                      | Applications that depend on llm_wire themselves, graphs with a classification decision on a custom wire, and agents on Gemini              |
 | [Records move to version 11 and histories to version 2](#records-move-to-version-11-and-histories-to-version-2)   | Applications that deploy node by node or keep `history.codec` output that older nodes read                                                 |
-| [The PostgreSQL adapter stays on Fabric 0.8](#the-postgresql-adapter-stays-on-fabric-08)                          | Applications that use `fabric_postgres`                                                                                                    |
+| [The PostgreSQL adapter moves with Fabric 0.9](#the-postgresql-adapter-moves-with-fabric-09)                      | Applications that use `fabric_postgres`                                                                                                    |
 
 New in 0.9.0 and not breaking: `model.call`, which runs a model's function in the caller's process, so one model can wrap another to change its requests, observe its replies or route between models ([ADR 0037](https://github.com/gleam-dream/fabric/blob/main/docs/adr/0037-let-applications-call-a-model.md)); and the model-managed view: `agent.with_view(window)` gives the model a view of its transcript that it edits with four view tools (`fabric/view`), `agent.with_status_line` formats the status line that ends each request, and `agent.with_recall_scope` decides which earlier runs a recall may read ([ADR 0033](https://github.com/gleam-dream/fabric/blob/main/docs/adr/0033-let-the-model-manage-its-view.md), [ADR 0034](https://github.com/gleam-dream/fabric/blob/main/docs/adr/0034-continue-a-conversation-from-its-view.md)). An agent without a view runs as in 0.8. Fabric 0.9.0 depends on llm_wire 0.4, as [its section](#fabric-moves-to-llm_wire-04) describes, and on the same ranges of http_gun, json_blueprint and sinal as Fabric 0.8.1.
 
@@ -180,11 +180,20 @@ let assert Ok(store) = store.with_record_version(store, 10)
 
 Start a run from the history of an agent with a view only once every node writes version 11. Store a version 2 history only where 0.9 nodes read it. Stored records and histories need no migration.
 
-### The PostgreSQL adapter stays on Fabric 0.8
+### The PostgreSQL adapter moves with Fabric 0.9
 
-**What changed.** No `fabric_postgres` release accompanies Fabric 0.9.0. `fabric_postgres-v0.7.0` requires `fabric >= 0.8.0 and < 0.9.0`, so a project that names it cannot resolve Fabric 0.9. The new `fabric_sandbox` package, the `lua` tool over a bounded workspace ([ADR 0036](https://github.com/gleam-dream/fabric/blob/main/docs/adr/0036-one-sandbox-package-with-its-own-persistence.md)), is not released either.
+**What changed.** `fabric_postgres-v0.8.0` requires `fabric >= 0.9.0 and < 0.10.0`, so it works only with Fabric 0.9; `fabric_postgres-v0.7.0` stays the adapter for Fabric 0.8. The adapter changes no API and no table. The sandbox, the `lua` tool over a bounded workspace ([ADR 0036](https://github.com/gleam-dream/fabric/blob/main/docs/adr/0036-one-sandbox-package-with-its-own-persistence.md)), has its first release, `fabric_sandbox-v0.1.0`, which also requires Fabric 0.9.
 
-**What to do.** An application on PostgreSQL stays on Fabric 0.8 until an adapter release for 0.9 is announced. It can prepare by writing version 10 records, as [the section above](#records-move-to-version-11-and-histories-to-version-2) describes, so its stored runs stay readable by both releases.
+**Who is affected.** Applications that use `fabric_postgres`.
+
+**What to do.** Move Fabric and the adapter together:
+
+```toml
+fabric = ">= 0.9.0 and < 0.10.0"
+fabric_postgres = { git = "https://github.com/gleam-dream/fabric.git", ref = "fabric_postgres-v0.8.0", path = "integrations/fabric_postgres" }
+```
+
+Then run `gleam deps update fabric fabric_postgres`. Stored rows need no migration. Keep writing version 10 records until every node runs 0.9, as [the section above](#records-move-to-version-11-and-histories-to-version-2) describes.
 
 ## Migrating from 0.7 to 0.8
 

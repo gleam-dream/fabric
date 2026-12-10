@@ -99,10 +99,13 @@ pub fn agent(gate: Gate, amount: Int) -> Agent(Nil, String) {
               ],
               None,
             ),
-            Some(Usage(10, 5, None)),
+            Some(Usage(10, 5, None, None, None)),
           ))
         [result, ..] ->
-          Ok(FinalAnswer("done: " <> result, Some(Usage(20, 5, None))))
+          Ok(FinalAnswer(
+            "done: " <> result,
+            Some(Usage(20, 5, None, None, None)),
+          ))
       }
     })
   let policy = fn(_context: Nil, action: policy.Action) {
