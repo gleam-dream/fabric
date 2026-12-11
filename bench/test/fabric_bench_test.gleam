@@ -255,7 +255,8 @@ pub fn the_recorded_sales_replay_in_code_test() {
 
 // The Anthropic cassettes, recorded with Fabric's default five-minute
 // prompt cache, replay its cache marks byte for byte. The ledger task's
-// view run is not among them: Anthropic refused one of its requests.
+// view run elides pages its thinking turns read, so its requests send
+// those turns without their thinking (llm_wire 0.5.1).
 
 pub fn the_recorded_anthropic_runs_replay_test() {
   list.each(
@@ -268,6 +269,7 @@ pub fn the_recorded_anthropic_runs_replay_test() {
       #("sales", CodeOnly),
       #("logs", Code),
       #("logs", CodeOnly),
+      #("ledger", View),
       #("ledger", Code),
       #("ledger", CodeOnly),
     ],
