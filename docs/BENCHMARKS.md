@@ -351,8 +351,9 @@ Prices are the bench's table: $2/M input, $10/M output, $0.10/M cache read
 and $2.50/M five-minute cache write. Raw data:
 [`bench/results/2026-12-10-claude-sonnet-5-5-recording.jsonl`](../bench/results/2026-12-10-claude-sonnet-5-5-recording.jsonl).
 
-The view arm's ledger run was recorded again later that day, on llm_wire
-0.5.1. Its first recording was refused at the third request with HTTP 400:
+The view arm's ledger and sales runs were recorded again later that day, on
+llm_wire 0.5.1, whose replay data a thinking turn adds to the view's size
+estimate. The ledger run's first recording was refused at the third request with HTTP 400:
 the model had elided a page its thinking had read, and Anthropic binds a
 thinking block to the content before it. llm_wire 0.5.1 sends such a turn
 without its thinking. Every run passed its check, and its cassette replays
@@ -362,7 +363,7 @@ in the gate.
 | --------- | ------ | ------- | ----: | ------: | ----------: | ---------: | -----: | ------: | -------: | ---------------: |
 | view      | lookup | yes     |     2 |   2,886 |       1,488 |      1,214 |     85 | $0.0051 |  $0.0066 |             0.73 |
 | view      | ledger | yes     |    13 | 147,852 |     123,640 |     23,530 |  2,880 | $0.3416 |  $0.3245 |             1.06 |
-| view      | sales  | yes     |     3 |   6,782 |       1,272 |      5,229 |    882 | $0.0131 |  $0.0224 |             0.31 |
+| view      | sales  | yes     |     3 |   6,710 |       2,731 |      3,698 |    804 | $0.0158 |  $0.0215 |             0.58 |
 | code      | lookup | yes     |     2 |   4,148 |       2,118 |      1,842 |     86 | $0.0067 |  $0.0092 |             0.71 |
 | code      | ledger | yes     |     3 |  23,034 |      10,747 |     12,014 |    482 | $0.0334 |  $0.0509 |             0.62 |
 | code      | logs   | yes     |     2 |   4,819 |       2,749 |      1,806 |    424 | $0.0118 |  $0.0139 |             0.79 |
@@ -375,15 +376,18 @@ in the gate.
 Input counts every input token, cached ones included. Uncached is the same
 run's tokens with all input at $2/M. The input cost ratio is the run's input
 cost against that uncached input cost. Over each arm, input cost came to
-1.02 of uncached in the view arm, 0.62 in code and 0.54 in code_only. The
+1.03 of uncached in the view arm, 0.62 in code and 0.54 in code_only. The
 design estimated 0.91, 0.45 and 0.62. On Anthropic a view edit rewrites the
 cache: an elided or condensed message changes the prefix from that point,
 so the next request writes everything after it again at 1.25x. That is why
 cache writes dominate the view arm's ledger run, where 22 view calls over
-13 turns wrote 123,640 tokens and read 23,530. These runs are short, two to four
+13 turns wrote 123,640 tokens and read 23,530. On Anthropic the view
+arm's input cost came out at 1.03 of uncached: its cache writes after view
+edits outweighed its cache reads, so caching did not pay for this
+view-heavy recording. All runs but that one are short, two to four
 turns, so the 1.25x write of the first request weighs more than in a long
 run, and one round says little about any one figure. The recorded runs
-cost $0.470, against $0.518 with all input uncached.
+cost $0.473, against $0.517 with all input uncached.
 
 ### Limits
 
