@@ -26,7 +26,8 @@
 #                  view arm, <task>-<arm>.json for a code arm. Its arms are
 #                  view,code,code_only unless --arms names others among view,
 #                  code and code_only. A run whose answer fails its task's
-#                  check leaves that cassette as it was. Anthropic's go to
+#                  check leaves that cassette as it was and keeps its
+#                  exchanges beside it as <cassette>.failed, never committed. Anthropic's go to
 #                  bench/test/cassettes/anthropic
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
