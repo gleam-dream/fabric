@@ -1,7 +1,9 @@
 # Fabric's benchmark (ADR 0039): long tool tasks with answer checks, run
 # with the full transcript, application compaction and the model-managed
 # view. The gate runs the scripted runs and replays one recorded live view
-# run per task; `dev/bench-live` makes live runs. Unpublished.
+# run per task; `dev/bench-live` makes live runs. The refund desk (ADR
+# 0046) generates its workspaces; the copies under data/refunds, written by
+# `gleam run -m fabric_bench/refunds/regenerate`, must match. Unpublished.
 name = "fabric_bench"
 version = "0.0.0"
 target = "erlang"
