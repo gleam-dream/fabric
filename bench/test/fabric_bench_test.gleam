@@ -1,4 +1,5 @@
 import fabric/model
+import fabric/run
 import fabric_bench/arm.{type Arm, Code, CodeOnly, Compact, Full, View}
 import fabric_bench/price
 import fabric_bench/provider
@@ -11,6 +12,7 @@ import gleam/erlang/process
 import gleam/list
 import gleam/option.{None}
 import gleam/string
+import gleam/time/duration
 import gleeunit
 import http_gun
 import http_gun/config as http_config
@@ -115,6 +117,57 @@ pub fn cached_input_costs_its_own_rate_test() {
   |> fn(cost) {
     assert cost == "2.7900"
   }
+}
+
+pub fn haiku_prices_a_long_prompt_at_its_own_tier_test() {
+  let assert Ok(haiku) = price.of("claude-haiku-5-5")
+  let at = fn(input, cache_read, cache_write, output) {
+    price.cost(haiku, input:, cache_read:, cache_write:, output:)
+    |> price.dollars
+  }
+  // 100k tokens of prompt is the short tier: 0.10 in, 0.50 out a million.
+  assert at(100_000, 0, 0, 10_000) == "0.0150"
+  // One more token prices the whole request at five times that.
+  assert at(100_001, 0, 0, 10_000) == "0.0750"
+  // Cache reads cost 0.1 times input and five-minute writes 1.25 times,
+  // at either tier; the prompt counts them.
+  assert at(100_000, 60_000, 40_000, 0) == "0.0056"
+  assert at(200_000, 120_000, 80_000, 0) == "0.0560"
+}
+
+/// A run is priced reply by reply, each at its own prompt's tier.
+pub fn a_run_is_priced_per_reply_test() {
+  let assert Ok(haiku) = price.of("claude-haiku-5-5")
+  let reply = fn(input) {
+    run.ReplyRecord(
+      turn: 1,
+      usage: option.Some(model.Usage(
+        input_tokens: input,
+        output_tokens: 0,
+        thought_tokens: None,
+        cache_read_tokens: None,
+        cache_write_tokens: None,
+      )),
+      duration: duration.seconds(1),
+    )
+  }
+  let assert option.Some(cost) =
+    price.run_cost(haiku, run.EveryReply([reply(90_000), reply(110_000)]))
+  // 90k at 0.10 and 110k at 0.50, not 200k at either.
+  assert price.dollars(cost) == "0.0640"
+  assert price.run_cost(haiku, run.RepliesMissing([reply(1)])) == None
+  let assert Ok(neon) = price.of("gemini-4-neon")
+  // A model with one tier costs the same per reply as over the run.
+  let assert option.Some(split) =
+    price.run_cost(neon, run.EveryReply([reply(400_000), reply(600_000)]))
+  assert price.dollars(split)
+    == price.dollars(price.cost(
+      neon,
+      input: 1_000_000,
+      cache_read: 0,
+      cache_write: 0,
+      output: 0,
+    ))
 }
 
 pub fn dollars_have_four_decimals_test() {
