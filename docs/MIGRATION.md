@@ -159,7 +159,7 @@ fabric_postgres = { git = "https://github.com/gleam-dream/fabric.git", ref = "fa
 fabric_sandbox = { git = "https://github.com/gleam-dream/fabric.git", ref = "fabric_sandbox-v0.2.0", path = "integrations/fabric_sandbox" }
 ```
 
-Then run `gleam deps update fabric fabric_postgres fabric_sandbox`. Stored rows need no migration. Keep writing version 11 records until every node runs 0.10, as [the section above](#records-move-to-version-12-and-histories-to-version-3) describes.
+Name only the integrations the application uses, here and in the update command: `gleam deps update fabric fabric_postgres` for an application on PostgreSQL alone. Stored rows need no migration. Keep writing version 11 records until every node runs 0.10, as [the section above](#records-move-to-version-12-and-histories-to-version-3) describes.
 
 ## Migrating from 0.8 to 0.9
 

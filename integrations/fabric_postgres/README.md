@@ -122,8 +122,9 @@ policy failure and the tool still never runs. Version 11 records the stubs and
 condensations of a view carried into a new run, a run's source run, reads called
 from a tool body and cached token counts; with an older writer such a start is
 refused before anything is stored, and a body's read gets `tool.Unavailable`.
-Version 12 records the status line each request of an agent with a view ended
-with; with an older writer the line is sent unrecorded. Graph
+Version 12 records the status line that ended a request of an agent with a
+view, once a reply answers that request; a request that fails or times out
+records none. With an older writer the line is sent unrecorded. Graph
 readers accept 5–15 and write 15. Deploy compatible readers before enabling a
 newer writer or capability.
 
