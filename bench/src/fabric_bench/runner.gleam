@@ -168,17 +168,9 @@ pub fn run(
     cache_write_tokens: cache_write,
     output_tokens: snapshot.usage.output_tokens,
     unreported_replies: snapshot.usage.unreported_replies,
-    cost: case snapshot.usage.unreported_replies {
-      0 -> price.of(settings.model_name) |> option.from_result
-      _ -> None
-    }
-      |> option.map(price.cost(
-        _,
-        input: snapshot.usage.input_tokens,
-        cache_read:,
-        cache_write:,
-        output: snapshot.usage.output_tokens,
-      )),
+    cost: price.of(settings.model_name)
+      |> option.from_result
+      |> option.then(price.run_cost(_, snapshot.replies)),
     max_view: largest(sizes, 0),
     transcript: arm.estimate(snapshot.transcript),
     view_calls: list.fold(snapshot.transcript, 0, fn(total, message) {

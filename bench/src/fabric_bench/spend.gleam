@@ -77,18 +77,8 @@ pub fn capped(
         let result = model.call(inner, request)
         case result {
           Ok(reply) ->
-            case usage(reply) {
-              Some(usage) ->
-                process.send(
-                  spend.subject,
-                  Add(price.cost(
-                    at,
-                    input: usage.input_tokens,
-                    cache_read: option.unwrap(usage.cache_read_tokens, 0),
-                    cache_write: option.unwrap(usage.cache_write_tokens, 0),
-                    output: usage.output_tokens,
-                  )),
-                )
+            case price.reply_cost(at, usage(reply)) {
+              Some(cost) -> process.send(spend.subject, Add(cost))
               None -> process.send(spend.subject, Add(spend.cap))
             }
           Error(_) -> Nil
