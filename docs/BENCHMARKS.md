@@ -351,36 +351,39 @@ Prices are the bench's table: $2/M input, $10/M output, $0.10/M cache read
 and $2.50/M five-minute cache write. Raw data:
 [`bench/results/2026-12-10-claude-sonnet-5-5-recording.jsonl`](../bench/results/2026-12-10-claude-sonnet-5-5-recording.jsonl).
 
-Anthropic refused the third request of the view arm's ledger run with HTTP
-400 (`invalid_request_error`), the first request after the model's first
-view edits. llm_wire leaves the provider's message out of the error, and
-the bench then deleted the run's exchanges, so the refused request was not
-kept; a failed recording now keeps them as `<cassette>.failed`. Recording
-stopped there. Every other run passed its check, and its cassette replays in
-the gate.
+The view arm's ledger run was recorded again later that day, on llm_wire
+0.5.1. Its first recording was refused at the third request with HTTP 400:
+the model had elided a page its thinking had read, and Anthropic binds a
+thinking block to the content before it. llm_wire 0.5.1 sends such a turn
+without its thinking. Every run passed its check, and its cassette replays
+in the gate.
 
-| Arm       | Task   | Success | Turns |  Input | Cache write | Cache read | Output |    Cost | Uncached | Input cost ratio |
-| --------- | ------ | ------- | ----: | -----: | ----------: | ---------: | -----: | ------: | -------: | ---------------: |
-| view      | lookup | yes     |     2 |  2,886 |       1,488 |      1,214 |     85 | $0.0051 |  $0.0066 |             0.73 |
-| view      | ledger | refused |     3 | 10,980 |       9,586 |      1,162 |    300 | $0.0275 |  $0.0250 |             1.12 |
-| view      | sales  | yes     |     3 |  6,782 |       1,272 |      5,229 |    882 | $0.0131 |  $0.0224 |             0.31 |
-| code      | lookup | yes     |     2 |  4,148 |       2,118 |      1,842 |     86 | $0.0067 |  $0.0092 |             0.71 |
-| code      | ledger | yes     |     3 | 23,034 |      10,747 |     12,014 |    482 | $0.0334 |  $0.0509 |             0.62 |
-| code      | logs   | yes     |     2 |  4,819 |       2,749 |      1,806 |    424 | $0.0118 |  $0.0139 |             0.79 |
-| code      | sales  | yes     |     2 |  3,958 |         730 |      2,988 |    571 | $0.0083 |  $0.0136 |             0.33 |
-| code_only | lookup | yes     |     2 |  3,864 |       2,003 |      1,675 |     95 | $0.0065 |  $0.0087 |             0.72 |
-| code_only | ledger | yes     |     4 | 11,719 |       3,667 |      7,736 |    669 | $0.0173 |  $0.0301 |             0.45 |
-| code_only | logs   | yes     |     3 |  7,219 |       2,806 |      4,108 |    394 | $0.0120 |  $0.0184 |             0.56 |
-| code_only | sales  | yes     |     3 |  6,447 |       2,539 |      3,627 |    691 | $0.0142 |  $0.0198 |             0.56 |
+| Arm       | Task   | Success | Turns |   Input | Cache write | Cache read | Output |    Cost | Uncached | Input cost ratio |
+| --------- | ------ | ------- | ----: | ------: | ----------: | ---------: | -----: | ------: | -------: | ---------------: |
+| view      | lookup | yes     |     2 |   2,886 |       1,488 |      1,214 |     85 | $0.0051 |  $0.0066 |             0.73 |
+| view      | ledger | yes     |    13 | 147,852 |     123,640 |     23,530 |  2,880 | $0.3416 |  $0.3245 |             1.06 |
+| view      | sales  | yes     |     3 |   6,782 |       1,272 |      5,229 |    882 | $0.0131 |  $0.0224 |             0.31 |
+| code      | lookup | yes     |     2 |   4,148 |       2,118 |      1,842 |     86 | $0.0067 |  $0.0092 |             0.71 |
+| code      | ledger | yes     |     3 |  23,034 |      10,747 |     12,014 |    482 | $0.0334 |  $0.0509 |             0.62 |
+| code      | logs   | yes     |     2 |   4,819 |       2,749 |      1,806 |    424 | $0.0118 |  $0.0139 |             0.79 |
+| code      | sales  | yes     |     2 |   3,958 |         730 |      2,988 |    571 | $0.0083 |  $0.0136 |             0.33 |
+| code_only | lookup | yes     |     2 |   3,864 |       2,003 |      1,675 |     95 | $0.0065 |  $0.0087 |             0.72 |
+| code_only | ledger | yes     |     4 |  11,719 |       3,667 |      7,736 |    669 | $0.0173 |  $0.0301 |             0.45 |
+| code_only | logs   | yes     |     3 |   7,219 |       2,806 |      4,108 |    394 | $0.0120 |  $0.0184 |             0.56 |
+| code_only | sales  | yes     |     3 |   6,447 |       2,539 |      3,627 |    691 | $0.0142 |  $0.0198 |             0.56 |
 
 Input counts every input token, cached ones included. Uncached is the same
 run's tokens with all input at $2/M. The input cost ratio is the run's input
 cost against that uncached input cost. Over each arm, input cost came to
-0.80 of uncached in the view arm, 0.62 in code and 0.54 in code_only. The
-design estimated 0.91, 0.45 and 0.62. These runs are short, two to four
+1.02 of uncached in the view arm, 0.62 in code and 0.54 in code_only. The
+design estimated 0.91, 0.45 and 0.62. On Anthropic a view edit rewrites the
+cache: an elided or condensed message changes the prefix from that point,
+so the next request writes everything after it again at 1.25x. That is why
+cache writes dominate the view arm's ledger run, where 22 view calls over
+13 turns wrote 123,640 tokens and read 23,530. These runs are short, two to four
 turns, so the 1.25x write of the first request weighs more than in a long
-run, and one round says little about any one figure. The whole recording
-cost $0.156, against $0.219 with all input uncached.
+run, and one round says little about any one figure. The recorded runs
+cost $0.470, against $0.518 with all input uncached.
 
 ### Limits
 
