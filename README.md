@@ -7,7 +7,7 @@
 > - The view's size estimate counts the provider replay data a reply carries, such as thought signatures, so a view fills its window sooner.
 > - Records move to version 12. A 0.9 node cannot read one: keep writing version 11 (`store.with_record_version(store, 11)`) until every node runs 0.10.
 > - Fabric 0.10.0 depends on `llm_wire >= 0.5.1 and < 0.6.0` and `http_gun >= 0.4.0 and < 0.5.0`. llm_wire 0.5.1 leaves out an Anthropic thinking block whose earlier content a view edit changed, which Anthropic would refuse.
-> - The PostgreSQL adapter (`fabric_postgres-v0.8.0`) and the [sandbox](https://github.com/gleam-dream/fabric/blob/main/integrations/fabric_sandbox/README.md) (`fabric_sandbox-v0.1.1`) still require `fabric >= 0.9.0 and < 0.10.0`. An application that uses either stays on Fabric 0.9 until their own releases follow.
+> - The PostgreSQL adapter for Fabric 0.10 is `fabric_postgres-v0.9.0`, and the [sandbox](https://github.com/gleam-dream/fabric/blob/main/integrations/fabric_sandbox/README.md) for it is `fabric_sandbox-v0.2.0`: both require `fabric >= 0.10.0 and < 0.11.0` and change no API and no table. `fabric_postgres-v0.8.0` and `fabric_sandbox-v0.1.1` remain the releases for Fabric 0.9.
 > - Depend on `fabric >= 0.10.0 and < 0.11.0`.
 
 [![CI](https://github.com/gleam-dream/fabric/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/gleam-dream/fabric/actions/workflows/ci.yml)
@@ -53,12 +53,12 @@ The examples below are for Fabric 0.10. The
 lists every change from 0.9, from 0.8, from 0.7, from 0.6 and from 0.5. In
 Fabric 0.5 the function `agent.build` is named `agent.build_with`.
 The optional [PostgreSQL adapter](https://github.com/gleam-dream/fabric/blob/main/integrations/fabric_postgres/README.md)
-installs from a Git subdirectory; its release `fabric_postgres-v0.8.0`
-requires fabric `>= 0.9.0 and < 0.10.0`, so an application that uses it stays
-on Fabric 0.9 until the adapter's next release. The optional
+installs from a Git subdirectory; its release `fabric_postgres-v0.9.0`
+requires fabric `>= 0.10.0 and < 0.11.0`, and `fabric_postgres-v0.8.0` remains
+the adapter for Fabric 0.9. The optional
 [sandbox](https://github.com/gleam-dream/fabric/blob/main/integrations/fabric_sandbox/README.md)
-installs the same way from its release `fabric_sandbox-v0.1.1`, which also
-requires Fabric 0.9.
+installs the same way from its release `fabric_sandbox-v0.2.0`, which also
+requires Fabric 0.10.
 
 ## Start with an agent
 
