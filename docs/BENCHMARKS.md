@@ -168,7 +168,7 @@ Anthropic cassettes go to `bench/test/cassettes/anthropic/`.
 `--gap-ms` paces model calls for a provider's request rate. Recording writes
 `bench/test/cassettes/<task>.json` for the view arm and
 `<task>-<arm>.json` for a code arm, and replaces a cassette only when the run's answer passes the task's
-check; a failed run leaves the cassette as it was. HTTP Gun's redaction drops
+check; a failed run leaves the cassette as it was and keeps its exchanges beside it as `<cassette>.failed`, which git ignores, so a request the provider refused can be read. HTTP Gun's redaction drops
 credential headers and query parameters such as `key`, and replaces request
 fields with credential-like names; the bench's requests carry none (the `lua`
 tool's input is `source`, not `code`), so a replay compares every request
@@ -339,6 +339,48 @@ implicit caching, which the benchmark does not control; another provider, or
 explicit caching, would change the compact and full arms most. The rows
 predate the `unreported_replies` column, so they do not say whether every
 reply reported usage; a reply without usage would make its run's cost low.
+
+### Anthropic, with prompt caching
+
+On 10 December 2026, `dev/bench-live --provider anthropic --record` recorded
+the view, code and code_only arms on `claude-sonnet-5-5`, one run per task
+and arm, cheapest expected first, under a $3 spend cap, with Fabric's
+default five-minute prompt cache: the first requests to reach Anthropic
+with Fabric's cache marks. The view arm's logs run was left out for cost.
+Prices are the bench's table: $2/M input, $10/M output, $0.10/M cache read
+and $2.50/M five-minute cache write. Raw data:
+[`bench/results/2026-12-10-claude-sonnet-5-5-recording.jsonl`](../bench/results/2026-12-10-claude-sonnet-5-5-recording.jsonl).
+
+Anthropic refused the third request of the view arm's ledger run with HTTP
+400 (`invalid_request_error`), the first request after the model's first
+view edits. llm_wire leaves the provider's message out of the error, and
+the bench then deleted the run's exchanges, so the refused request was not
+kept; a failed recording now keeps them as `<cassette>.failed`. Recording
+stopped there. Every other run passed its check, and its cassette replays in
+the gate.
+
+| Arm       | Task   | Success | Turns |  Input | Cache write | Cache read | Output |    Cost | Uncached | Input cost ratio |
+| --------- | ------ | ------- | ----: | -----: | ----------: | ---------: | -----: | ------: | -------: | ---------------: |
+| view      | lookup | yes     |     2 |  2,886 |       1,488 |      1,214 |     85 | $0.0051 |  $0.0066 |             0.73 |
+| view      | ledger | refused |     3 | 10,980 |       9,586 |      1,162 |    300 | $0.0275 |  $0.0250 |             1.12 |
+| view      | sales  | yes     |     3 |  6,782 |       1,272 |      5,229 |    882 | $0.0131 |  $0.0224 |             0.31 |
+| code      | lookup | yes     |     2 |  4,148 |       2,118 |      1,842 |     86 | $0.0067 |  $0.0092 |             0.71 |
+| code      | ledger | yes     |     3 | 23,034 |      10,747 |     12,014 |    482 | $0.0334 |  $0.0509 |             0.62 |
+| code      | logs   | yes     |     2 |  4,819 |       2,749 |      1,806 |    424 | $0.0118 |  $0.0139 |             0.79 |
+| code      | sales  | yes     |     2 |  3,958 |         730 |      2,988 |    571 | $0.0083 |  $0.0136 |             0.33 |
+| code_only | lookup | yes     |     2 |  3,864 |       2,003 |      1,675 |     95 | $0.0065 |  $0.0087 |             0.72 |
+| code_only | ledger | yes     |     4 | 11,719 |       3,667 |      7,736 |    669 | $0.0173 |  $0.0301 |             0.45 |
+| code_only | logs   | yes     |     3 |  7,219 |       2,806 |      4,108 |    394 | $0.0120 |  $0.0184 |             0.56 |
+| code_only | sales  | yes     |     3 |  6,447 |       2,539 |      3,627 |    691 | $0.0142 |  $0.0198 |             0.56 |
+
+Input counts every input token, cached ones included. Uncached is the same
+run's tokens with all input at $2/M. The input cost ratio is the run's input
+cost against that uncached input cost. Over each arm, input cost came to
+0.80 of uncached in the view arm, 0.62 in code and 0.54 in code_only. The
+design estimated 0.91, 0.45 and 0.62. These runs are short, two to four
+turns, so the 1.25x write of the first request weighs more than in a long
+run, and one round says little about any one figure. The whole recording
+cost $0.156, against $0.219 with all input uncached.
 
 ### Limits
 
