@@ -28,8 +28,8 @@ compares Fabric's arms with a general coding agent given the same work.
   and amount are in the answer key and rejects any other; the model sees a
   rejection and may try again.
 - A grader scores a run from its write log against the answer key: refunds
-  applied correctly, wrong refunds applied (only under $100 can one pass the
-  reviewer), refunds missed, rejected requests (the reviewer's load) and
+  applied correctly, wrong refunds applied (only one of $100 or less can pass
+  the reviewer), refunds missed, rejected requests (the reviewer's load) and
   accounts flagged right and wrong. A run succeeds when it applied every
   expected refund, applied no wrong one and flagged exactly the expected
   accounts.
