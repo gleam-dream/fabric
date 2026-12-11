@@ -647,7 +647,12 @@ pub fn with_status_line(
 /// so a mark pays off when the next request comes within `ttl`. Choose
 /// `model.OneHour` for an agent whose turns are further apart, such as one
 /// that waits on people, and `None` for one whose requests are rarely
-/// repeated.
+/// repeated. Pass `None` too for an agent on Anthropic whose model edits
+/// its view often: an edit changes the request from the edited message
+/// onward, so the next request writes the cache again instead of reading
+/// it. In Fabric's benchmark on Anthropic (docs/BENCHMARKS.md), the view
+/// arm's input cost came to 1.03 times its uncached price, against 0.50
+/// and 0.56 in the code arms.
 pub fn with_prompt_cache(
   spec: Spec(context, answer),
   ttl: Option(model.CacheTtl),

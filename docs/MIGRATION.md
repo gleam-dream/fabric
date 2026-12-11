@@ -2,10 +2,162 @@
 
 This guide has one part for each breaking release, newest first. An application that skips a release works through the older part first, then the newer one.
 
+- [From 0.9 to 0.10](#migrating-from-09-to-010)
 - [From 0.8 to 0.9](#migrating-from-08-to-09)
 - [From 0.7 to 0.8](#migrating-from-07-to-08)
 - [From 0.6 to 0.7](#migrating-from-06-to-07)
 - [From 0.5 to 0.6](#migrating-from-05-to-06)
+
+## Migrating from 0.9 to 0.10
+
+Fabric 0.10.0 is a breaking release. Change the dependency to `fabric >= 0.10.0 and < 0.11.0` in `gleam.toml`, then work through the sections below. The PostgreSQL adapter and the sandbox still require Fabric 0.9, as [the last section](#the-integrations-stay-on-fabric-09) describes.
+
+| Change                                                                                                          | Who must act                                                                                               |
+| --------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| [Prompt caching is on by default](#prompt-caching-is-on-by-default)                                             | Agents on Anthropic, above all those whose model edits a view often                                        |
+| [`model.Request` has a `cache_breakpoints` field](#modelrequest-has-a-cache_breakpoints-field)                  | Code that constructs a `model.Request` with every field, such as a test that calls a model                 |
+| [`model.Message` has a `StatusLine` variant](#modelmessage-has-a-statusline-variant)                            | Code that matches `model.Message` exhaustively, and code that reads the transcript of an agent with a view |
+| [The view's size counts replay data](#the-views-size-counts-replay-data)                                        | Agents with a view whose window was tuned on 0.9, above all on Gemini                                      |
+| [Fabric moves to llm_wire 0.5](#fabric-moves-to-llm_wire-05)                                                    | Applications that depend on llm_wire themselves, and custom llm_wire adapters                              |
+| [Records move to version 12 and histories to version 3](#records-move-to-version-12-and-histories-to-version-3) | Applications that deploy node by node or keep `history.codec` output that older nodes read                 |
+| [The integrations stay on Fabric 0.9](#the-integrations-stay-on-fabric-09)                                      | Applications that use `fabric_postgres` or `fabric_sandbox`                                                |
+
+New in 0.10.0 and not breaking: `agent.with_prompt_cache`, with `model.CacheBreakpoint` and `model.CacheTtl` ([ADR 0043](https://github.com/gleam-dream/fabric/blob/main/docs/adr/0043-mark-where-the-cached-prefix-ends.md)). Fabric 0.10.0 depends on llm_wire 0.5.1, as [its section](#fabric-moves-to-llm_wire-05) describes, and on the same ranges of http_gun, json_blueprint and sinal as Fabric 0.9.0.
+
+### Prompt caching is on by default
+
+**What changed.** Every request an agent sends marks where its stable prefixes end (`model.Request` `cache_breakpoints`): after the tools and the system prompt; for an agent with a view, at the end of the exchange that holds the view's newest condensation; and at the end of the latest exchange, unless the view elided or condensed it. `fabric/llm` passes the marks to llm_wire, which sends them to Anthropic as `cache_control` and leaves them out on OpenAI and Google, whose requests are unchanged. A prefix stays cached for five minutes. In 0.9 no request carried a mark, so Anthropic cached nothing of an agent's requests.
+
+On Anthropic a cache write costs 1.25 times uncached input for five minutes, and a read a tenth of it, so a mark pays off only when the next request repeats the prefix within that time. An edit to a view changes the request from the edited message onward, so the next request writes the cache again instead of reading it. In the [benchmark](https://github.com/gleam-dream/fabric/blob/main/docs/BENCHMARKS.md#anthropic-with-prompt-caching), the view arm's input cost on Anthropic came to 1.03 times its uncached price, against 0.50 and 0.56 in the code arms.
+
+**Who is affected.** Agents on Anthropic: their input is now billed as cache reads and writes, and `run.TokenUsage` reports them. The token count of the input is unchanged, so budgets are unaffected. Agents on OpenAI and Google are unaffected.
+
+**What to do.** Nothing for most agents. Pass `None` for an agent whose model edits its view often, and `Some(model.OneHour)` for one whose turns are further apart than five minutes, such as one that waits on people:
+
+```gleam
+// Before: 0.9 sent no cache marks
+agent.new("auditor", model, tools, policy)
+|> agent.with_view(48_000)
+
+// After: send none for a view-heavy agent on Anthropic
+agent.new("auditor", model, tools, policy)
+|> agent.with_view(48_000)
+|> agent.with_prompt_cache(None)
+```
+
+### `model.Request` has a `cache_breakpoints` field
+
+**What changed.** `model.Request` gains `cache_breakpoints: List(model.CacheBreakpoint)`. Each `model.CacheBreakpoint(after:, ttl:)` says the request is stable up to `after` of its `messages`, after the tools and the system prompt, for `ttl` (`model.FiveMinutes` or `model.OneHour`). The marks ascend and never repeat a position. A model may use them or ignore them.
+
+**Who is affected.** Code that constructs a `model.Request` with every field, by label or by position, such as a test that calls `model.call`, and code that matches it by position: it no longer compiles. A model wrapper that updates a request with `..` compiles unchanged and passes the marks on.
+
+**What to do.** Add the field; an empty list asks for no caching:
+
+```gleam
+// Before
+model.Request(run:, turn:, correlation:, system:, messages:, tools: [], answer: None)
+
+// After
+model.Request(
+  run:,
+  turn:,
+  correlation:,
+  system:,
+  messages:,
+  tools: [],
+  answer: None,
+  cache_breakpoints: [],
+)
+```
+
+A custom `model.Model` for a provider that caches by mark can send the marks; any other can ignore the field.
+
+### `model.Message` has a `StatusLine` variant
+
+**What changed.** The status line that ends each request of an agent with a view is now a message of its own, `model.StatusLine(text)`, sent as a user message. The reply that answers the request records the line as sent, right before its assistant message, and later requests repeat it with its exchange, so the prefix before it stays the same and stays cached. Condensing the exchange drops the line; eliding its results keeps it. A run's transcript (`run.Snapshot` `transcript`) holds the lines. `fabric.generated_messages`, the final view and `fabric.handover_history` leave them out, and `input.new` and `input.continuation` drop any line in the history they are given: another run's standing would mislead the model ([ADR 0044](https://github.com/gleam-dream/fabric/blob/main/docs/adr/0044-record-the-status-line-as-sent.md)).
+
+**Who is affected.** Code that matches `model.Message` exhaustively, such as a custom `model.Model` that converts messages for a provider, or a tool that renders a transcript: it no longer compiles. Code that reads the transcript of an agent with a view, and expects only the model's messages and the tool results there.
+
+**What to do.** Add an arm, or a catch-all. A converter sends the line as `fabric/llm` does, as a user message:
+
+```gleam
+// Before
+case message {
+  model.UserMessage(text) -> user(text)
+  // the other variants
+}
+
+// After
+case message {
+  model.UserMessage(text) | model.StatusLine(text) -> user(text)
+  // the other variants
+}
+```
+
+Skip `model.StatusLine` where a transcript should show only the conversation.
+
+### The view's size counts replay data
+
+**What changed.** The size estimate of an agent's view counts the provider replay data each assistant turn carries, such as Gemini's thought signatures and Anthropic's thinking signatures, at about 0.4 tokens a byte; text is still a quarter of a token a byte. The provider bills that data as input on every request, and 0.9 left it out ([ADR 0045](https://github.com/gleam-dream/fabric/blob/main/docs/adr/0045-count-replay-data-in-the-views-size.md)). The view's size also counts the status lines of earlier replies, which the view now keeps.
+
+**Who is affected.** Agents with a view whose replies carry replay data, above all on Gemini: the view reads larger than in 0.9, so Fabric elides the oldest results sooner, handles of new exchanges show larger sizes, and the status line reports a fuller window. A run recovered across the upgrade can show different sizes on exchanges sized before, which breaks its cached prefix once. A view without replay data is sized as before, its status lines aside.
+
+**What to do.** Nothing, unless a window was tuned to hold a task on 0.9. Raise such a window by the replay data the task's replies carry; the benchmark's view arm moved to about 48k tokens:
+
+```gleam
+// Before
+|> agent.with_view(40_000)
+
+// After
+|> agent.with_view(48_000)
+```
+
+### Fabric moves to llm_wire 0.5
+
+**What changed.** Fabric 0.10 requires `llm_wire >= 0.5.1 and < 0.6.0`. llm_wire 0.5.0 adds prompt-cache breakpoints, and `provider.Request` gains `cache_breakpoints`. llm_wire 0.5.1 leaves out an Anthropic thinking block whose earlier content changed, as after a view edit: Anthropic refuses such a block with 400 "Invalid `signature` in `thinking` block". Fabric requires 0.5.1 for that fix. See llm_wire's [changelog](https://github.com/gleam-dream/llm_wire/blob/main/CHANGELOG.md) and [migration guide](https://github.com/gleam-dream/llm_wire/blob/main/docs/MIGRATION.md).
+
+**Who is affected.** Applications that name llm_wire in their own `gleam.toml`, and custom llm_wire adapters that build a `provider.Request` with every field.
+
+**What to do.** Raise the requirement and update:
+
+```toml
+# Before
+llm_wire = ">= 0.4.0 and < 0.5.0"
+
+# After
+llm_wire = ">= 0.5.1 and < 0.6.0"
+```
+
+Then run `gleam deps update llm_wire`. Add `cache_breakpoints: []` to each `provider.Request` an adapter builds with every field.
+
+### Records move to version 12 and histories to version 3
+
+**What changed.** Fabric 0.10 writes run records as version 12 by default, and reads versions 1 through 12. Version 12 records the status line each request of an agent with a view ended with; with an earlier writer the line is sent unrecorded, as in 0.9, so the next request does not repeat it and its cached prefix ends before it. `history.codec` writes `fabric.history.v3` for a history that holds a status line, and the lowest format that holds any other history, `fabric.history.v1` or `fabric.history.v2`; it reads all three, and refuses a `v1` or `v2` envelope that holds a status line.
+
+**Who is affected.** Applications that deploy node by node or may roll back: a 0.9 node cannot read a version 12 record, or a version 3 history.
+
+**What to do.** Keep writing version 11 until every node that reads the store runs 0.10, then move to 12:
+
+```gleam
+// While any 0.9 node still reads the store
+let assert Ok(store) = store.with_record_version(store, 11)
+```
+
+Store a version 3 history only where 0.10 nodes read it. Stored records and histories need no migration.
+
+### The integrations stay on Fabric 0.9
+
+**What changed.** Nothing yet: `fabric_postgres-v0.8.0` and `fabric_sandbox-v0.1.1` require `fabric >= 0.9.0 and < 0.10.0`, so neither resolves with Fabric 0.10. Their own releases follow.
+
+**Who is affected.** Applications that use `fabric_postgres` or `fabric_sandbox`.
+
+**What to do.** Stay on Fabric 0.9 until the integration you use has a release that requires 0.10, then move both together:
+
+```toml
+# Until then
+fabric = ">= 0.9.0 and < 0.10.0"
+fabric_postgres = { git = "https://github.com/gleam-dream/fabric.git", ref = "fabric_postgres-v0.8.0", path = "integrations/fabric_postgres" }
+```
 
 ## Migrating from 0.8 to 0.9
 
