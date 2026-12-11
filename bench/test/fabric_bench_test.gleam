@@ -335,6 +335,12 @@ fn drain(subject: process.Subject(a), taken: List(a)) -> List(a) {
 
 // --- the spend cap -------------------------------------------------------------------
 
+pub fn the_spend_cap_reads_whole_and_fractional_dollars_test() {
+  assert spend.dollars("3") == Ok(3.0)
+  assert spend.dollars("0.25") == Ok(0.25)
+  assert spend.dollars("three") == Error(Nil)
+}
+
 pub fn the_spend_cap_refuses_calls_once_reached_test() {
   let assert Ok(neon) = price.of("gemini-4-neon")
   let assert Ok(task) = task.named("lookup")

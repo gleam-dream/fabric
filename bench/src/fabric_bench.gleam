@@ -32,7 +32,6 @@ import fabric_bench/runner
 import fabric_bench/scripted
 import fabric_bench/spend
 import fabric_bench/task
-import gleam/float
 import gleam/int
 import gleam/io
 import gleam/json
@@ -182,8 +181,10 @@ fn capped(source: Source, cap: Result(String, Nil)) -> Result(Source, String) {
     Scripted, Ok(_) -> Error("BENCH_SPEND_CAP_USD needs a live provider")
     Live(model: name, ..), Ok(text) -> {
       use cap <- result.try(
-        float.parse(text)
-        |> result.replace_error("BENCH_SPEND_CAP_USD is not a number like 1.5"),
+        spend.dollars(text)
+        |> result.replace_error(
+          "BENCH_SPEND_CAP_USD is not a number like 3 or 1.5",
+        ),
       )
       use at <- result.try(
         price.of(name)

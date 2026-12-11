@@ -287,19 +287,28 @@ Each row gives the successes, then the mean over the three rounds of input
 tokens (with the range for the long tasks), the input read from Gemini's
 cache (with its share of the input), turns and cost per run in US dollars.
 
-| Task | Arm | Task | Success | Turns | Input | Cache write | Cache read | Output | Cost | Uncached | Input cost ratio |
-| --- | --- | --- | --: | --: | --: | --: | --: | --: | --: | --: |
-| view | lookup | yes | 2 | 2,886 | 1,488 | 1,214 | 85 | $0.0051 | $0.0066 | 0.73 |
-| view | ledger | yes | 13 | 147,852 | 123,640 | 23,530 | 2,880 | $0.3416 | $0.3245 | 1.06 |
-| view | sales | yes | 3 | 6,710 | 2,731 | 3,698 | 804 | $0.0158 | $0.0215 | 0.58 |
-| code | lookup | yes | 2 | 4,148 | 2,118 | 1,842 | 86 | $0.0067 | $0.0092 | 0.71 |
-| code | ledger | yes | 4 | 34,163 | 11,153 | 22,698 | 759 | $0.0384 | $0.0759 | 0.45 |
-| code | logs | yes | 2 | 4,971 | 2,901 | 1,806 | 471 | $0.0127 | $0.0147 | 0.80 |
-| code | sales | yes | 2 | 3,958 | 730 | 2,988 | 571 | $0.0083 | $0.0136 | 0.33 |
-| code_only | lookup | yes | 2 | 3,864 | 2,003 | 1,675 | 95 | $0.0065 | $0.0087 | 0.72 |
-| code_only | ledger | yes | 4 | 11,722 | 3,647 | 7,759 | 622 | $0.0167 | $0.0297 | 0.45 |
-| code_only | logs | yes | 3 | 7,203 | 2,791 | 4,107 | 379 | $0.0118 | $0.0182 | 0.56 |
-| code_only | sales | yes | 2 | 3,930 | 2,196 | 1,494 | 473 | $0.0108 | $0.0126 | 0.78 |
+| Task   | Arm         | Success      | Input tokens     | Cached      | Turns |   Cost |
+| ------ | ----------- | ------------ | ---------------- | ----------- | ----: | -----: |
+| lookup | `full`      | 3/3          | 652              | 0           |   2.0 | 0.0077 |
+| lookup | `compact`   | 3/3          | 635              | 0           |   2.0 | 0.0071 |
+| lookup | `view`      | 3/3          | 1,759            | 0           |   2.0 | 0.0112 |
+| lookup | `code`      | 3/3          | 2,832            | 0           |   2.0 | 0.0174 |
+| lookup | `code_only` | 3/3          | 2,439            | 0           |   2.0 | 0.0129 |
+| ledger | `full`      | 0/3 (window) | 146k (122k–159k) | 101k (69%)  |   7.3 | 0.2087 |
+| ledger | `compact`   | 3/3          | 264k (256k–273k) | 66k (25%)   |  12.7 | 0.7080 |
+| ledger | `view`      | 3/3          | 99k (96k–100k)   | 1.3k (1.4%) |   6.0 | 0.4030 |
+| ledger | `code`      | 3/3          | 14k (7.4k–21k)   | 3.6k (26%)  |   4.0 | 0.0838 |
+| ledger | `code_only` | 3/3          | 9.4k (7.5k–13k)  | 1.3k (14%)  |   3.3 | 0.0734 |
+| logs   | `full`      | 0/3 (window) | 230k (191k–259k) | 175k (76%)  |   8.7 | 0.3736 |
+| logs   | `compact`   | 3/3          | 386k (41k–599k)  | 103k (27%)  |  12.3 | 1.1063 |
+| logs   | `view`      | 3/3          | 140k (138k–143k) | 2.5k (1.8%) |   6.7 | 0.6814 |
+| logs   | `code`      | 3/3          | 3.6k (3.5k–3.8k) | 0           |   2.0 | 0.0283 |
+| logs   | `code_only` | 3/3          | 6.2k (5.7k–7.1k) | 329 (5.3%)  |   3.0 | 0.0371 |
+| sales  | `full`      | 3/3          | 2,782            | 0           |   2.7 | 0.0224 |
+| sales  | `compact`   | 3/3          | 2,710            | 0           |   2.7 | 0.0213 |
+| sales  | `view`      | 3/3          | 2,911            | 0           |   2.0 | 0.0224 |
+| sales  | `code`      | 3/3          | 2,754            | 0           |   2.0 | 0.0192 |
+| sales  | `code_only` | 3/3          | 4,360            | 0           |   2.7 | 0.0293 |
 
 Total cost over each arm's 12 runs: `full` $1.84 (its six failed runs
 included), `compact` $5.53, `view` $3.35, `code` $0.45, `code_only` $0.46.
@@ -358,18 +367,18 @@ in the gate.
 | view      | ledger | yes     |    13 | 147,852 |     123,640 |     23,530 |  2,880 | $0.3416 |  $0.3245 |             1.06 |
 | view      | sales  | yes     |     3 |   6,710 |       2,731 |      3,698 |    804 | $0.0158 |  $0.0215 |             0.58 |
 | code      | lookup | yes     |     2 |   4,148 |       2,118 |      1,842 |     86 | $0.0067 |  $0.0092 |             0.71 |
-| code      | ledger | yes     |     3 |  23,034 |      10,747 |     12,014 |    482 | $0.0334 |  $0.0509 |             0.62 |
-| code      | logs   | yes     |     2 |   4,819 |       2,749 |      1,806 |    424 | $0.0118 |  $0.0139 |             0.79 |
+| code      | ledger | yes     |     4 |  34,163 |      11,153 |     22,698 |    759 | $0.0384 |  $0.0759 |             0.45 |
+| code      | logs   | yes     |     2 |   4,971 |       2,901 |      1,806 |    471 | $0.0127 |  $0.0147 |             0.80 |
 | code      | sales  | yes     |     2 |   3,958 |         730 |      2,988 |    571 | $0.0083 |  $0.0136 |             0.33 |
 | code_only | lookup | yes     |     2 |   3,864 |       2,003 |      1,675 |     95 | $0.0065 |  $0.0087 |             0.72 |
-| code_only | ledger | yes     |     4 |  11,719 |       3,667 |      7,736 |    669 | $0.0173 |  $0.0301 |             0.45 |
-| code_only | logs   | yes     |     3 |   7,219 |       2,806 |      4,108 |    394 | $0.0120 |  $0.0184 |             0.56 |
-| code_only | sales  | yes     |     3 |   6,447 |       2,539 |      3,627 |    691 | $0.0142 |  $0.0198 |             0.56 |
+| code_only | ledger | yes     |     4 |  11,722 |       3,647 |      7,759 |    622 | $0.0167 |  $0.0297 |             0.45 |
+| code_only | logs   | yes     |     3 |   7,203 |       2,791 |      4,107 |    379 | $0.0118 |  $0.0182 |             0.56 |
+| code_only | sales  | yes     |     2 |   3,930 |       2,196 |      1,494 |    473 | $0.0108 |  $0.0126 |             0.78 |
 
 Input counts every input token, cached ones included. Uncached is the same
 run's tokens with all input at $2/M. The input cost ratio is the run's input
 cost against that uncached input cost. Over each arm, input cost came to
-1.03 of uncached in the view arm, 0.50 in code and 0.57 in code_only. The
+1.03 of uncached in the view arm, 0.50 in code and 0.56 in code_only. The
 design estimated 0.91, 0.45 and 0.62. On Anthropic a view edit rewrites the
 cache: an elided or condensed message changes the prefix from that point,
 so the next request writes everything after it again at 1.25x. That is why

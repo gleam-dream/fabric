@@ -6,8 +6,11 @@
 import fabric/model
 import fabric_bench/price
 import gleam/erlang/process.{type Subject}
+import gleam/float
+import gleam/int
 import gleam/option.{None, Some}
 import gleam/otp/actor
+import gleam/result
 
 pub opaque type Spend {
   Spend(subject: Subject(Message), cap: Float)
@@ -16,6 +19,15 @@ pub opaque type Spend {
 type Message {
   Add(Float)
   Total(reply: Subject(Float))
+}
+
+/// A cap in US dollars as written on the command line, with or without a
+/// fractional part: `3` and `0.25` both parse.
+pub fn dollars(text: String) -> Result(Float, Nil) {
+  case float.parse(text) {
+    Ok(cap) -> Ok(cap)
+    Error(Nil) -> int.parse(text) |> result.map(int.to_float)
+  }
 }
 
 /// A spend of nothing so far, capped at `cap` US dollars.
