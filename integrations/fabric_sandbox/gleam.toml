@@ -14,7 +14,7 @@ gleam_erlang = ">= 1.0.0 and < 2.0.0"
 gleam_otp = ">= 1.0.0 and < 2.0.0"
 gleam_crypto = ">= 1.6.0 and < 2.0.0"
 gleam_time = ">= 1.11.0 and < 2.0.0"
-fabric = ">= 0.9.0 and < 0.10.0"
+fabric = ">= 0.9.0 and < 0.11.0"
 json_blueprint = ">= 3.0.0 and < 4.0.0"
 # Luerl 1.5.1 leaves string.gmatch a stub; the package installs a Lua
 # polyfill (src/fabric_sandbox/lua.gleam). Raise this requirement and drop the

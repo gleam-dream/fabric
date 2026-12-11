@@ -1,16 +1,14 @@
 # Fabric
 
-> **Fabric 0.9.0 is a breaking release.** Read the [migration guide](https://github.com/gleam-dream/fabric/blob/main/docs/MIGRATION.md) before you upgrade from 0.8. The guide also covers the upgrades from 0.7, 0.6 and 0.5.
+> **Fabric 0.10.0 is a breaking release.** Read the [migration guide](https://github.com/gleam-dream/fabric/blob/main/docs/MIGRATION.md) before you upgrade from 0.9. The guide also covers the upgrades from 0.8, 0.7, 0.6 and 0.5.
 >
-> - New: an agent can manage its own context (`agent.with_view`): it elides, condenses and recalls earlier messages with view tools, and Fabric elides the oldest results when the window overflows.
-> - New: a tool body can call the run's reads (`tool.call_reads`), so code the model writes calls many reads in one turn while each stays recorded and decided by policy. `tool.callable_from` says who may call a tool: the model, code, or both.
-> - New: `model.Usage` and `run.TokenUsage` count cached input (`cache_read_tokens`, `cache_write_tokens`); `input_tokens` includes them.
-> - Records move to version 11. A 0.8 node cannot read one: keep writing version 10 (`store.with_record_version(store, 10)`) until every node runs 0.9.
-> - Fabric 0.9.0 depends on `llm_wire >= 0.4.0 and < 0.5.0` and `http_gun >= 0.4.0 and < 0.5.0`.
-> - The PostgreSQL adapter for Fabric 0.9 is `fabric_postgres-v0.8.0`: it requires `fabric >= 0.9.0 and < 0.10.0` and changes no adapter API and no table. `fabric_postgres-v0.7.0` remains the adapter for Fabric 0.8.
->   The optional [sandbox](https://github.com/gleam-dream/fabric/blob/main/integrations/fabric_sandbox/README.md)
->   gives an agent a workspace of files and a `lua` tool over it, and sub-agents a copy of their parent's files; its latest release is `fabric_sandbox-v0.1.1`, which also installs from a Git subdirectory.
-> - Depend on `fabric >= 0.9.0 and < 0.10.0`.
+> - Prompt caching is on by default: every request marks where its stable prefixes end (`model.Request` gains `cache_breakpoints`), and Anthropic caches up to each mark for five minutes. `agent.with_prompt_cache(spec, Some(model.OneHour))` keeps a prefix for an hour; `agent.with_prompt_cache(spec, None)` sends no marks. Pass `None` for an agent on Anthropic whose model edits its view often: each edit writes the cache again from the edited message onward. In the [benchmark](https://github.com/gleam-dream/fabric/blob/main/docs/BENCHMARKS.md#anthropic-with-prompt-caching), the view arm's input cost came to 1.03 times its uncached price, against 0.50 and 0.56 in the code arms.
+> - The status line of an agent with a view is recorded as sent: `model.Message` has a new variant, `model.StatusLine`, and `history.codec` writes `fabric.history.v3` for a history that holds one.
+> - The view's size estimate counts the provider replay data a reply carries, such as thought signatures, so a view fills its window sooner.
+> - Records move to version 12. A 0.9 node cannot read one: keep writing version 11 (`store.with_record_version(store, 11)`) until every node runs 0.10.
+> - Fabric 0.10.0 depends on `llm_wire >= 0.5.1 and < 0.6.0` and `http_gun >= 0.4.0 and < 0.5.0`. llm_wire 0.5.1 leaves out an Anthropic thinking block whose earlier content a view edit changed, which Anthropic would refuse.
+> - The PostgreSQL adapter (`fabric_postgres-v0.8.0`) and the [sandbox](https://github.com/gleam-dream/fabric/blob/main/integrations/fabric_sandbox/README.md) (`fabric_sandbox-v0.1.1`) still require `fabric >= 0.9.0 and < 0.10.0`. An application that uses either stays on Fabric 0.9 until their own releases follow.
+> - Depend on `fabric >= 0.10.0 and < 0.11.0`.
 
 [![CI](https://github.com/gleam-dream/fabric/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/gleam-dream/fabric/actions/workflows/ci.yml)
 [![fabric on Hex](https://img.shields.io/hexpm/v/fabric?label=Hex%3A%20fabric)](https://hex.pm/packages/fabric)
@@ -50,16 +48,17 @@ gleam add fabric
 ```
 
 Commit `gleam.toml` and `manifest.toml` to retain the resolved versions.
-The examples below are for Fabric 0.9. The
+The examples below are for Fabric 0.10. The
 [migration guide](https://github.com/gleam-dream/fabric/blob/main/docs/MIGRATION.md)
-lists every change from 0.7, from 0.6 and from 0.5. In Fabric 0.5 the function
-`agent.build` is named `agent.build_with`.
+lists every change from 0.9, from 0.8, from 0.7, from 0.6 and from 0.5. In
+Fabric 0.5 the function `agent.build` is named `agent.build_with`.
 The optional [PostgreSQL adapter](https://github.com/gleam-dream/fabric/blob/main/integrations/fabric_postgres/README.md)
 installs from a Git subdirectory; its release `fabric_postgres-v0.8.0`
-requires fabric `>= 0.9.0 and < 0.10.0`, and `fabric_postgres-v0.7.0` remains
-the adapter for Fabric 0.8. The optional
+requires fabric `>= 0.9.0 and < 0.10.0`, so an application that uses it stays
+on Fabric 0.9 until the adapter's next release. The optional
 [sandbox](https://github.com/gleam-dream/fabric/blob/main/integrations/fabric_sandbox/README.md)
-installs the same way from its release `fabric_sandbox-v0.1.1`.
+installs the same way from its release `fabric_sandbox-v0.1.1`, which also
+requires Fabric 0.9.
 
 ## Start with an agent
 
@@ -249,7 +248,7 @@ flowchart LR
 
 ## Prompt caching
 
-Every request an agent sends marks where its stable prefixes end (`model.Request` `cache_breakpoints`): after the tools and the system prompt, at the end of the exchange holding a model-managed view's newest condensation, and at the end of the latest exchange. Anthropic caches a prefix only up to such a mark and bills a later read of it at a fraction of the input price; OpenAI and Google cache by their own rules and receive the same request with or without the marks. A prefix stays cached for five minutes by default. `agent.with_prompt_cache(spec, Some(model.OneHour))` keeps it for an hour, for an agent whose turns are further apart, such as one waiting on people, and `agent.with_prompt_cache(spec, None)` sends no marks. A cache write costs more than uncached input, so a mark pays off only when the next request comes within that time; `run.TokenUsage` reports the cache reads and writes ([ADR 0043](https://github.com/gleam-dream/fabric/blob/main/docs/adr/0043-mark-where-the-cached-prefix-ends.md)).
+Every request an agent sends marks where its stable prefixes end (`model.Request` `cache_breakpoints`): after the tools and the system prompt, at the end of the exchange holding a model-managed view's newest condensation, and at the end of the latest exchange. Anthropic caches a prefix only up to such a mark and bills a later read of it at a fraction of the input price; OpenAI and Google cache by their own rules and receive the same request with or without the marks. A prefix stays cached for five minutes by default. `agent.with_prompt_cache(spec, Some(model.OneHour))` keeps it for an hour, for an agent whose turns are further apart, such as one waiting on people, and `agent.with_prompt_cache(spec, None)` sends no marks. A cache write costs more than uncached input, so a mark pays off only when the next request comes within that time and repeats the prefix up to the mark. Pass `None` for an agent on Anthropic whose model edits its view often: an edit changes the prefix from the edited message onward, so the next request writes the cache again rather than reading it. In the [benchmark](https://github.com/gleam-dream/fabric/blob/main/docs/BENCHMARKS.md#anthropic-with-prompt-caching), the view arm's input cost on Anthropic came to 1.03 times its uncached price, against 0.50 and 0.56 in the code arms; `run.TokenUsage` reports the cache reads and writes ([ADR 0043](https://github.com/gleam-dream/fabric/blob/main/docs/adr/0043-mark-where-the-cached-prefix-ends.md)).
 
 ## Tools that only read
 
