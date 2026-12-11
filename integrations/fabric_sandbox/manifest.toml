@@ -8,7 +8,7 @@
 
 packages = [
   { name = "cowlib", version = "2.21.0", build_tools = ["make", "rebar3"], requirements = [], otp_app = "cowlib", source = "hex", outer_checksum = "0960248773762A5319B3C17285028BC76F54F58EF0F9451367401BDF67B46274" },
-  { name = "fabric", version = "0.9.0", build_tools = ["gleam"], requirements = ["gleam_crypto", "gleam_erlang", "gleam_json", "gleam_otp", "gleam_stdlib", "gleam_time", "http_gun", "json_blueprint", "llm_wire", "sinal"], otp_app = "fabric", source = "hex", outer_checksum = "6D57BEE4B1EF4D1AD0D488FEF517C4FE12D44838693AA8E42A698159D1B707E0" },
+  { name = "fabric", version = "0.10.0", build_tools = ["gleam"], requirements = ["gleam_crypto", "gleam_erlang", "gleam_json", "gleam_otp", "gleam_stdlib", "gleam_time", "http_gun", "json_blueprint", "llm_wire", "sinal"], otp_app = "fabric", source = "hex", outer_checksum = "F4462D822E347E9ECA5CCED5843E3F45CDCBF65863FA783A4E3C4F88082949A8" },
   { name = "file_streams", version = "1.7.0", build_tools = ["gleam"], requirements = ["gleam_stdlib"], otp_app = "file_streams", source = "hex", outer_checksum = "62757932B5FAC14FC9D0EE69BC4694DC6EA9F0FE6E198F695711C4FCAC1F7A26" },
   { name = "filepath", version = "1.1.2", build_tools = ["gleam"], requirements = ["gleam_stdlib"], otp_app = "filepath", source = "hex", outer_checksum = "B06A9AF0BF10E51401D64B98E4B627F1D2E48C154967DA7AF4D0914780A6D40A" },
   { name = "gleam_crypto", version = "1.6.0", build_tools = ["gleam"], requirements = ["gleam_stdlib"], otp_app = "gleam_crypto", source = "hex", outer_checksum = "2DE9E4EF53CF6FEE049D4F765731F7178F7A11AEFAE00EEE63BF7536B354AD3F" },
@@ -22,7 +22,7 @@ packages = [
   { name = "gun", version = "2.6.0", build_tools = ["make", "rebar3"], requirements = ["cowlib"], otp_app = "gun", source = "hex", outer_checksum = "69BB957F4BD6C475B5714460FD65C26FC7EB85760AA64B74754DE36CE5CCED7D" },
   { name = "http_gun", version = "0.4.2", build_tools = ["gleam"], requirements = ["cowlib", "file_streams", "gleam_erlang", "gleam_http", "gleam_json", "gleam_otp", "gleam_stdlib", "gleam_time", "gun", "simplifile", "sinal", "youid"], otp_app = "http_gun", source = "hex", outer_checksum = "CCF855E2C228F65E72A3FC66499198CEA1EC590291D687871073C71B270E86E9" },
   { name = "json_blueprint", version = "3.0.1", build_tools = ["gleam"], requirements = ["gleam_crypto", "gleam_json", "gleam_stdlib"], otp_app = "json_blueprint", source = "hex", outer_checksum = "3256C2EB763C9B8E894559345E75559BE3687521830284F8103E2762DBC8745A" },
-  { name = "llm_wire", version = "0.4.0", build_tools = ["gleam"], requirements = ["gleam_erlang", "gleam_http", "gleam_json", "gleam_otp", "gleam_stdlib", "gleam_time", "http_gun", "json_blueprint", "sinal"], otp_app = "llm_wire", source = "hex", outer_checksum = "5A0DF5DD2181AD67F2C3C1DB3C333CC420D3D7AC7CF07619C885A300A48262AD" },
+  { name = "llm_wire", version = "0.5.1", build_tools = ["gleam"], requirements = ["gleam_erlang", "gleam_http", "gleam_json", "gleam_otp", "gleam_stdlib", "gleam_time", "http_gun", "json_blueprint", "sinal"], otp_app = "llm_wire", source = "hex", outer_checksum = "40002ADAB24DE7BB8418BA76AF8CFC592347F4E9B9FFDB956DF589EE9832FAB1" },
   { name = "luerl", version = "1.5.1", build_tools = ["rebar3"], requirements = [], otp_app = "luerl", source = "hex", outer_checksum = "ABF88D849BAA0D5DCA93B245A8688D4DE2EE3D588159BB2FAF51E15946509390" },
   { name = "simplifile", version = "2.7.0", build_tools = ["gleam"], requirements = ["filepath", "gleam_stdlib"], otp_app = "simplifile", source = "hex", outer_checksum = "A2727627B063E87351934C7F7F008F2D1FDB16F6DE0B8C79F9E46459CFC9C164" },
   { name = "sinal", version = "0.3.0", build_tools = ["gleam"], requirements = ["gleam_erlang", "gleam_otp", "gleam_stdlib", "telemetry"], otp_app = "sinal", source = "hex", outer_checksum = "321F6843CE3C164F861FA71EC8FEC11880F6A2CAAEDBFAEB2B729406F72D6FE2" },
@@ -32,7 +32,7 @@ packages = [
 ]
 
 [requirements]
-fabric = { version = ">= 0.9.0 and < 0.11.0" }
+fabric = { version = ">= 0.10.0 and < 0.11.0" }
 gleam_crypto = { version = ">= 1.6.0 and < 2.0.0" }
 gleam_erlang = { version = ">= 1.0.0 and < 2.0.0" }
 gleam_json = { version = ">= 3.0.0 and < 4.0.0" }

@@ -13,14 +13,14 @@ Add Fabric and Pog from Hex and the PostgreSQL adapter from its Git subdirectory
 
 ```toml
 [dependencies]
-fabric = ">= 0.9.0 and < 0.10.0"
+fabric = ">= 0.10.0 and < 0.11.0"
 pog = ">= 4.1.0 and < 4.2.0"
-fabric_postgres = { git = "https://github.com/gleam-dream/fabric.git", ref = "fabric_postgres-v0.8.0", path = "integrations/fabric_postgres" }
+fabric_postgres = { git = "https://github.com/gleam-dream/fabric.git", ref = "fabric_postgres-v0.9.0", path = "integrations/fabric_postgres" }
 ```
 
 Commit `gleam.toml` and `manifest.toml` to retain the resolved versions and Git commit.
 
-Release `fabric_postgres-v0.8.0` requires `fabric >= 0.9.0 and < 0.10.0`. It changes no adapter API and no table, so stored runs need no migration; Fabric 0.9 writes version 11 records, which a 0.8 node cannot read, so keep writing version 10 until every node runs 0.9 ([Record versions](#record-versions)). `fabric_postgres-v0.7.0` remains the adapter for Fabric 0.8, `fabric_postgres-v0.6.0` the adapter for Fabric 0.7, and `fabric_postgres-v0.5.0` the adapter for Fabric 0.6. Move Fabric and the adapter together as the [Fabric migration guide](https://github.com/gleam-dream/fabric/blob/main/docs/MIGRATION.md#the-postgresql-adapter-moves-with-fabric-09) describes.
+Release `fabric_postgres-v0.9.0` requires `fabric >= 0.10.0 and < 0.11.0`. It changes no adapter API and no table, so stored runs need no migration; Fabric 0.10 writes version 12 records, which a 0.9 node cannot read, so keep writing version 11 until every node runs 0.10 ([Record versions](#record-versions)). `fabric_postgres-v0.8.0` remains the adapter for Fabric 0.9, `fabric_postgres-v0.7.0` the adapter for Fabric 0.8, and `fabric_postgres-v0.6.0` the adapter for Fabric 0.7. Move Fabric and the adapter together as the [Fabric migration guide](https://github.com/gleam-dream/fabric/blob/main/docs/MIGRATION.md#the-integrations-move-with-fabric-010) describes.
 
 The package targets Erlang, requires Gleam 1.18 or later, and is tested against
 PostgreSQL 16. Its pog 4.1 and pgo 0.20 ranges match Grind's shared-pool requirements.
@@ -113,7 +113,7 @@ A live parent and an expired child retain independent leases.
 
 ## Record versions
 
-Agent readers accept versions 1–11; writers support 2–11 and default to 11.
+Agent readers accept versions 1–12; writers support 2–12 and default to 12.
 Imported initial history requires version 8; older writers refuse it before
 admission. Version 9 names delegations' child runs by derived ids; older writers
 keep numbered child ids, which every reader accepts. Version 10 records a
@@ -121,7 +121,10 @@ handover (`policy.HandOver`); with an older writer a handover fails the run as a
 policy failure and the tool still never runs. Version 11 records the stubs and
 condensations of a view carried into a new run, a run's source run, reads called
 from a tool body and cached token counts; with an older writer such a start is
-refused before anything is stored, and a body's read gets `tool.Unavailable`. Graph
+refused before anything is stored, and a body's read gets `tool.Unavailable`.
+Version 12 records the status line that ended a request of an agent with a
+view, once a reply answers that request; a request that fails or times out
+records none. With an older writer the line is sent unrecorded. Graph
 readers accept 5–15 and write 15. Deploy compatible readers before enabling a
 newer writer or capability.
 
