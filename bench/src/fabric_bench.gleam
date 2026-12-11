@@ -304,14 +304,21 @@ fn recorded(
             <> simplifile.describe_error(error)
           })
           |> result.replace(row)
+        // A failed run's exchanges are kept beside the cassette, which
+        // is unchanged, so the request a provider refused can be read.
         False -> {
-          let _ = simplifile.delete(fresh)
+          let failed = path <> ".failed"
+          let kept = case simplifile.rename(fresh, failed) {
+            Ok(Nil) -> "; its exchanges are in " <> failed
+            Error(_) -> ""
+          }
           io.println_error(
             "fabric_bench: "
             <> task.name
             <> " failed its check ("
             <> row.outcome
-            <> "); its cassette is unchanged",
+            <> "); its cassette is unchanged"
+            <> kept,
           )
           Ok(row)
         }
