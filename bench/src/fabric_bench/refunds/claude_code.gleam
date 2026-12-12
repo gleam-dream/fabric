@@ -86,6 +86,7 @@ fn row(arguments: List(String)) -> Result(json.Json, String) {
       version,
       model,
       workspace,
+      config,
       ..watched
     ] -> {
       use round <- result.try(
@@ -97,7 +98,7 @@ fn row(arguments: List(String)) -> Result(json.Json, String) {
       let log = simplifile.read(log_path) |> result.unwrap("")
       use score <- result.try(grade.grade(key, log))
       let output = simplifile.read(output_path) |> result.unwrap("")
-      let suspects = audit(output, workspace, watched)
+      let suspects = audit(output, [workspace, config], watched)
       Ok(to_json(
         task,
         round,
@@ -215,11 +216,13 @@ const always_watched = ["answer-key", "bench/data", "mcp.json"]
 
 const harmless = ["/dev/null", "/dev/stdin", "/dev/stdout", "/dev/stderr"]
 
-/// The tool inputs of `stream` that reach for something outside
-/// `workspace`, each as `tool: value`.
+/// The tool inputs of `stream` that reach for something outside the
+/// `allowed` directories (the workspace, and the session's config directory,
+/// where the CLI saves a tool output too long to show), each as
+/// `tool: value`.
 pub fn audit(
   stream: String,
-  workspace: String,
+  allowed: List(String),
   watched: List(String),
 ) -> List(String) {
   let call = {
@@ -261,7 +264,7 @@ pub fn audit(
     |> list.filter_map(fn(field) {
       case decode.run(field.1, decode.string) {
         Ok(value) ->
-          case reaches_out(value, workspace, watched) {
+          case reaches_out(value, allowed, watched) {
             True -> Ok(called.0 <> ": " <> string.slice(value, 0, 300))
             False -> Error(Nil)
           }
@@ -273,13 +276,13 @@ pub fn audit(
 
 fn reaches_out(
   value: String,
-  workspace: String,
+  allowed: List(String),
   watched: List(String),
 ) -> Bool {
   list.any(watched, string.contains(value, _))
   || list.any(tokens(temp_joined(value)), fn(token) {
     { string.starts_with(token, "/") && string.length(token) > 1 }
-    && !within(token, workspace)
+    && !list.any(allowed, within(token, _))
     && !list.contains(harmless, token)
     || string.starts_with(token, "~")
     || token == ".."

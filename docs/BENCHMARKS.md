@@ -224,7 +224,9 @@ fabric_bench/refunds/regenerate` writes both sizes again, and a test fails
 - **Keeping the key out of reach.** The server reads a copy of the key under
   a neutral name in a sibling of the workspace with a random name, which
   also holds the MCP config, the settings, the write log and the stream;
-  nothing in the workspace names it. Read, Glob and Grep stay in the working
+  nothing in the workspace names it. The CLI's config directory is a third
+  sibling with its own random name, because the CLI tells the session a path
+  in it when it saves a tool output too long to show. Read, Glob and Grep stay in the working
   directory (`--restricted`). Bash, allowed so the session can script as the
   code arms do, runs in the CLI's sandbox, set through `--settings`: no
   network, no unsandboxed escape, no reads of the run's directory but the
@@ -232,7 +234,7 @@ fabric_bench/refunds/regenerate` writes both sizes again, and a test fails
   where the sandbox cannot start. Every run keeps its
   `--output-format stream-json --verbose` stream, and the row's
   `leak_suspect` is `true` when a tool input names a path outside the
-  workspace, a parent or home directory, the key's directory, the sibling,
+  workspace, the config directory and the session's own `$TMPDIR`, a parent or home directory, the key's directory, the sibling,
   the repository, `answer-key`, `bench/data` or `mcp.json`; `leak_inputs`
   lists them. A suspect is a run to read, not a proven leak.
 - **Claude Code's row.** The runner's columns with the arm `claude_code`,

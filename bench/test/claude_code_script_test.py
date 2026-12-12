@@ -181,8 +181,14 @@ class BenchClaudeCodeTest(unittest.TestCase):
         # Nothing that names the key is in the workspace or under its name:
         # the server reads a copy in the random sibling.
         cwd = report["cwd"]
-        private = str(pathlib.Path(report["config_dir"]).parent)
+        private = str(pathlib.Path(args_value(report["args"], "--mcp-config")).parent)
         self.assertEqual(pathlib.Path(private).parent, pathlib.Path(cwd).parent)
+        # The CLI's config directory is a sibling of its own: a path the CLI
+        # names in it says nothing of where the key is.
+        config_dir = pathlib.Path(report["config_dir"])
+        self.assertEqual(config_dir.parent, pathlib.Path(cwd).parent)
+        self.assertNotEqual(str(config_dir), private)
+        self.assertFalse(str(config_dir).startswith(private + "/"))
         key_argument = report["server"]["args"][-3]
         self.assertEqual(key_argument, private + "/k.json")
         for path in [
