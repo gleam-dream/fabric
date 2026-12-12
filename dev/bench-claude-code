@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # One Claude Code run of the refund desk (bench/, ADR 0046). It runs
-# `claude -p` headless, which makes real provider requests and spends
-# credit; no gate runs it. Run inside `nix develop`.
+# `claude -p` headless, which makes real provider requests on your Claude
+# subscription; no gate runs it. Run inside `nix develop`.
 #
-# The key comes from the environment only: ANTHROPIC_API_KEY, the only
-# credential `claude --bare` reads. This script never reads a file for it
-# and never prints it; load your own first, for example:
+# The session signs in with your subscription through CLAUDE_CODE_OAUTH_TOKEN,
+# the token `claude setup-token` prints, from the environment only. The run's
+# config directory is empty, so your own login, settings, skills, memory and
+# plugins stay out of it. ANTHROPIC_API_KEY is removed from the session's
+# environment, so it never bills the API. This script never reads a file for
+# the token and never prints it; load your own first, for example:
 #
 #   set -a; . ~/.env; set +a
 #   dev/bench-claude-code --size small --spend-cap 10 --spent 1.84
@@ -19,8 +22,8 @@
 #     names;
 #   - runs `claude -p` in the copy with the refund desk's prompt, no user
 #     or project settings, memory, CLAUDE.md, hooks or other MCP servers,
-#     its own empty config directory, only Read, Bash and the two write
-#     tools (under --bare the CLI offers no Glob or Grep; Bash searches), and Bash in the CLI's sandbox: no network, and no
+#     its own empty config directory, only Read, Glob, Grep, Bash and the
+#     two write tools, and Bash in the CLI's sandbox: no network, and no
 #     reads of the run's directory outside the copy, of the repository or
 #     of the home directory;
 #   - keeps the session's stream-json output, grades the write log, audits
@@ -85,7 +88,7 @@ if [ -z "$budget" ]; then
   echo "bench-claude-code: spent $spent USD of the $spend_cap USD cap; no run starts" >&2
   exit 3
 fi
-[ -n "${ANTHROPIC_API_KEY:-}" ] || fail "ANTHROPIC_API_KEY is not set; load it into the environment first"
+[ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ] || fail "CLAUDE_CODE_OAUTH_TOKEN is not set; run claude setup-token and load the token into the environment first"
 command -v claude >/dev/null || fail "claude is not on PATH"
 command -v erl >/dev/null || fail "erl is not on PATH; run inside nix develop"
 version="$(claude --version)"
@@ -160,21 +163,21 @@ echo "bench-claude-code: $task round $round with $model ($version) in $run" >&2
 status=0
 (
   cd "$workspace"
-  CLAUDE_CONFIG_DIR="$private/config" \
+  env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN \
+    CLAUDE_CONFIG_DIR="$private/config" \
     DISABLE_AUTOUPDATER=1 \
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
     claude -p "$prompt" \
     --model "$model" \
     --output-format stream-json \
     --verbose \
-    --bare \
     --restricted \
     --setting-sources "" \
     --settings "$private/settings.json" \
     --mcp-config "$private/mcp.json" \
     --strict-mcp-config \
-    --tools "Read,Bash" \
-    --allowedTools "Read,Bash,mcp__refunds__issue_refund,mcp__refunds__flag_account" \
+    --tools "Read,Glob,Grep,Bash" \
+    --allowedTools "Read,Glob,Grep,Bash,mcp__refunds__issue_refund,mcp__refunds__flag_account" \
     --permission-mode dontAsk \
     --disable-slash-commands \
     --no-session-persistence \
