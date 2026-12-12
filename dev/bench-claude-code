@@ -150,7 +150,8 @@ stream="$private/stream.jsonl"
 python3 - "$private" "$erl_path" "$log" "$workspace" "$run" "$root" "${HOME:-}" "${ebin[@]}" <<'PY'
 import json, sys
 private, erl, log, workspace, run, root, home, *ebin = sys.argv[1:]
-args = ["-pa", *ebin, "-noinput", "-eval", "fabric_bench@refunds@mcp:main()",
+args = ["-pa", *ebin, "-noinput", "-eval",
+        "io:setopts([{encoding, unicode}]), fabric_bench@refunds@mcp:main()",
         "-extra", f"{private}/k.json", "10000", log]
 server = {"type": "stdio", "command": erl, "args": args}
 with open(f"{private}/mcp.json", "w") as file:
@@ -177,7 +178,7 @@ with open(f"{private}/settings.json", "w") as file:
     json.dump(settings, file, indent=2)
 PY
 prompt="$(cd "$root/bench" && erl -pa "${ebin[@]}" -noinput \
-  -eval 'fabric_bench@refunds@claude_code:prompt()')"
+  -eval 'io:setopts([{encoding, unicode}]), fabric_bench@refunds@claude_code:prompt()')"
 
 echo "bench-claude-code: $task round $round with $model ($version) in $run" >&2
 status=0
@@ -213,7 +214,7 @@ fi
 # Grade the log, read the final result event and audit every tool input
 # against the workspace and the paths that name the key.
 row="$(cd "$root/bench" && erl -pa "${ebin[@]}" -noinput \
-  -eval 'fabric_bench@refunds@claude_code:main()' \
+  -eval 'io:setopts([{encoding, unicode}]), fabric_bench@refunds@claude_code:main()' \
   -extra "$task" "$round" "$key" "$log" "$stream" "$version" "$model" \
   "$arm" "$window" "$workspace" "$config" "$root/bench/data/refunds/$size" "$private" "$root")"
 printf '%s\n' "$row" >>"$out"
