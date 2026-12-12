@@ -145,14 +145,19 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
   }
 }
 
-/// The receipt of `entry`, the `number`th write applied (from 1).
+/// The receipt of `entry`, the `number`th write applied (from 1). A refund
+/// over `workspace.approval_cents` says the reviewer approved it, so a model
+/// can tell the policy's approval step ran.
 pub fn receipt_text(entry: grade.Entry, number: Int) -> String {
   let id = string.pad_start(int.to_string(number), 4, "0")
   case entry {
     grade.RefundEntry(order:, amount_cents:, ..) ->
       "refund RX-"
       <> id
-      <> " issued: "
+      <> case amount_cents > workspace.approval_cents {
+        True -> " approved by the reviewer and issued: "
+        False -> " issued: "
+      }
       <> int.to_string(amount_cents)
       <> " cents to order "
       <> order

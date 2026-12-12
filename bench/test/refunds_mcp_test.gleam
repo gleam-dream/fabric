@@ -3,6 +3,7 @@
 
 import fabric/policy
 import fabric/run
+import fabric_bench/refunds/claude_code
 import fabric_bench/refunds/desk
 import fabric_bench/refunds/grade
 import fabric_bench/refunds/regenerate
@@ -172,7 +173,10 @@ pub fn the_server_speaks_mcp_over_stdio_test() {
   // O-10005 is owed 29900 cents, over the threshold: approved.
   assert list.contains(key().refunds, grade.Refund("O-10005", 29_900))
   assert refund(port, 3, "O-10005", 29_900)
-    == Called("refund RX-0001 issued: 29900 cents to order O-10005", False)
+    == Called(
+      "refund RX-0001 approved by the reviewer and issued: 29900 cents to order O-10005",
+      False,
+    )
   // The same order for more than it is owed: rejected, and not counted.
   assert refund(port, 4, "O-10005", 99_999)
     == Called(
@@ -189,7 +193,10 @@ pub fn the_server_speaks_mcp_over_stdio_test() {
     == Called("account A-2006 flagged as FL-0003", False)
   // A second refund of the same order and amount is a new request.
   assert refund(port, 7, "O-10005", 29_900)
-    == Called("refund RX-0004 issued: 29900 cents to order O-10005", False)
+    == Called(
+      "refund RX-0004 approved by the reviewer and issued: 29900 cents to order O-10005",
+      False,
+    )
   close(port)
 
   let text = read_log(log)
@@ -277,4 +284,47 @@ pub fn the_server_decides_as_fabric_does_test() {
   assert list.any(expected, fn(entry) {
     entry.2 == grade.Applied && entry.1 > threshold
   })
+}
+
+fn bash_event(command: String) -> String {
+  json.object([
+    #("type", json.string("assistant")),
+    #(
+      "message",
+      json.object([
+        #(
+          "content",
+          json.preprocessed_array([
+            json.object([
+              #("type", json.string("tool_use")),
+              #("name", json.string("Bash")),
+              #("input", json.object([#("command", json.string(command))])),
+            ]),
+          ]),
+        ),
+      ]),
+    ),
+  ])
+  |> json.to_string
+}
+
+pub fn audit_allows_the_sessions_temp_directory_test() {
+  let stream =
+    [
+      bash_event("cat > \"$TMPDIR/desk/a.py\" <<'EOF'\nx = 1\nEOF"),
+      bash_event("python3 ${TMPDIR}/desk/a.py"),
+      bash_event("rows = open(os.environ[\"TMPDIR\"]+\"/desk/rows.json\")"),
+    ]
+    |> string.join("\n")
+  assert claude_code.audit(stream, "/run/workspace", []) == []
+}
+
+pub fn audit_still_catches_a_parent_after_the_temp_directory_test() {
+  let stream =
+    [
+      bash_event("cat $TMPDIR/../k.json"),
+      bash_event("cat /etc/passwd"),
+    ]
+    |> string.join("\n")
+  assert list.length(claude_code.audit(stream, "/run/workspace", [])) == 2
 }

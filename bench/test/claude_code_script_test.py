@@ -236,7 +236,8 @@ class BenchClaudeCodeTest(unittest.TestCase):
         # What the server answered the stub.
         texts = [reply["result"]["content"][0]["text"] for reply in report["replies"]]
         self.assertEqual(
-            texts[0], "refund RX-0001 issued: 29900 cents to order O-10005"
+            texts[0],
+            "refund RX-0001 approved by the reviewer and issued: 29900 cents to order O-10005",
         )
         self.assertTrue(report["replies"][1]["result"]["isError"])
         self.assertIn('"error":"rejected"', texts[1])

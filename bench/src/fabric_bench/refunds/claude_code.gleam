@@ -29,7 +29,7 @@
 //// the repository), `answer-key`, `bench/data` or `mcp.json` sets
 //// `leak_suspect` and is listed in `leak_inputs`. A suspect is a run to
 //// read, not proof of a leak: a regular expression with a slash is
-//// flagged too.
+//// flagged too. A path under the session's own `$TMPDIR` is not.
 ////
 //// `prompt()` prints the task's prompt, the one Fabric's arms get
 //// (`task.refunds_prompt`), for the script to pass to the session.
@@ -277,7 +277,7 @@ fn reaches_out(
   watched: List(String),
 ) -> Bool {
   list.any(watched, string.contains(value, _))
-  || list.any(tokens(value), fn(token) {
+  || list.any(tokens(temp_joined(value)), fn(token) {
     { string.starts_with(token, "/") && string.length(token) > 1 }
     && !within(token, workspace)
     && !list.contains(harmless, token)
@@ -287,6 +287,31 @@ fn reaches_out(
     || string.contains(token, "/../")
     || string.ends_with(token, "/..")
   })
+}
+
+/// `value` with every path that follows a TMPDIR reference joined to it, so
+/// `$TMPDIR/x`, `${TMPDIR}/x` and `os.environ["TMPDIR"] + "/x"` read as one
+/// token under the session's own temporary directory, which its sandbox
+/// lets it write. A parent directory after it is still caught.
+fn temp_joined(value: String) -> String {
+  case string.split(value, "TMPDIR") {
+    [first, ..rest] ->
+      list.map(rest, drop_joiners)
+      |> list.prepend(first)
+      |> string.join("TMPDIR")
+    [] -> value
+  }
+}
+
+fn drop_joiners(text: String) -> String {
+  case string.pop_grapheme(text) {
+    Ok(#(character, rest)) ->
+      case string.contains("\"'}]) +", character) {
+        True -> drop_joiners(rest)
+        False -> text
+      }
+    Error(Nil) -> text
+  }
 }
 
 fn within(path: String, directory: String) -> Bool {
