@@ -202,6 +202,27 @@ fabric_bench/refunds/regenerate` writes both sizes again, and a test fails
   expected refund once, applied no other and flagged exactly the expected
   accounts, however the run ended.
 
+- **Claude Code.** `dev/bench-claude-code` runs the same task as a headless
+  `claude -p` session in a copy of the workspace without the answer key, in
+  a fresh directory outside any repository. The session reads with Read,
+  Glob, Grep and Bash and writes through `fabric_bench/refunds/mcp`, a stdio
+  MCP server built on Relay with the same two tools, descriptions, approval
+  rule and oracle reviewer; its results read as the desk's (a receipt, or
+  the rejection Fabric shows, as a tool error) and it appends every request
+  to the same write log. A gate test drives the server over stdio and
+  checks that it decides as the Fabric policy does on the same requests.
+  The session runs with no user or project settings, memory, CLAUDE.md,
+  hooks or other MCP servers (`--bare`, `--restricted`,
+  `--setting-sources ""`, `--strict-mcp-config` and an empty
+  `CLAUDE_CONFIG_DIR`), in `dontAsk` mode with only those tools allowed, at
+  most 80 turns and the spend left under the cap as `--max-budget-usd`. Its
+  row has the runner's columns with the arm `claude_code`: turns, tokens,
+  cache reads and writes, `cost_usd` (`total_cost_usd`), `model_ms`
+  (`duration_api_ms`) and `wall_ms` (`duration_ms`) come from the CLI's
+  JSON result, tokens summed over its `modelUsage`; the window and view
+  columns are `null`; `cli_version` records `claude --version`. Bash is
+  allowed so the session can script, as the code arms do; it is not
+  confined to the copy.
 - **Recovery.** A gate test stops the runner at each of the small desk's
   twelve writes in turn, once with the write reaching the ledger and once
   with it lost on the way. Recovery makes the running write an uncertain
@@ -216,9 +237,10 @@ fabric_bench/refunds/regenerate` writes both sizes again, and a test fails
 ### Run
 
 Live runs spend provider tokens. Keys come from the environment only
-(`GEMINI_API_KEY`, `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`); the script reads
-no file for them, so load your own first. Each run writes a new dated file
-under `bench/results/`.
+(`GEMINI_API_KEY`, `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`); the scripts read
+no file for them, so load your own first. Each `dev/bench-live` run writes a
+new dated file under `bench/results/`; `dev/bench-claude-code` appends its row
+to a dated file there.
 
 ```sh
 set -a; . ~/.env; set +a
@@ -231,6 +253,9 @@ nix develop -c dev/bench-live --record --gap-ms 4000
 nix develop -c dev/bench-live --record --arms code_only --gap-ms 4000
 # the refund desk at both sizes (no cassettes are recorded for it yet)
 nix develop -c dev/bench-live --tasks refunds,refunds_large --provider anthropic --model claude-haiku-5-5
+# a Claude Code session on the refund desk: refuses to start once --spent
+# reaches --spend-cap, so the cap can count the Fabric runs' spend too
+nix develop -c dev/bench-claude-code --size small --spend-cap 10 --spent 0
 # record on Anthropic, with a cap on what the runs may spend in US dollars
 nix develop -c dev/bench-live --provider anthropic --record --spend-cap 3 --gap-ms 1000
 ```
