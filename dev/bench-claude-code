@@ -22,8 +22,9 @@
 #     names;
 #   - runs `claude -p` in the copy with the refund desk's prompt, no user
 #     or project settings, memory, CLAUDE.md, hooks or other MCP servers,
-#     its own empty config directory, only Read, Glob, Grep, Bash and the
-#     two write tools, and Bash in the CLI's sandbox: no network, and no
+#     its own empty config directory, only Read and Glob (and Bash with
+#     --reads code) and the two write tools, no Grep, since Fabric's arms
+#     have no search tool, and Bash in the CLI's sandbox: no network, and no
 #     reads of the run's directory outside the copy, of the repository or
 #     of the home directory;
 #   - keeps the session's stream-json output, grades the write log, audits
@@ -41,6 +42,12 @@
 #   --round N            (1)
 #   --model ID           (claude-haiku-5-5)
 #   --max-turns N        (80, the Fabric agent's turn limit)
+#   --reads code|files   (code) code: Read, Glob and Bash, so the session can
+#                        run programs over the files, arm claude_code; files:
+#                        Read and Glob only, the counterparts of Fabric's
+#                        read_file and list_files, arm claude_code_files
+#   --window TOKENS      (100000) the CLI's --autocompact window, its least;
+#                        give Fabric's arms the same --window
 #   --out FILE     results, JSON Lines, appended
 #                  (bench/results/<date>-claude-code-<model>.jsonl)
 set -euo pipefail
@@ -49,6 +56,8 @@ size=small
 round=1
 model=claude-haiku-5-5
 max_turns=80
+reads=code
+window=100000
 spend_cap=
 spent=0
 out=
@@ -60,6 +69,8 @@ while [ $# -gt 0 ]; do
   --round) round="$2" && shift 2 ;;
   --model) model="$2" && shift 2 ;;
   --max-turns) max_turns="$2" && shift 2 ;;
+  --reads) reads="$2" && shift 2 ;;
+  --window) window="$2" && shift 2 ;;
   --out) out="$2" && shift 2 ;;
   *)
     echo "bench-claude-code: unknown option $1" >&2
@@ -71,6 +82,11 @@ fail() {
   echo "bench-claude-code: $1" >&2
   exit 2
 }
+case "$reads" in
+code) arm=claude_code tools="Read,Glob,Bash" ;;
+files) arm=claude_code_files tools="Read,Glob" ;;
+*) fail "--reads is code or files" ;;
+esac
 case "$size" in
 small) task=refunds ;;
 large) task=refunds_large ;;
@@ -180,8 +196,9 @@ status=0
     --settings "$private/settings.json" \
     --mcp-config "$private/mcp.json" \
     --strict-mcp-config \
-    --tools "Read,Glob,Grep,Bash" \
-    --allowedTools "Read,Glob,Grep,Bash,mcp__refunds__issue_refund,mcp__refunds__flag_account" \
+    --tools "$tools" \
+    --allowedTools "$tools,mcp__refunds__issue_refund,mcp__refunds__flag_account" \
+    --autocompact "$window" \
     --permission-mode dontAsk \
     --disable-slash-commands \
     --no-session-persistence \
@@ -198,7 +215,7 @@ fi
 row="$(cd "$root/bench" && erl -pa "${ebin[@]}" -noinput \
   -eval 'fabric_bench@refunds@claude_code:main()' \
   -extra "$task" "$round" "$key" "$log" "$stream" "$version" "$model" \
-  "$workspace" "$config" "$root/bench/data/refunds/$size" "$private" "$root")"
+  "$arm" "$window" "$workspace" "$config" "$root/bench/data/refunds/$size" "$private" "$root")"
 printf '%s\n' "$row" >>"$out"
 printf '%s\n' "$row"
 python3 - "$row" "$spent" "$spend_cap" <<'PY'

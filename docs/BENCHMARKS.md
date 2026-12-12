@@ -204,8 +204,13 @@ fabric_bench/refunds/regenerate` writes both sizes again, and a test fails
 
 - **Claude Code.** `dev/bench-claude-code` runs the same task as a headless
   `claude -p` session in a copy of the workspace without the answer key, in
-  a fresh directory outside any repository. The session reads with Read,
-  Glob, Grep and Bash and writes through `fabric_bench/refunds/mcp`, a stdio
+  a fresh directory outside any repository. The session reads with Read
+  and Glob, the counterparts of `read_file` and `list_files`, and with
+  `--reads code` (arm `claude_code`) also Bash, where it can run programs as
+  the code arms do; `--reads files` (arm `claude_code_files`) has no Bash, to
+  set beside the arms without code. No Grep: Fabric's arms have no search
+  tool. `--window` sets the CLI's `--autocompact` window (100000, its least)
+  to match Fabric's `--window`. It writes through `fabric_bench/refunds/mcp`, a stdio
   MCP server built on Relay with the same two tools, descriptions, approval
   rule and oracle reviewer; its results read as the desk's (a receipt, or
   the rejection Fabric shows, as a tool error) and it appends every request
@@ -226,7 +231,7 @@ fabric_bench/refunds/regenerate` writes both sizes again, and a test fails
   also holds the MCP config, the settings, the write log and the stream;
   nothing in the workspace names it. The CLI's config directory is a third
   sibling with its own random name, because the CLI tells the session a path
-  in it when it saves a tool output too long to show. Read, Glob and Grep stay in the working
+  in it when it saves a tool output too long to show. Read and Glob stay in the working
   directory (`--restricted`). Bash, allowed so the session can script as the
   code arms do, runs in the CLI's sandbox, set through `--settings`: no
   network, no unsandboxed escape, no reads of the run's directory but the
