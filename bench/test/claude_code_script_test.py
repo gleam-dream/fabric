@@ -102,7 +102,7 @@ STUB = textwrap.dedent(
         "duration_ms": 61000,
         "duration_api_ms": 52000,
         "num_turns": 14,
-        "result": "Issued 1 refund and flagged 1 account.",
+        "result": "Issued 1 refund and flagged 1 account (orders 21\u201330).",
         "session_id": "stub",
         "total_cost_usd": 0.0421,
         "usage": {"input_tokens": 1, "cache_read_input_tokens": 2,
@@ -138,6 +138,9 @@ class BenchClaudeCodeTest(unittest.TestCase):
             os.environ,
             PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
             STUB_REPORT=str(self.report),
+            # No UTF-8 locale, as in a background run: output stays UTF-8.
+            LANG="C",
+            LC_ALL="C",
             TMPDIR=str(base),
             # Placeholders: the stub sends nothing anywhere. The API key must
             # not reach the session.
@@ -295,7 +298,7 @@ class BenchClaudeCodeTest(unittest.TestCase):
                 "cost_usd": 0.0421,
                 "model_ms": 52000,
                 "wall_ms": 61000,
-                "answer": "Issued 1 refund and flagged 1 account.",
+                "answer": "Issued 1 refund and flagged 1 account (orders 21\u201330).",
                 "refunds_correct": 1,
                 "refunds_wrong": 0,
                 "rejected": 1,
