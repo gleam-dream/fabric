@@ -25,6 +25,9 @@ records the decision to retain these captures, and
   view and the view with code that calls the reads; see
   [its section](#model-managed-view-comparison) and the latest results,
   [the five arms with cost](#five-arms-with-cost).
+- **Refund desk** (`bench/`): a desk that issues refunds and flags accounts
+  from a workspace of files, in Fabric's arms and in a Claude Code session;
+  see [Fabric against Claude Code](#refund-desk-fabric-against-claude-code).
 
 ## Method
 
@@ -515,6 +518,107 @@ view-heavy recording. All runs but that one are short, two to four
 turns, so the 1.25x write of the first request weighs more than in a long
 run, and one round says little about any one figure. The recorded runs
 cost $0.474, against $0.535 with all input uncached.
+
+### Refund desk: Fabric against Claude Code
+
+On 12 December 2026 the refund desk ([its method](#refund-desk-method)) ran
+on `claude-haiku-5-5` in Fabric's arms and in a headless Claude Code 2.1.304
+session, three rounds per task, arm and session, to separate two effects:
+running code over the evidence, and the harness around the model. Both
+sides read the same workspace through tools that match: Fabric's
+`list_files` and `read_file`, Claude Code's Glob and Read, with no search
+tool on either side. A code arm also runs programs: Fabric's Lua in the
+sandbox, which may call only those two reads, and Claude Code's Bash, where
+the model wrote Python with the whole Unix toolset. Both write through the
+same desk, receipts, approval rule and oracle reviewer, under the same
+prompt, the same 80-turn limit and a 100k-token window: `--window 100000`
+for Fabric, `--autocompact 100000` (the CLI's least) for Claude Code.
+
+Fabric ran on the API key. Claude Code ran on a Claude subscription: the
+API refused promotional credit for Claude Code's requests, and its
+`cost_usd` is the CLI's figure for the same tokens at API prices, not a
+charge. Fabric's costs are the bench's table: $0.10/M input, $0.50/M output,
+cache reads at 0.1x and five-minute cache writes at 1.25x, all five times
+higher in a request over 100k tokens.
+
+Commands:
+
+```sh
+dev/bench-live --provider anthropic --model claude-haiku-5-5 --tasks refunds,refunds_large --arms view,compact,code_only --window 100000 --spend-cap 2
+dev/bench-claude-code --size small --reads files --window 100000 --spend-cap 10   # and --reads code, and --size large
+dev/bench-live --provider anthropic --model claude-haiku-5-5 --tasks refunds_large --arms code_only --window 100000 --rounds 3 --raise-limits --spend-cap 0.5
+```
+
+Raw data:
+[`2026-12-12-claude-haiku-5-5-refunds-fair.jsonl`](../bench/results/2026-12-12-claude-haiku-5-5-refunds-fair.jsonl)
+with its rounds
+[two](../bench/results/2026-12-12-claude-haiku-5-5-refunds-fair-r2.jsonl) and
+[three](../bench/results/2026-12-12-claude-haiku-5-5-refunds-fair-r3.jsonl),
+[`2026-12-12-claude-code-claude-haiku-5-5-fair.jsonl`](../bench/results/2026-12-12-claude-code-claude-haiku-5-5-fair.jsonl)
+and
+[`2026-12-12-claude-haiku-5-5-refunds-raised-code-only.jsonl`](../bench/results/2026-12-12-claude-haiku-5-5-refunds-raised-code-only.jsonl).
+
+Large desk, about 251k tokens of evidence, 100 refunds and 20 flags due.
+Success counts runs with every refund and flag right; figures are means
+with the range of the three rounds.
+
+| Side        | Code | Arm                        | Success | Refunds right |         Turns |           Cost (range) | Seconds |
+| ----------- | ---- | -------------------------- | ------- | ------------- | ------------: | ---------------------: | ------: |
+| Fabric      | no   | `compact`                  | 0/3     | 0, 0, 0       |             3 |                $0.0030 |      13 |
+| Fabric      | no   | `view`                     | 0/3     | 31, 1, 0      |     33 (8–80) | $0.070 ($0.009–$0.190) |      92 |
+| Claude Code | no   | `claude_code_files`        | 0/3     | 0, 0, 0       |    55 (43–66) | $0.088 ($0.084–$0.091) |     198 |
+| Fabric      | yes  | `code_only`                | 1/3     | 100, 26, 0    |    15 (10–24) | $0.013 ($0.007–$0.021) |      65 |
+| Fabric      | yes  | `code_only`, raised limits | 3/3     | 100 each      |    14 (11–17) | $0.016 ($0.014–$0.018) |      67 |
+| Claude Code | yes  | `claude_code`              | 3/3     | 100 each      | 134 (132–136) | $0.036 ($0.034–$0.037) |     110 |
+
+Small desk, about 26k tokens, 10 refunds and 2 flags due: every one of the
+15 runs was right. Mean cost: Fabric `code_only` $0.0058 in 8 turns,
+`view` $0.0114 and `compact` $0.0118 in 4, Claude Code with Bash $0.0154 in
+24, without Bash $0.0336 in 39.
+
+No run issued a wrong refund, a duplicate or a wrong flag, and the
+reviewer rejected nothing.
+
+- **Code decides whether the large desk is done.** No run without code
+  finished it on either side; with code both sides finished it. In
+  Claude Code's code runs the model read through about a dozen Bash calls,
+  most of them Python over every page, and spent the rest of its turns on
+  the 120 writes.
+- **Without code, the runs fail differently.** Fabric's `compact` saw that
+  the evidence would not fit and stopped at turn 3. `view` paged until it
+  stopped on its own or reached the turn limit; its first round issued 31
+  refunds and every flag. Claude Code's CLI ended two runs itself
+  ("Autocompact is thrashing": the context refilled within three turns of
+  each compaction), and its model stopped the third.
+- **With code, Fabric used fewer turns and spent less.** At the raised
+  limits Fabric's code arm took 14 turns to Claude Code's 134, cost $0.016
+  to $0.036 and took 67 seconds to 110, with the weaker toolbox: Lua that
+  may call two reads, against Python and the Unix tools. Most of the turn
+  gap is the writes: Haiku sent many write calls in one Fabric reply and
+  about one per turn in Claude Code.
+- **llm_wire's default limits cut Fabric's code arm short.** Two of three
+  runs at the defaults ended with "Limit active_blocks exceeded: 65 > 64":
+  the model batched 65 tool calls into one reply. `--raise-limits` sets 256
+  blocks and an 8 MiB request; the three runs with it all finished. An
+  application that expects large batches of calls has to raise this limit.
+- **The full transcript does not fit this desk.** At a 1M window and raised
+  limits, `full` failed all three rounds when a reply reached the 16,384
+  output tokens the bench allows, at $0.47 a run: requests past 100k tokens
+  pay the higher tier. At llm_wire's defaults it stopped at the 1 MiB
+  request limit instead.
+  [`2026-12-12-claude-haiku-5-5-refunds-raised-full.jsonl`](../bench/results/2026-12-12-claude-haiku-5-5-refunds-raised-full.jsonl).
+
+Earlier that day a pilot round at a 96k window and a validation round ran
+before two fixes: a refund over 100.00 now says the reviewer approved it,
+after every model that finished warned that the approval step seemed
+skipped, and Claude Code's config directory moved away from the key's
+directory, whose name a long tool output's saved path had shown. Their pass
+and fail pattern matched the rounds above; their data is in the other
+`2026-12-12-*` files, and the first row of
+[`2026-12-12-claude-code-claude-haiku-5-5.jsonl`](../bench/results/2026-12-12-claude-code-claude-haiku-5-5.jsonl)
+is the run the API refused for credit. The leak audit flagged several
+Claude Code runs; each was read, and none named the key or its directory:
+the flags came from slashes in the programs the model wrote.
 
 ### Limits
 
