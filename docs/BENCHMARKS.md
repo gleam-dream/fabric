@@ -215,14 +215,27 @@ fabric_bench/refunds/regenerate` writes both sizes again, and a test fails
   hooks or other MCP servers (`--bare`, `--restricted`,
   `--setting-sources ""`, `--strict-mcp-config` and an empty
   `CLAUDE_CONFIG_DIR`), in `dontAsk` mode with only those tools allowed, at
-  most 80 turns and the spend left under the cap as `--max-budget-usd`. Its
-  row has the runner's columns with the arm `claude_code`: turns, tokens,
-  cache reads and writes, `cost_usd` (`total_cost_usd`), `model_ms`
-  (`duration_api_ms`) and `wall_ms` (`duration_ms`) come from the CLI's
-  JSON result, tokens summed over its `modelUsage`; the window and view
-  columns are `null`; `cli_version` records `claude --version`. Bash is
-  allowed so the session can script, as the code arms do; it is not
-  confined to the copy.
+  most 80 turns and the spend left under the cap as `--max-budget-usd`.
+- **Keeping the key out of reach.** The server reads a copy of the key under
+  a neutral name in a sibling of the workspace with a random name, which
+  also holds the MCP config, the settings, the write log and the stream;
+  nothing in the workspace names it. Read, Glob and Grep stay in the working
+  directory (`--restricted`). Bash, allowed so the session can script as the
+  code arms do, runs in the CLI's sandbox, set through `--settings`: no
+  network, no unsandboxed escape, no reads of the run's directory but the
+  workspace, of the repository or of the home directory, and no Bash at all
+  where the sandbox cannot start. Every run keeps its
+  `--output-format stream-json --verbose` stream, and the row's
+  `leak_suspect` is `true` when a tool input names a path outside the
+  workspace, a parent or home directory, the key's directory, the sibling,
+  the repository, `answer-key`, `bench/data` or `mcp.json`; `leak_inputs`
+  lists them. A suspect is a run to read, not a proven leak.
+- **Claude Code's row.** The runner's columns with the arm `claude_code`,
+  from the stream's final `result` event: `turns` (`num_turns`), tokens,
+  cache reads and writes summed over `modelUsage`, `cost_usd`
+  (`total_cost_usd`), `model_ms` (`duration_api_ms`) and `wall_ms`
+  (`duration_ms`). The window and view columns are `null`; `cli_version`,
+  `leak_suspect` and `leak_inputs` are added.
 - **Recovery.** A gate test stops the runner at each of the small desk's
   twelve writes in turn, once with the write reaching the ledger and once
   with it lost on the way. Recovery makes the running write an uncertain

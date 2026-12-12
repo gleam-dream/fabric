@@ -5,7 +5,8 @@
 //// ```sh
 //// erl -pa build/dev/erlang/*/ebin -noinput \
 ////   -eval 'fabric_bench@refunds@claude_code:main()' \
-////   -extra TASK ROUND KEY_PATH LOG_PATH CLI_JSON_PATH CLI_VERSION MODEL
+////   -extra TASK ROUND KEY_PATH LOG_PATH STREAM_PATH CLI_VERSION MODEL \
+////     WORKSPACE [WATCHED...]
 //// ```
 ////
 //// The row has the shape of the Fabric runner's (`runner.to_json`), as far
@@ -18,6 +19,17 @@
 //// `transcript`, `view_calls`, `unreported_replies`) are `null`. A result
 //// the CLI did not write, or could not finish, still gets a row graded on
 //// its write log, with `null` usage and cost when they are unknown.
+////
+//// The session's output is its `--output-format stream-json --verbose`
+//// stream, one event a line; the row's measurements come from its final
+//// `result` event, the same object `--output-format json` prints. The audit
+//// reads every tool call in the stream (`audit`): an input that names a
+//// path outside WORKSPACE, a parent directory, the home directory, one of
+//// the WATCHED strings (the key's directory, the run's private directory,
+//// the repository), `answer-key`, `bench/data` or `mcp.json` sets
+//// `leak_suspect` and is listed in `leak_inputs`. A suspect is a run to
+//// read, not proof of a leak: a regular expression with a slash is
+//// flagged too.
 ////
 //// `prompt()` prints the task's prompt, the one Fabric's arms get
 //// (`task.refunds_prompt`), for the script to pass to the session.
@@ -65,7 +77,17 @@ fn halt(status: Int) -> Nil
 
 fn row(arguments: List(String)) -> Result(json.Json, String) {
   case arguments {
-    [task, round, key_path, log_path, output_path, version, model] -> {
+    [
+      task,
+      round,
+      key_path,
+      log_path,
+      output_path,
+      version,
+      model,
+      workspace,
+      ..watched
+    ] -> {
       use round <- result.try(
         int.parse(round) |> result.replace_error("the round is not a number"),
       )
@@ -75,11 +97,20 @@ fn row(arguments: List(String)) -> Result(json.Json, String) {
       let log = simplifile.read(log_path) |> result.unwrap("")
       use score <- result.try(grade.grade(key, log))
       let output = simplifile.read(output_path) |> result.unwrap("")
-      Ok(to_json(task, round, model, version, score, parse_result(output)))
+      let suspects = audit(output, workspace, watched)
+      Ok(to_json(
+        task,
+        round,
+        model,
+        version,
+        score,
+        parse_result(output),
+        suspects,
+      ))
     }
     _ ->
       Error(
-        "usage: TASK ROUND KEY_PATH LOG_PATH CLI_JSON_PATH CLI_VERSION MODEL",
+        "usage: TASK ROUND KEY_PATH LOG_PATH STREAM_PATH CLI_VERSION MODEL WORKSPACE [WATCHED...]",
       )
   }
 }
@@ -106,7 +137,8 @@ pub type Usage {
   Usage(input: Int, cache_read: Int, cache_write: Int, output: Int)
 }
 
-/// Reads the CLI's `--output-format json` result.
+/// Reads the final `result` event of the CLI's `--output-format
+/// stream-json` stream, or the one object `--output-format json` prints.
 pub fn parse_result(output: String) -> Result(Session, String) {
   let number =
     decode.one_of(decode.int, [decode.float |> decode.map(float.round)])
@@ -167,12 +199,113 @@ pub fn parse_result(output: String) -> Result(Session, String) {
         )
     }
   }
-  case string.trim(output) {
-    "" -> Error("the CLI wrote no result")
-    text ->
-      json.parse(text, decoder)
-      |> result.replace_error("the CLI's output is not a JSON result")
+  let results =
+    string.split(output, "\n")
+    |> list.filter_map(fn(line) { json.parse(string.trim(line), decoder) })
+  case list.last(results), string.trim(output) {
+    Ok(session), _ -> Ok(session)
+    Error(Nil), "" -> Error("the CLI wrote no result")
+    Error(Nil), _ -> Error("the CLI's output has no result event")
   }
+}
+
+// --- the audit -------------------------------------------------------------------------
+
+const always_watched = ["answer-key", "bench/data", "mcp.json"]
+
+const harmless = ["/dev/null", "/dev/stdin", "/dev/stdout", "/dev/stderr"]
+
+/// The tool inputs of `stream` that reach for something outside
+/// `workspace`, each as `tool: value`.
+pub fn audit(
+  stream: String,
+  workspace: String,
+  watched: List(String),
+) -> List(String) {
+  let call = {
+    use kind <- decode.field("type", decode.string)
+    use name <- decode.field("name", decode.string)
+    use input <- decode.optional_field(
+      "input",
+      dict.new(),
+      decode.dict(decode.string, decode.dynamic),
+    )
+    decode.success(#(kind, name, input))
+  }
+  let event = {
+    use kind <- decode.field("type", decode.string)
+    use content <- decode.then(decode.optionally_at(
+      ["message", "content"],
+      [],
+      decode.list(
+        decode.one_of(call |> decode.map(Ok), [decode.success(Error(Nil))]),
+      ),
+    ))
+    decode.success(#(kind, content))
+  }
+  let watched =
+    list.append(always_watched, list.filter(watched, fn(text) { text != "" }))
+  string.split(stream, "\n")
+  |> list.filter_map(fn(line) { json.parse(string.trim(line), event) })
+  |> list.filter(fn(event) { event.0 == "assistant" })
+  |> list.flat_map(fn(event) { event.1 })
+  |> list.filter_map(fn(item) {
+    case item {
+      Ok(#("tool_use", name, input)) -> Ok(#(name, input))
+      _ -> Error(Nil)
+    }
+  })
+  |> list.flat_map(fn(called) {
+    dict.to_list(called.1)
+    |> list.sort(fn(a, b) { string.compare(a.0, b.0) })
+    |> list.filter_map(fn(field) {
+      case decode.run(field.1, decode.string) {
+        Ok(value) ->
+          case reaches_out(value, workspace, watched) {
+            True -> Ok(called.0 <> ": " <> string.slice(value, 0, 300))
+            False -> Error(Nil)
+          }
+        Error(_) -> Error(Nil)
+      }
+    })
+  })
+}
+
+fn reaches_out(
+  value: String,
+  workspace: String,
+  watched: List(String),
+) -> Bool {
+  list.any(watched, string.contains(value, _))
+  || list.any(tokens(value), fn(token) {
+    { string.starts_with(token, "/") && string.length(token) > 1 }
+    && !within(token, workspace)
+    && !list.contains(harmless, token)
+    || string.starts_with(token, "~")
+    || token == ".."
+    || string.starts_with(token, "../")
+    || string.contains(token, "/../")
+    || string.ends_with(token, "/..")
+  })
+}
+
+fn within(path: String, directory: String) -> Bool {
+  path == directory || string.starts_with(path, directory <> "/")
+}
+
+/// The words of a tool input, split at white space, quotes and shell
+/// punctuation.
+fn tokens(value: String) -> List(String) {
+  string.to_graphemes(value)
+  |> list.map(fn(character) {
+    case string.contains(" \t\n\r\"'`=:;|&<>(),{}[]$", character) {
+      True -> " "
+      False -> character
+    }
+  })
+  |> string.concat
+  |> string.split(" ")
+  |> list.filter(fn(token) { token != "" })
 }
 
 fn add(sum: Usage, usage: Usage) -> Usage {
@@ -192,6 +325,7 @@ pub fn to_json(
   version: String,
   score: grade.Score,
   session: Result(Session, String),
+  suspects: List(String),
 ) -> json.Json {
   let known = option.from_result(session)
   let int = fn(get: fn(Session) -> Int) {
@@ -231,6 +365,8 @@ pub fn to_json(
     #("answer", json.string(string.slice(answer, 0, 300))),
     ..list.append(runner.writes_columns(Some(score)), [
       #("cli_version", json.string(version)),
+      #("leak_suspect", json.bool(suspects != [])),
+      #("leak_inputs", json.array(list.take(suspects, 20), json.string)),
     ])
   ])
 }

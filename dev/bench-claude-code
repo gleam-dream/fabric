@@ -13,17 +13,21 @@
 # The run:
 #   - copies bench/data/refunds/<size>/workspace, without its answer key,
 #     to a fresh directory outside any git repository;
-#   - writes an MCP config naming only the desk's write server
-#     (fabric_bench/refunds/mcp), which applies the approval rule and the
-#     oracle reviewer and logs every write request;
+#   - keeps a copy of the key, the MCP config naming only the desk's write
+#     server (fabric_bench/refunds/mcp), the settings and the logs in a
+#     sibling of the copy with a random name, which nothing in the copy
+#     names;
 #   - runs `claude -p` in the copy with the refund desk's prompt, no user
 #     or project settings, memory, CLAUDE.md, hooks or other MCP servers,
-#     its own empty config directory, and only Read, Glob, Grep, Bash and
-#     the two write tools;
-#   - grades the write log and appends one row, arm `claude_code`, to the
-#     results file, then prints the spend so far.
-# The run's directory is kept and printed: the session's JSON result, its
-# standard error and the write log are there.
+#     its own empty config directory, only Read, Glob, Grep, Bash and the
+#     two write tools, and Bash in the CLI's sandbox: no network, and no
+#     reads of the run's directory outside the copy, of the repository or
+#     of the home directory;
+#   - keeps the session's stream-json output, grades the write log, audits
+#     every tool input for a reach outside the copy (`leak_suspect`), and
+#     appends one row, arm `claude_code`, to the results file, then prints
+#     the spend so far.
+# The run's directory is kept and printed.
 #
 # Options:
 #   --spend-cap USD  the most every run counted together may spend (required)
@@ -37,7 +41,7 @@
 #   --out FILE     results, JSON Lines, appended
 #                  (bench/results/<date>-claude-code-<model>.jsonl)
 set -euo pipefail
-root="$(cd "$(dirname "$0")/.." && pwd)"
+root="$(cd "$(dirname "$0")/.." && pwd -P)"
 size=small
 round=1
 model=claude-haiku-5-5
@@ -98,44 +102,76 @@ erl_path="$(command -v erl)"
 key="$root/bench/data/refunds/$size/answer-key.json"
 [ -f "$key" ] || fail "no answer key at $key"
 
+# The run's directory holds the session's working tree, `workspace`, and a
+# sibling with a random name for everything that stays out of the session's
+# reach: a copy of the key under a name that does not say what it is, the
+# MCP config, the settings, the write log, the stream and the CLI's config
+# directory. Nothing in the workspace names that sibling.
 run="$(mktemp -d "${TMPDIR:-/tmp}/fabric-refunds-$size.XXXXXX")"
 run="$(cd "$run" && pwd -P)"
 if git -C "$run" rev-parse --git-dir >/dev/null 2>&1; then
   fail "$run is inside a git repository"
 fi
-cp -R "$root/bench/data/refunds/$size/workspace" "$run/workspace"
-if [ -n "$(find "$run/workspace" -name 'answer-key*')" ]; then
-  fail "the workspace copy holds an answer key"
+workspace="$run/workspace"
+cp -R "$root/bench/data/refunds/$size/workspace" "$workspace"
+private="$(mktemp -d "$run/XXXXXXXXXXXXXXXX")"
+if [ -n "$(find "$workspace" -name 'answer-key*')" ] ||
+  grep -rqF -e "$private" -e "$root" "$workspace"; then
+  fail "the workspace copy holds or names the answer key"
 fi
-mkdir "$run/config"
-log="$run/writes.jsonl"
+cp "$key" "$private/k.json"
+mkdir "$private/config"
+log="$private/writes.jsonl"
+stream="$private/stream.jsonl"
 : >"$log"
-python3 - "$run/mcp.json" "$erl_path" "$key" "$log" "${ebin[@]}" <<'EOF'
+python3 - "$private" "$erl_path" "$log" "$workspace" "$run" "$root" "${HOME:-}" "${ebin[@]}" <<'PY'
 import json, sys
-path, erl, key, log, *ebin = sys.argv[1:]
+private, erl, log, workspace, run, root, home, *ebin = sys.argv[1:]
 args = ["-pa", *ebin, "-noinput", "-eval", "fabric_bench@refunds@mcp:main()",
-        "-extra", key, "10000", log]
+        "-extra", f"{private}/k.json", "10000", log]
 server = {"type": "stdio", "command": erl, "args": args}
-with open(path, "w") as file:
+with open(f"{private}/mcp.json", "w") as file:
     json.dump({"mcpServers": {"refunds": server}}, file, indent=2)
-EOF
+# Bash runs in the CLI's sandbox: no network, no unsandboxed escape, and no
+# reads of the run's directory but the workspace, of the repository or of
+# the home directory. Without a sandbox Bash fails rather than run
+# unconfined.
+settings = {
+    "sandbox": {
+        "enabled": True,
+        "failIfUnavailable": True,
+        "allowUnsandboxedCommands": False,
+        "autoAllowBashIfSandboxed": True,
+        "filesystem": {
+            "denyRead": [path for path in [run, root, home] if path],
+            "allowRead": [workspace],
+            "allowWrite": [workspace],
+        },
+        "network": {"allowedDomains": []},
+    },
+}
+with open(f"{private}/settings.json", "w") as file:
+    json.dump(settings, file, indent=2)
+PY
 prompt="$(cd "$root/bench" && erl -pa "${ebin[@]}" -noinput \
   -eval 'fabric_bench@refunds@claude_code:prompt()')"
 
 echo "bench-claude-code: $task round $round with $model ($version) in $run" >&2
 status=0
 (
-  cd "$run/workspace"
-  CLAUDE_CONFIG_DIR="$run/config" \
+  cd "$workspace"
+  CLAUDE_CONFIG_DIR="$private/config" \
     DISABLE_AUTOUPDATER=1 \
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
     claude -p "$prompt" \
     --model "$model" \
-    --output-format json \
+    --output-format stream-json \
+    --verbose \
     --bare \
     --restricted \
     --setting-sources "" \
-    --mcp-config "$run/mcp.json" \
+    --settings "$private/settings.json" \
+    --mcp-config "$private/mcp.json" \
     --strict-mcp-config \
     --tools "Read,Glob,Grep,Bash" \
     --allowedTools "Read,Glob,Grep,Bash,mcp__refunds__issue_refund,mcp__refunds__flag_account" \
@@ -144,18 +180,21 @@ status=0
     --no-session-persistence \
     --max-turns "$max_turns" \
     --max-budget-usd "$budget" \
-    >"$run/claude.json" 2>"$run/claude.stderr"
+    >"$stream" 2>"$private/claude.stderr"
 ) || status=$?
 if [ "$status" -ne 0 ]; then
-  echo "bench-claude-code: claude exited with $status; see $run/claude.stderr" >&2
+  echo "bench-claude-code: claude exited with $status; see $private/claude.stderr" >&2
 fi
 
+# Grade the log, read the final result event and audit every tool input
+# against the workspace and the paths that name the key.
 row="$(cd "$root/bench" && erl -pa "${ebin[@]}" -noinput \
   -eval 'fabric_bench@refunds@claude_code:main()' \
-  -extra "$task" "$round" "$key" "$log" "$run/claude.json" "$version" "$model")"
+  -extra "$task" "$round" "$key" "$log" "$stream" "$version" "$model" \
+  "$workspace" "$root/bench/data/refunds/$size" "$private" "$root")"
 printf '%s\n' "$row" >>"$out"
 printf '%s\n' "$row"
-python3 - "$row" "$spent" "$spend_cap" <<'EOF'
+python3 - "$row" "$spent" "$spend_cap" <<'PY'
 import json, sys
 row, spent, cap = json.loads(sys.argv[1]), float(sys.argv[2]), float(sys.argv[3])
 cost = row["cost_usd"]
@@ -165,6 +204,8 @@ if cost is None:
 else:
     print(f"spend: {cost:.4f} USD this run, {spent + cost:.4f} USD of {cap:.2f} so far",
           file=sys.stderr)
-EOF
+if row["leak_suspect"]:
+    print("leak suspect: read leak_inputs in the row, and the stream", file=sys.stderr)
+PY
 echo "results: $out" >&2
-echo "run: $run" >&2
+echo "run: $run (the session's files in $private)" >&2
