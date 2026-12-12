@@ -83,7 +83,6 @@ STUB = textwrap.dedent(
         ]}}))
     print(json.dumps({"type": "system", "subtype": "init", "cwd": cwd}))
     tool("Read", file_path=cwd + "/policy.md")
-    tool("Glob", pattern="orders/*.json", path=cwd)
     tool("Bash", command="grep -h request orders/*.json | wc -l > /dev/null",
          description="count requests")
     if os.environ.get("STUB_SUSPICIOUS"):
@@ -208,10 +207,10 @@ class BenchClaudeCodeTest(unittest.TestCase):
             ("--model", "claude-haiku-5-5"),
             ("--output-format", "stream-json"),
             ("--setting-sources", ""),
-            ("--tools", "Read,Glob,Grep,Bash"),
+            ("--tools", "Read,Bash"),
             (
                 "--allowedTools",
-                "Read,Glob,Grep,Bash,mcp__refunds__issue_refund,mcp__refunds__flag_account",
+                "Read,Bash,mcp__refunds__issue_refund,mcp__refunds__flag_account",
             ),
             ("--permission-mode", "dontAsk"),
             ("--max-turns", "80"),
