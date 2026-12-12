@@ -29,6 +29,7 @@ import llm_wire
 import llm_wire/anthropic
 import llm_wire/generation
 import llm_wire/google
+import llm_wire/limit.{type Limit}
 import llm_wire/openai
 
 pub type Provider {
@@ -100,13 +101,24 @@ pub fn cassette_path(
   }
 }
 
-/// A model of `provider` over `client`. Recording, live and replayed runs
-/// build it alike, so a replay sends the requests the recording made.
+/// llm_wire's limits raised for a long refund desk: a reply may batch more
+/// than 64 tool calls, and a full-transcript request may pass 1 MiB. Only
+/// `dev/bench-live --raise-limits` applies them; every other run, the
+/// replays included, keeps llm_wire's defaults.
+pub const raised_limits = [
+  #(limit.ActiveBlocks, 256),
+  #(limit.RequestBytes, 8_388_608),
+]
+
+/// A model of `provider` over `client`, with llm_wire's defaults but for
+/// `limits`. Recording, live and replayed runs build it alike, so a replay
+/// sends the requests the recording made.
 pub fn model(
   client: http_gun.Client,
   provider: Provider,
   key: String,
   model_id: String,
+  limits: List(#(Limit, Int)),
 ) -> model.Model {
   let config = case provider {
     Google -> google.new(key) |> google.config
@@ -118,20 +130,33 @@ pub fn model(
     |> llm_wire.with_call_timeout(duration.seconds(300))
     |> llm_wire.with_first_token_timeout(llm_wire.After(duration.seconds(120)))
     |> llm_wire.with_idle_timeout(llm_wire.After(duration.seconds(120)))
+  let config =
+    list.fold(limits, config, fn(config, raised) {
+      llm_wire.with_limit(config, raised.0, raised.1)
+    })
   let settings = generation.default() |> generation.with_max_tokens(16_384)
   llm.configured_model(client, config, model_id, settings)
 }
 
 /// A live client.
 pub fn live() -> Result(http_gun.Client, String) {
-  http_gun.start(http_config.default())
+  http_gun.start(http())
   |> result.replace_error("the HTTP client did not start")
+}
+
+/// The HTTP settings of every client the bench starts: http_gun's defaults
+/// with request bodies up to 8 MiB. llm_wire checks a request's size
+/// before it reaches the client, at 1 MiB unless the run raises its limits
+/// (`raised_limits`), so only a raised run sends more.
+pub fn http() -> http_config.Config {
+  http_config.default()
+  |> http_config.with_max_request_body_bytes(8_388_608)
 }
 
 /// What cassettes never store: credential headers and query parameters,
 /// and credential-like request fields, never a response's content.
 fn recording_config() -> http_config.Config {
-  http_config.default()
+  http()
   |> http_config.with_redaction(
     redaction.default() |> redaction.request_fields_only,
   )

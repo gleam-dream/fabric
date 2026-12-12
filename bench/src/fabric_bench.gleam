@@ -20,6 +20,8 @@
 ////   (`provider.recordings`: Gemini at the top, Anthropic in `anthropic/`).
 ////   Recording takes one round of the view and code arms only, of a model
 ////   the replay tests replay.
+//// - `BENCH_RAISE_LIMITS`: `1` raises llm_wire's reply-block and request-size
+////   limits (`provider.raised_limits`) for every model of the invocation.
 //// - `BENCH_SPEND_CAP_USD`: the most live runs may spend, over every run
 ////   of the invocation, at the price table. A call once it is reached is
 ////   refused without being sent and fails its run (`fabric_bench/spend`).
@@ -41,6 +43,7 @@ import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 import http_gun
+import llm_wire/limit
 import simplifile
 
 pub fn main() -> Nil {
@@ -55,6 +58,14 @@ pub fn main() -> Nil {
 
 @external(erlang, "erlang", "halt")
 fn halt(status: Int) -> Nil
+
+/// `provider.raised_limits` when `BENCH_RAISE_LIMITS` is `1`, else none.
+fn wire_limits() -> List(#(limit.Limit, Int)) {
+  case envoy.get("BENCH_RAISE_LIMITS") {
+    Ok("1") -> provider.raised_limits
+    _ -> []
+  }
+}
 
 fn setting(name: String, default: String) -> String {
   envoy.get(name) |> result.unwrap(default)
@@ -248,7 +259,7 @@ fn once(
         runner.run(
           task,
           arm,
-          wrap(provider.model(client, provider, key, model)),
+          wrap(provider.model(client, provider, key, model, wire_limits())),
           settings,
         )
       http_gun.stop(client)
@@ -292,7 +303,13 @@ fn recorded(
         runner.run(
           task,
           arm,
-          wrap(provider.model(recording.client, provider, key, model)),
+          wrap(provider.model(
+            recording.client,
+            provider,
+            key,
+            model,
+            wire_limits(),
+          )),
           settings(source, round, window, gap_ms),
         )
       use _ <- result.try(provider.finish(recording))

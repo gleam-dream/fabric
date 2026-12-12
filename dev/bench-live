@@ -19,6 +19,8 @@
 #   --rounds N                           (1)
 #   --window TOKENS                      (48000)
 #   --gap-ms MS    least time between model calls, for rate limits (0)
+#   --raise-limits raise llm_wire's limits on blocks in a reply (64 to 256)
+#                  and request size (1 MiB to 8 MiB); the defaults otherwise
 #   --spend-cap USD  refuse model calls once the runs have spent USD at the
 #                  bench's price table; the run whose call is refused fails
 #   --out FILE     results, JSON Lines (bench/results/<date>-<model>.jsonl)
@@ -43,6 +45,7 @@ gap_ms=0
 out=
 record=
 spend_cap=
+raise_limits=
 while [ $# -gt 0 ]; do
   case "$1" in
   --provider) provider="$2" && shift 2 ;;
@@ -55,6 +58,7 @@ while [ $# -gt 0 ]; do
   --out) out="$2" && shift 2 ;;
   --record) record=1 && shift ;;
   --spend-cap) spend_cap="$2" && shift 2 ;;
+  --raise-limits) raise_limits=1 && shift ;;
   *)
     echo "bench-live: unknown option $1" >&2
     exit 2
@@ -80,6 +84,7 @@ export BENCH_PROVIDER="$provider" BENCH_TASKS="$tasks" BENCH_ARMS="$arms" \
   BENCH_OUT="$out"
 if [ -n "$model" ]; then export BENCH_MODEL="$model"; fi
 if [ -n "$spend_cap" ]; then export BENCH_SPEND_CAP_USD="$spend_cap"; fi
+if [ -n "$raise_limits" ]; then export BENCH_RAISE_LIMITS=1; fi
 if [ -n "$record" ]; then export BENCH_RECORD="$root/bench/test/cassettes"; fi
 gleam run -m fabric_bench
 if [ -n "$record" ]; then
