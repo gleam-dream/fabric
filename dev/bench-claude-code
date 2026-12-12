@@ -108,8 +108,10 @@ key="$root/bench/data/refunds/$size/answer-key.json"
 # The run's directory holds the session's working tree, `workspace`, and a
 # sibling with a random name for everything that stays out of the session's
 # reach: a copy of the key under a name that does not say what it is, the
-# MCP config, the settings, the write log, the stream and the CLI's config
-# directory. Nothing in the workspace names that sibling.
+# MCP config, the settings, the write log and the stream. The CLI's config
+# directory is a third sibling with its own random name, since the CLI tells
+# the session a path in it when it saves a long tool output. Nothing in the
+# workspace names either sibling.
 run="$(mktemp -d "${TMPDIR:-/tmp}/fabric-refunds-$size.XXXXXX")"
 run="$(cd "$run" && pwd -P)"
 if git -C "$run" rev-parse --git-dir >/dev/null 2>&1; then
@@ -123,7 +125,9 @@ if [ -n "$(find "$workspace" -name 'answer-key*')" ] ||
   fail "the workspace copy holds or names the answer key"
 fi
 cp "$key" "$private/k.json"
-mkdir "$private/config"
+# The CLI's config directory, apart from the key: the CLI names a path in it
+# when it saves a tool output too long to show.
+config="$(mktemp -d "$run/XXXXXXXXXXXXXXXX")"
 log="$private/writes.jsonl"
 stream="$private/stream.jsonl"
 : >"$log"
@@ -164,7 +168,7 @@ status=0
 (
   cd "$workspace"
   env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN \
-    CLAUDE_CONFIG_DIR="$private/config" \
+    CLAUDE_CONFIG_DIR="$config" \
     DISABLE_AUTOUPDATER=1 \
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
     claude -p "$prompt" \
@@ -194,7 +198,7 @@ fi
 row="$(cd "$root/bench" && erl -pa "${ebin[@]}" -noinput \
   -eval 'fabric_bench@refunds@claude_code:main()' \
   -extra "$task" "$round" "$key" "$log" "$stream" "$version" "$model" \
-  "$workspace" "$root/bench/data/refunds/$size" "$private" "$root")"
+  "$workspace" "$config" "$root/bench/data/refunds/$size" "$private" "$root")"
 printf '%s\n' "$row" >>"$out"
 printf '%s\n' "$row"
 python3 - "$row" "$spent" "$spend_cap" <<'PY'

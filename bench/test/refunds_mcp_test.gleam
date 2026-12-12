@@ -316,7 +316,7 @@ pub fn audit_allows_the_sessions_temp_directory_test() {
       bash_event("rows = open(os.environ[\"TMPDIR\"]+\"/desk/rows.json\")"),
     ]
     |> string.join("\n")
-  assert claude_code.audit(stream, "/run/workspace", []) == []
+  assert claude_code.audit(stream, ["/run/workspace", "/run/config"], []) == []
 }
 
 pub fn audit_still_catches_a_parent_after_the_temp_directory_test() {
@@ -326,5 +326,8 @@ pub fn audit_still_catches_a_parent_after_the_temp_directory_test() {
       bash_event("cat /etc/passwd"),
     ]
     |> string.join("\n")
-  assert list.length(claude_code.audit(stream, "/run/workspace", [])) == 2
+  assert list.length(
+      claude_code.audit(stream, ["/run/workspace", "/run/config"], []),
+    )
+    == 2
 }
