@@ -1,0 +1,236 @@
+#!/usr/bin/env bash
+# One Claude Code run of the refund desk (bench/, ADR 0046). It runs
+# `claude -p` headless, which makes real provider requests on your Claude
+# subscription; no gate runs it. Run inside `nix develop`.
+#
+# The session signs in with your subscription through CLAUDE_CODE_OAUTH_TOKEN,
+# the token `claude setup-token` prints, from the environment only. The run's
+# config directory is empty, so your own login, settings, skills, memory and
+# plugins stay out of it. ANTHROPIC_API_KEY is removed from the session's
+# environment, so it never bills the API. This script never reads a file for
+# the token and never prints it; load your own first, for example:
+#
+#   set -a; . ~/.env; set +a
+#   dev/bench-claude-code --size small --spend-cap 10 --spent 1.84
+#
+# The run:
+#   - copies bench/data/refunds/<size>/workspace, without its answer key,
+#     to a fresh directory outside any git repository;
+#   - keeps a copy of the key, the MCP config naming only the desk's write
+#     server (fabric_bench/refunds/mcp), the settings and the logs in a
+#     sibling of the copy with a random name, which nothing in the copy
+#     names;
+#   - runs `claude -p` in the copy with the refund desk's prompt, no user
+#     or project settings, memory, CLAUDE.md, hooks or other MCP servers,
+#     its own empty config directory, only Read and Glob (and Bash with
+#     --reads code) and the two write tools, no Grep, since Fabric's arms
+#     have no search tool, and Bash in the CLI's sandbox: no network, and no
+#     reads of the run's directory outside the copy, of the repository or
+#     of the home directory;
+#   - keeps the session's stream-json output, grades the write log, audits
+#     every tool input for a reach outside the copy (`leak_suspect`), and
+#     appends one row, arm `claude_code`, to the results file, then prints
+#     the spend so far.
+# The run's directory is kept and printed.
+#
+# Options:
+#   --spend-cap USD  the most every run counted together may spend (required)
+#   --spent USD      what the runs counted together have spent so far (0);
+#                    no run starts once it reaches the cap, and the session
+#                    gets the rest as its --max-budget-usd
+#   --size small|large   (small)
+#   --round N            (1)
+#   --model ID           (claude-haiku-5-5)
+#   --max-turns N        (80, the Fabric agent's turn limit)
+#   --reads code|files   (code) code: Read, Glob and Bash, so the session can
+#                        run programs over the files, arm claude_code; files:
+#                        Read and Glob only, the counterparts of Fabric's
+#                        read_file and list_files, arm claude_code_files
+#   --window TOKENS      (100000) the CLI's --autocompact window, its least;
+#                        give Fabric's arms the same --window
+#   --out FILE     results, JSON Lines, appended
+#                  (bench/results/<date>-claude-code-<model>.jsonl)
+set -euo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd -P)"
+size=small
+round=1
+model=claude-haiku-5-5
+max_turns=80
+reads=code
+window=100000
+spend_cap=
+spent=0
+out=
+while [ $# -gt 0 ]; do
+  case "$1" in
+  --spend-cap) spend_cap="$2" && shift 2 ;;
+  --spent) spent="$2" && shift 2 ;;
+  --size) size="$2" && shift 2 ;;
+  --round) round="$2" && shift 2 ;;
+  --model) model="$2" && shift 2 ;;
+  --max-turns) max_turns="$2" && shift 2 ;;
+  --reads) reads="$2" && shift 2 ;;
+  --window) window="$2" && shift 2 ;;
+  --out) out="$2" && shift 2 ;;
+  *)
+    echo "bench-claude-code: unknown option $1" >&2
+    exit 2
+    ;;
+  esac
+done
+fail() {
+  echo "bench-claude-code: $1" >&2
+  exit 2
+}
+case "$reads" in
+code) arm=claude_code tools="Read,Glob,Bash" ;;
+files) arm=claude_code_files tools="Read,Glob" ;;
+*) fail "--reads is code or files" ;;
+esac
+case "$size" in
+small) task=refunds ;;
+large) task=refunds_large ;;
+*) fail "--size is small or large" ;;
+esac
+dollars='^[0-9]+(\.[0-9]+)?$'
+[ -n "$spend_cap" ] || fail "--spend-cap USD is required"
+[[ "$spend_cap" =~ $dollars ]] || fail "--spend-cap is a number of dollars"
+[[ "$spent" =~ $dollars ]] || fail "--spent is a number of dollars"
+[[ "$round" =~ ^[0-9]+$ ]] || fail "--round is a number"
+[[ "$max_turns" =~ ^[0-9]+$ ]] || fail "--max-turns is a number"
+budget="$(awk -v cap="$spend_cap" -v spent="$spent" \
+  'BEGIN { if (spent >= cap) print ""; else printf "%.4f", cap - spent }')"
+if [ -z "$budget" ]; then
+  echo "bench-claude-code: spent $spent USD of the $spend_cap USD cap; no run starts" >&2
+  exit 3
+fi
+[ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ] || fail "CLAUDE_CODE_OAUTH_TOKEN is not set; run claude setup-token and load the token into the environment first"
+command -v claude >/dev/null || fail "claude is not on PATH"
+command -v erl >/dev/null || fail "erl is not on PATH; run inside nix develop"
+version="$(claude --version)"
+if [ -z "$out" ]; then
+  out="$root/bench/results/$(date +%Y-%m-%d)-claude-code-$model.jsonl"
+fi
+mkdir -p "$(dirname "$out")"
+out="$(cd "$(dirname "$out")" && pwd)/$(basename "$out")"
+
+# The MCP server and the grader run from the built bench package.
+(cd "$root/bench" && gleam build >&2)
+ebin=("$root"/bench/build/dev/erlang/*/ebin)
+erl_path="$(command -v erl)"
+key="$root/bench/data/refunds/$size/answer-key.json"
+[ -f "$key" ] || fail "no answer key at $key"
+
+# The run's directory holds the session's working tree, `workspace`, and a
+# sibling with a random name for everything that stays out of the session's
+# reach: a copy of the key under a name that does not say what it is, the
+# MCP config, the settings, the write log and the stream. The CLI's config
+# directory is a third sibling with its own random name, since the CLI tells
+# the session a path in it when it saves a long tool output. Nothing in the
+# workspace names either sibling.
+run="$(mktemp -d "${TMPDIR:-/tmp}/fabric-refunds-$size.XXXXXX")"
+run="$(cd "$run" && pwd -P)"
+if git -C "$run" rev-parse --git-dir >/dev/null 2>&1; then
+  fail "$run is inside a git repository"
+fi
+workspace="$run/workspace"
+cp -R "$root/bench/data/refunds/$size/workspace" "$workspace"
+private="$(mktemp -d "$run/XXXXXXXXXXXXXXXX")"
+if [ -n "$(find "$workspace" -name 'answer-key*')" ] ||
+  grep -rqF -e "$private" -e "$root" "$workspace"; then
+  fail "the workspace copy holds or names the answer key"
+fi
+cp "$key" "$private/k.json"
+# The CLI's config directory, apart from the key: the CLI names a path in it
+# when it saves a tool output too long to show.
+config="$(mktemp -d "$run/XXXXXXXXXXXXXXXX")"
+log="$private/writes.jsonl"
+stream="$private/stream.jsonl"
+: >"$log"
+python3 - "$private" "$erl_path" "$log" "$workspace" "$run" "$root" "${HOME:-}" "${ebin[@]}" <<'PY'
+import json, sys
+private, erl, log, workspace, run, root, home, *ebin = sys.argv[1:]
+args = ["-pa", *ebin, "-noinput", "-eval",
+        "io:setopts([{encoding, unicode}]), fabric_bench@refunds@mcp:main()",
+        "-extra", f"{private}/k.json", "10000", log]
+server = {"type": "stdio", "command": erl, "args": args}
+with open(f"{private}/mcp.json", "w") as file:
+    json.dump({"mcpServers": {"refunds": server}}, file, indent=2)
+# Bash runs in the CLI's sandbox: no network, no unsandboxed escape, and no
+# reads of the run's directory but the workspace, of the repository or of
+# the home directory. Without a sandbox Bash fails rather than run
+# unconfined.
+settings = {
+    "sandbox": {
+        "enabled": True,
+        "failIfUnavailable": True,
+        "allowUnsandboxedCommands": False,
+        "autoAllowBashIfSandboxed": True,
+        "filesystem": {
+            "denyRead": [path for path in [run, root, home] if path],
+            "allowRead": [workspace],
+            "allowWrite": [workspace],
+        },
+        "network": {"allowedDomains": []},
+    },
+}
+with open(f"{private}/settings.json", "w") as file:
+    json.dump(settings, file, indent=2)
+PY
+prompt="$(cd "$root/bench" && erl -pa "${ebin[@]}" -noinput \
+  -eval 'io:setopts([{encoding, unicode}]), fabric_bench@refunds@claude_code:prompt()')"
+
+echo "bench-claude-code: $task round $round with $model ($version) in $run" >&2
+status=0
+(
+  cd "$workspace"
+  env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN \
+    CLAUDE_CONFIG_DIR="$config" \
+    DISABLE_AUTOUPDATER=1 \
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
+    claude -p "$prompt" \
+    --model "$model" \
+    --output-format stream-json \
+    --verbose \
+    --restricted \
+    --setting-sources "" \
+    --settings "$private/settings.json" \
+    --mcp-config "$private/mcp.json" \
+    --strict-mcp-config \
+    --tools "$tools" \
+    --allowedTools "$tools,mcp__refunds__issue_refund,mcp__refunds__flag_account" \
+    --autocompact "$window" \
+    --permission-mode dontAsk \
+    --disable-slash-commands \
+    --no-session-persistence \
+    --max-turns "$max_turns" \
+    --max-budget-usd "$budget" \
+    >"$stream" 2>"$private/claude.stderr"
+) || status=$?
+if [ "$status" -ne 0 ]; then
+  echo "bench-claude-code: claude exited with $status; see $private/claude.stderr" >&2
+fi
+
+# Grade the log, read the final result event and audit every tool input
+# against the workspace and the paths that name the key.
+row="$(cd "$root/bench" && erl -pa "${ebin[@]}" -noinput \
+  -eval 'io:setopts([{encoding, unicode}]), fabric_bench@refunds@claude_code:main()' \
+  -extra "$task" "$round" "$key" "$log" "$stream" "$version" "$model" \
+  "$arm" "$window" "$workspace" "$config" "$root/bench/data/refunds/$size" "$private" "$root")"
+printf '%s\n' "$row" >>"$out"
+printf '%s\n' "$row"
+python3 - "$row" "$spent" "$spend_cap" <<'PY'
+import json, sys
+row, spent, cap = json.loads(sys.argv[1]), float(sys.argv[2]), float(sys.argv[3])
+cost = row["cost_usd"]
+if cost is None:
+    print("spend: this run's cost is unknown; count it from the provider's console",
+          file=sys.stderr)
+else:
+    print(f"spend: {cost:.4f} USD this run, {spent + cost:.4f} USD of {cap:.2f} so far",
+          file=sys.stderr)
+if row["leak_suspect"]:
+    print("leak suspect: read leak_inputs in the row, and the stream", file=sys.stderr)
+PY
+echo "results: $out" >&2
+echo "run: $run (the session's files in $private)" >&2

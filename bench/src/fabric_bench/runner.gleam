@@ -314,30 +314,33 @@ pub fn to_json(row: Row) -> json.Json {
     #("model_ms", json.int(row.model_ms)),
     #("wall_ms", json.int(row.wall_ms)),
     #("answer", json.string(row.answer)),
-    #(
-      "refunds_correct",
-      writes_column(row, fn(score) { score.refunds_correct }),
-    ),
-    #("refunds_wrong", writes_column(row, fn(score) { score.refunds_wrong })),
-    #("refunds_missed", writes_column(row, fn(score) { score.refunds_missed })),
-    #(
-      "refunds_duplicate",
-      writes_column(row, fn(score) { score.refunds_duplicate }),
-    ),
-    #("rejected", writes_column(row, fn(score) { score.rejected })),
-    #("flags_right", writes_column(row, fn(score) { score.flags_right })),
-    #("flags_wrong", writes_column(row, fn(score) { score.flags_wrong })),
-    #("flags_missed", writes_column(row, fn(score) { score.flags_missed })),
-    #(
-      "write_problems",
-      json.nullable(row.writes, fn(score) {
-        json.array(list.take(score.problems, 20), json.string)
-      }),
-    ),
+    ..writes_columns(row.writes)
   ])
 }
 
-/// A count of the run's write grade, `null` for a task without writes.
-fn writes_column(row: Row, count: fn(grade.Score) -> Int) -> json.Json {
-  json.nullable(option.map(row.writes, count), json.int)
+/// The columns of a run's write grade, each `null` for a task without
+/// writes. Claude Code's rows (`fabric_bench/refunds/claude_code`) end with
+/// them too.
+pub fn writes_columns(
+  writes: Option(grade.Score),
+) -> List(#(String, json.Json)) {
+  let count = fn(count: fn(grade.Score) -> Int) {
+    json.nullable(option.map(writes, count), json.int)
+  }
+  [
+    #("refunds_correct", count(fn(score) { score.refunds_correct })),
+    #("refunds_wrong", count(fn(score) { score.refunds_wrong })),
+    #("refunds_missed", count(fn(score) { score.refunds_missed })),
+    #("refunds_duplicate", count(fn(score) { score.refunds_duplicate })),
+    #("rejected", count(fn(score) { score.rejected })),
+    #("flags_right", count(fn(score) { score.flags_right })),
+    #("flags_wrong", count(fn(score) { score.flags_wrong })),
+    #("flags_missed", count(fn(score) { score.flags_missed })),
+    #(
+      "write_problems",
+      json.nullable(writes, fn(score) {
+        json.array(list.take(score.problems, 20), json.string)
+      }),
+    ),
+  ]
 }
