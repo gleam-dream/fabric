@@ -101,6 +101,8 @@ live runs below are explicit commands.
     with an ERROR in every service.
   - `sales`: a 3,000-row workspace file summarised with the sandbox's `lua`
     tool; the file never enters the transcript.
+  - `refunds` and `refunds_large`: the refund desk below, graded on its
+    writes rather than an answer.
 - **Arms** (`bench/src/fabric_bench/arm.gleam`), all with one model window:
   - `full`: the whole transcript; a request over the window ends the run as a
     provider refusal would.
@@ -140,6 +142,77 @@ live runs below are explicit commands.
   9 December 2026.
 - Failures are kept, not retried.
 
+### Refund desk method
+
+[ADR 0046](adr/0046-benchmark-a-refund-desk-against-claude-code.md) adds a task
+whose work has effects. No results are retained yet.
+
+- **Workspace.** `bench/src/fabric_bench/refunds/workspace.gleam` generates it
+  from a seed, the same on every machine, at two sizes: `small` (60 orders,
+  seed 46, about 25.6k tokens of evidence) and `large` (600 orders, seed 460,
+  about 251k), measured as the view estimates, a quarter of a token per byte.
+  The output is committed under `bench/data/refunds/<size>/`: the workspace
+  in `workspace/` and the answer key beside it in `answer-key.json`, so a
+  copy of the workspace never holds the key. `cd bench && gleam run -m
+fabric_bench/refunds/regenerate` writes both sizes again, and a test fails
+  when the committed files differ from the generator's.
+
+  ```text
+  workspace/
+    policy.md              the refund rules; over 100.00 needs approval
+    orders/page-NN.json    ten orders a page, one per line, with lines,
+                           shipping and the customer's request or null
+    payments/YYYY-MM.csv   the processor's captures, with their status
+    refunds.csv            refunds already issued
+    ledger/page-NN.md      the journal, with the risk team's RISK notes
+  answer-key.json          expected refunds, accounts to flag, cases
+  ```
+
+  Eleven trap templates, each with several wordings, fill a thirtieth of the
+  orders each: a damaged item (always over 100.00), a double charge, a
+  refund already issued, a partial shipment, a currency mismatch, an open
+  chargeback, a fraud signal to flag, a near-duplicate charge, a request out
+  of time, a late express delivery and a change of mind. The rest are
+  background orders, delivered whole and on time.
+
+- **Reads.** `full`, `compact` and `view` read the files with `list_files`
+  and `read_file`, reads only the model calls. `code` and `code_only` read
+  the same files with the sandbox's `lua` tool.
+- **Writes.** `issue_refund(order, amount_cents)` and
+  `flag_account(account, reason)` are tools only the model calls, in every
+  arm, bound with `tool.bind`. They write to a ledger outside the run that
+  keys each write by its action. The policy requires approval for a refund
+  over 10000 cents; an oracle reviewer approves a refund whose order and
+  amount are in the answer key and rejects any other, and the model sees
+  the rejection.
+- **Grade.** `bench/src/fabric_bench/refunds/grade.gleam` scores the write
+  log, one JSON object a line:
+
+  ```text
+  {"tool":"issue_refund","order":"O-10012","amount_cents":12999,"outcome":"applied"}
+  {"tool":"issue_refund","order":"O-10031","amount_cents":4500,"outcome":"rejected"}
+  {"tool":"flag_account","account":"A-4127","reason":"card testing","outcome":"applied"}
+  ```
+
+  Other members are ignored (Fabric's log adds `request`, the action that
+  made the write). A row of the task adds `refunds_correct`,
+  `refunds_wrong`, `refunds_missed`, `refunds_duplicate`, `rejected`,
+  `flags_right`, `flags_wrong`, `flags_missed` and `write_problems`, each
+  `null` for a task with an answer. A run succeeds when it applied every
+  expected refund once, applied no other and flagged exactly the expected
+  accounts, however the run ended.
+
+- **Recovery.** A gate test stops the runner at each of the small desk's
+  twelve writes in turn, once with the write reaching the ledger and once
+  with it lost on the way. Recovery makes the running write an uncertain
+  effect, the desk reconciles it from the ledger by its action, and the
+  ledger ends with each write once.
+- **Price.** `claude-haiku-5-5` is $0.10 input and $0.50 output per million
+  tokens for a prompt up to 100k tokens and five times that above it, with
+  cache reads at 0.1 and five-minute cache writes at 1.25 times the input
+  rate of the request's tier. Every run is now priced reply by reply, each
+  at its own prompt's tier; a run whose record lost replies has no cost.
+
 ### Run
 
 Live runs spend provider tokens. Keys come from the environment only
@@ -156,6 +229,8 @@ nix develop -c dev/bench-live --rounds 3 --gap-ms 4000
 nix develop -c dev/bench-live --record --gap-ms 4000
 # or only some arms, among view, code and code_only
 nix develop -c dev/bench-live --record --arms code_only --gap-ms 4000
+# the refund desk at both sizes (no cassettes are recorded for it yet)
+nix develop -c dev/bench-live --tasks refunds,refunds_large --provider anthropic --model claude-haiku-5-5
 # record on Anthropic, with a cap on what the runs may spend in US dollars
 nix develop -c dev/bench-live --provider anthropic --record --spend-cap 3 --gap-ms 1000
 ```
