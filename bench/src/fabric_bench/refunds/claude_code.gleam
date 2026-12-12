@@ -10,7 +10,8 @@
 //// ```
 ////
 //// The row has the shape of the Fabric runner's (`runner.to_json`), as far
-//// as it applies, with the arm `claude_code` and the CLI's version. Usage,
+//// as it applies, with the arm `claude_code` (Bash allowed) or
+//// `claude_code_files` (Read and Glob only), the `--autocompact` window and the CLI's version. Usage,
 //// turns, cost and durations come from the CLI's JSON result: tokens are
 //// summed over its `modelUsage` (every model the session called, as
 //// `total_cost_usd` counts them), or read from `usage` when that is
@@ -85,12 +86,17 @@ fn row(arguments: List(String)) -> Result(json.Json, String) {
       output_path,
       version,
       model,
+      arm,
+      window,
       workspace,
       config,
       ..watched
     ] -> {
       use round <- result.try(
         int.parse(round) |> result.replace_error("the round is not a number"),
+      )
+      use window <- result.try(
+        int.parse(window) |> result.replace_error("the window is not a number"),
       )
       use key <- result.try(read(key_path))
       use key <- result.try(grade.parse_key(key))
@@ -103,6 +109,8 @@ fn row(arguments: List(String)) -> Result(json.Json, String) {
         task,
         round,
         model,
+        arm,
+        window,
         version,
         score,
         parse_result(output),
@@ -350,6 +358,8 @@ pub fn to_json(
   task: String,
   round: Int,
   model: String,
+  arm: String,
+  window: Int,
   version: String,
   score: grade.Score,
   session: Result(Session, String),
@@ -365,10 +375,10 @@ pub fn to_json(
   }
   json.object([
     #("task", json.string(task)),
-    #("arm", json.string("claude_code")),
+    #("arm", json.string(arm)),
     #("model", json.string(model)),
     #("round", json.int(round)),
-    #("window", json.null()),
+    #("window", json.int(window)),
     #("success", json.bool(score.success)),
     #("outcome", json.string(string.slice(outcome, 0, 300))),
     #("turns", int(fn(session) { session.turns })),

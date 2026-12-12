@@ -218,13 +218,14 @@ class BenchClaudeCodeTest(unittest.TestCase):
             ("--model", "claude-haiku-5-5"),
             ("--output-format", "stream-json"),
             ("--setting-sources", ""),
-            ("--tools", "Read,Glob,Grep,Bash"),
+            ("--tools", "Read,Glob,Bash"),
             (
                 "--allowedTools",
-                "Read,Glob,Grep,Bash,mcp__refunds__issue_refund,mcp__refunds__flag_account",
+                "Read,Glob,Bash,mcp__refunds__issue_refund,mcp__refunds__flag_account",
             ),
             ("--permission-mode", "dontAsk"),
             ("--max-turns", "80"),
+            ("--autocompact", "100000"),
             ("--max-budget-usd", "8.5000"),
         ]:
             self.assertEqual(args[args.index(flag) + 1], value, flag)
@@ -302,7 +303,7 @@ class BenchClaudeCodeTest(unittest.TestCase):
                 "cli_version": "9.9.9 (Claude Code stub)",
             },
         )
-        self.assertIsNone(row["window"])
+        self.assertEqual(row["window"], 100000)
         # Reads in the workspace, a relative glob and /dev/null are clean;
         # a tool result that names a path is not an input.
         self.assertFalse(row["leak_suspect"])
@@ -328,6 +329,18 @@ class BenchClaudeCodeTest(unittest.TestCase):
         # The row still comes from the final result event.
         self.assertEqual(row["turns"], 14)
         self.assertEqual(row["cost_usd"], 0.0421)
+
+    def test_files_reads_drop_bash_and_name_their_arm(self):
+        done = self.run_script("--spend-cap", "10", "--reads", "files")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        args = json.loads(self.report.read_text())["args"]
+        self.assertEqual(args[args.index("--tools") + 1], "Read,Glob")
+        self.assertEqual(
+            args[args.index("--allowedTools") + 1],
+            "Read,Glob,mcp__refunds__issue_refund,mcp__refunds__flag_account",
+        )
+        row = json.loads(self.out.read_text().splitlines()[0])
+        self.assertEqual(row["arm"], "claude_code_files")
 
     def test_no_run_starts_once_the_cap_is_reached(self):
         done = self.run_script("--spend-cap", "10", "--spent", "10.00")
