@@ -23,5 +23,6 @@ for package in . consumers/saga_tool integrations/fabric_postgres integrations/f
     esac
   ) done
 python3 -B -m unittest discover -s test/fixtures/classifier -p '*_test.py'
+python3 -B -m unittest discover -s bench/test -p '*_test.py'
 (cd consumers/writing && python3 -B -m unittest discover -p test_live.py)
 python3 -B experiments/graph_authoring/check.py
