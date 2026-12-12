@@ -204,25 +204,28 @@ fabric_bench/refunds/regenerate` writes both sizes again, and a test fails
 
 - **Claude Code.** `dev/bench-claude-code` runs the same task as a headless
   `claude -p` session in a copy of the workspace without the answer key, in
-  a fresh directory outside any repository. The session reads with Read
-  and Bash and writes through `fabric_bench/refunds/mcp`, a stdio
+  a fresh directory outside any repository. The session reads with Read,
+  Glob, Grep and Bash and writes through `fabric_bench/refunds/mcp`, a stdio
   MCP server built on Relay with the same two tools, descriptions, approval
   rule and oracle reviewer; its results read as the desk's (a receipt, or
   the rejection Fabric shows, as a tool error) and it appends every request
   to the same write log. A gate test drives the server over stdio and
   checks that it decides as the Fabric policy does on the same requests.
   The session runs with no user or project settings, memory, CLAUDE.md,
-  hooks or other MCP servers (`--bare`, `--restricted`,
+  hooks or other MCP servers (`--restricted`,
   `--setting-sources ""`, `--strict-mcp-config` and an empty
   `CLAUDE_CONFIG_DIR`), in `dontAsk` mode with only those tools allowed, at
   most 80 turns and the spend left under the cap as `--max-budget-usd`.
-  Claude Code 2.1.304 offers no Glob or Grep tool under `--bare`, and none in
-  its default set either: a session searches through Bash, as this one does.
+  It signs in with the Claude subscription through `CLAUDE_CODE_OAUTH_TOKEN`
+  (from `claude setup-token`), with `ANTHROPIC_API_KEY` removed from its
+  environment: the API refused promotional credit for Claude Code's requests,
+  and `--bare`, which reads only the API key, also drops Glob and Grep. Its
+  `cost_usd` is the CLI's API-equivalent figure, not a charge.
 - **Keeping the key out of reach.** The server reads a copy of the key under
   a neutral name in a sibling of the workspace with a random name, which
   also holds the MCP config, the settings, the write log and the stream;
-  nothing in the workspace names it. Read stays in the working directory
-  (`--restricted`). Bash, allowed so the session can script as the
+  nothing in the workspace names it. Read, Glob and Grep stay in the working
+  directory (`--restricted`). Bash, allowed so the session can script as the
   code arms do, runs in the CLI's sandbox, set through `--settings`: no
   network, no unsandboxed escape, no reads of the run's directory but the
   workspace, of the repository or of the home directory, and no Bash at all
