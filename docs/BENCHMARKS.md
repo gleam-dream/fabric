@@ -186,8 +186,8 @@ fabric_bench/refunds/regenerate` writes both sizes again, and a test fails
   arm, bound with `tool.bind`. They write to a ledger outside the run that
   keys each write by its action. The policy requires approval for a refund
   over 10000 cents; an oracle reviewer approves a refund whose order and
-  amount are in the answer key and rejects any other, and the model sees
-  the rejection.
+  amount are in the answer key, once per order, and rejects any other, and
+  the model sees the rejection.
 - **Grade.** `bench/src/fabric_bench/refunds/grade.gleam` scores the write
   log, one JSON object a line:
 

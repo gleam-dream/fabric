@@ -11,6 +11,7 @@ import fabric_bench/refunds/workspace.{Large, Small}
 import fabric_bench/runner
 import fabric_bench/scripted
 import fabric_bench/task
+import gleam/int
 import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
@@ -276,6 +277,27 @@ pub fn the_desk_reads_files_by_hand_and_workspaces_in_code_test() {
   assert view.transcript > code.transcript * 5
 }
 
+/// The reviewer approves a refund of the key once: a second for an order
+/// already refunded or approved is rejected, so the ledger pays it once.
+pub fn the_reviewer_rejects_a_second_refund_of_an_order_test() {
+  let key = small_key()
+  let assert Ok(large) =
+    list.find(key.refunds, fn(refund) {
+      refund.amount_cents > workspace.approval_cents
+    })
+  let arguments =
+    "{\"order\":\""
+    <> large.order
+    <> "\",\"amount_cents\":"
+    <> int.to_string(large.amount_cents)
+    <> "}"
+  assert desk.review(key, [], desk.refund_tool, arguments) == desk.Approve
+  assert desk.review(key, [large.order], desk.refund_tool, arguments)
+    == desk.Reject(
+      "the reviewer rejected this refund: the order was already refunded",
+    )
+}
+
 /// A refund over 100.00 the evidence does not support is rejected by the
 /// reviewer, the model sees it, and the ledger never applies it.
 pub fn the_reviewer_rejects_a_refund_outside_the_key_test() {
@@ -296,6 +318,7 @@ pub fn the_reviewer_rejects_a_refund_outside_the_key_test() {
   assert score.success
   assert desk.review(
       key,
+      [],
       desk.refund_tool,
       "{\"order\":\"O-10001\",\"amount_cents\":25000}",
     )
