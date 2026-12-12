@@ -13,7 +13,8 @@
 # Options:
 #   --provider google|openai|anthropic   (google)
 #   --model ID                           (the provider's default)
-#   --tasks lookup,ledger,logs,sales     (all)
+#   --tasks lookup,ledger,logs,sales     (these four; refunds and
+#                                        refunds_large are the refund desk)
 #   --arms full,compact,view,code,code_only   (all)
 #   --rounds N                           (1)
 #   --window TOKENS                      (48000)

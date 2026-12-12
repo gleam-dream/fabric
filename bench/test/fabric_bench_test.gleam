@@ -92,8 +92,15 @@ pub fn the_view_keeps_the_long_tasks_small_with_notes_and_elisions_test() {
 }
 
 pub fn code_calls_the_reads_in_one_turn_on_every_task_test() {
+  let answered =
+    list.filter(task.all(), fn(task) {
+      case task.goal {
+        task.Answer(_) -> True
+        task.Writes(_) -> False
+      }
+    })
   list.each([Code, CodeOnly], fn(arm) {
-    list.each(task.all(), fn(task) {
+    list.each(answered, fn(task) {
       let row = scripted_run(task.name, arm)
       assert row.success
       // One lua call, then the answer: the pages never reach the model.
@@ -205,8 +212,8 @@ pub fn a_model_without_a_price_has_no_cost_test() {
 
 pub fn a_wrong_answer_fails_each_check_test() {
   list.each(task.all(), fn(task) {
-    assert !task.check("")
-    assert !task.check("I could not finish.")
+    assert !task.check(task, "")
+    assert !task.check(task, "I could not finish.")
   })
 }
 
