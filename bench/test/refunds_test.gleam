@@ -1,15 +1,26 @@
-//// The refund desk (ADR 0046): its generated workspace and its grader.
+//// The refund desk (ADR 0046): its generated workspace, its grader, its
+//// scripted runs and the oracle reviewer.
 
+import fabric/model
+import fabric_bench/arm.{type Arm, Code, CodeOnly, Compact, Full, View}
+import fabric_bench/refunds/desk
 import fabric_bench/refunds/grade
 import fabric_bench/refunds/regenerate
 import fabric_bench/refunds/solve
 import fabric_bench/refunds/workspace.{Large, Small}
+import fabric_bench/runner
+import fabric_bench/scripted
+import fabric_bench/task
 import gleam/json
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/set
 import gleam/string
 import simplifile
+
+fn settings() -> runner.Settings {
+  runner.Settings(window: 48_000, round: 1, model_name: "scripted", gap_ms: 0)
+}
 
 // --- the generator ----------------------------------------------------------------
 
@@ -221,4 +232,72 @@ pub fn the_write_log_reads_back_test() {
     == Error("write log line 1 is not a write")
   let key = small_key()
   assert grade.parse_key(json.to_string(grade.key_to_json(key))) == Ok(key)
+}
+
+// --- scripted runs -------------------------------------------------------------------
+
+fn scripted_run(arm: Arm) -> runner.Row {
+  let assert Ok(task) = task.named("refunds")
+  runner.run(task, arm, scripted.model(), settings())
+}
+
+/// The arms whose run fits offline: the full transcript of the small
+/// workspace outgrows the scripted runs' window, as it would a live one.
+pub fn the_small_desk_succeeds_in_every_arm_but_full_test() {
+  list.each([Compact, View, Code, CodeOnly], fn(arm) {
+    let row = scripted_run(arm)
+    let assert Some(score) = row.writes
+    assert score.problems == []
+    assert row.success
+    assert score.rejected == 0
+    assert row.outcome == "completed"
+  })
+}
+
+pub fn the_full_transcript_outgrows_the_window_on_the_desk_test() {
+  let assert Ok(task) = task.named("refunds")
+  let row =
+    runner.run(
+      task,
+      Full,
+      scripted.model(),
+      runner.Settings(..settings(), window: 24_000),
+    )
+  assert !row.success
+  assert string.contains(row.outcome, "context window exceeded")
+}
+
+pub fn the_desk_reads_files_by_hand_and_workspaces_in_code_test() {
+  let view = scripted_run(View)
+  let code = scripted_run(Code)
+  // The view reads each file and keeps notes; the code arm reads the
+  // workspace in one lua call, so the files never reach the model.
+  assert view.view_calls > 0
+  assert view.transcript > code.transcript * 5
+}
+
+/// A refund over 100.00 the evidence does not support is rejected by the
+/// reviewer, the model sees it, and the ledger never applies it.
+pub fn the_reviewer_rejects_a_refund_outside_the_key_test() {
+  let assert Ok(task) = task.named("refunds")
+  let assert task.Writes(key) = task.goal
+  let wrong = solve.IssueRefund("O-10001", 25_000)
+  let writes = [wrong, ..expected_writes(key)]
+  let row =
+    runner.run(
+      task,
+      View,
+      model.new(fn(request) { model.call(scripted.writer(writes), request) }),
+      settings(),
+    )
+  let assert Some(score) = row.writes
+  assert score.rejected == 1
+  assert score.refunds_wrong == 0
+  assert score.success
+  assert desk.review(
+      key,
+      desk.refund_tool,
+      "{\"order\":\"O-10001\",\"amount_cents\":25000}",
+    )
+    != desk.Approve
 }

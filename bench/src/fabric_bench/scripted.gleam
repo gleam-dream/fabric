@@ -3,6 +3,11 @@
 //// its reply text, or, when it is offered the view tools, in a note before
 //// eliding the page. Its answer is built from what it kept, so
 //// an arm that loses what the reader kept fails the task's check.
+////
+//// On the refund desk it reads every workspace file the same way, keeping
+//// the facts `fabric_bench/refunds/solve` takes from each, or runs that
+//// module's Lua over the workspace in a code arm; then it makes the writes
+//// those facts call for, one a turn, until each has a receipt.
 
 import fabric/model.{
   type Message, type Reply, AssistantMessage, FinalAnswer, ToolRequest,
@@ -10,6 +15,7 @@ import fabric/model.{
 }
 import fabric/view
 import fabric_bench/arm
+import fabric_bench/refunds/solve.{type Write, FlagAccount, IssueRefund}
 import fabric_bench/task
 import gleam/dict
 import gleam/dynamic/decode
@@ -24,6 +30,23 @@ import gleam/string
 /// The scripted model.
 pub fn model() -> model.Model {
   model.new(reply)
+}
+
+/// A model that makes `writes` through the refund desk, one a turn, as the
+/// scripted model does once it has read the workspace, then answers. The
+/// recovery test runs it.
+pub fn writer(writes: List(Write)) -> model.Model {
+  model.new(fn(request: model.Request) {
+    let usage =
+      Some(model.Usage(
+        input_tokens: arm.estimate(request.messages),
+        output_tokens: 40,
+        thought_tokens: None,
+        cache_read_tokens: None,
+        cache_write_tokens: None,
+      ))
+    write_phase(Step(request:, usage:, view: False), writes)
+  })
 }
 
 fn reply(request: model.Request) -> Result(Reply, model.ModelError) {
@@ -59,6 +82,18 @@ fn reply(request: model.Request) -> Result(Reply, model.ModelError) {
       spec.name == "lua" && string.contains(spec.description, "tools." <> name)
     })
   }
+  case has("issue_refund"), has("lua") {
+    True, True -> refunds_in_code(step)
+    True, False -> refunds_by_hand(step)
+    False, _ -> answer_task(step, has, code)
+  }
+}
+
+fn answer_task(
+  step: Step,
+  has: fn(String) -> Bool,
+  code: fn(String) -> Bool,
+) -> Result(Reply, model.ModelError) {
   case code("get_orders"), code("get_ledger_page"), code("get_logs") {
     True, _, _ -> in_code(step, lua_lookup)
     _, True, _ -> in_code(step, lua_ledger())
@@ -445,6 +480,247 @@ fn in_every_service(found: List(String)) -> String {
   })
   |> dict.keys
   |> string.join(", ")
+}
+
+// --- the refund desk: read, then write -----------------------------------------------
+
+/// Lists the workspace, reads each file in order keeping its facts, then
+/// makes the writes the kept facts call for.
+fn refunds_by_hand(step: Step) -> Result(Reply, model.ModelError) {
+  let messages = step.request.messages
+  let made = assistant_calls(messages)
+  let listing =
+    list.find(made, fn(call) { call.name == "list_files" })
+    |> result.try(fn(call) { result_of(messages, call.id) })
+  case listing {
+    Error(Nil) ->
+      calls(step, "", [
+        model.tool_call(
+          id: turn_id(step, "ls"),
+          name: "list_files",
+          arguments_json: "{\"prefix\":\"\"}",
+        ),
+      ])
+    Ok(listing) -> {
+      let paths =
+        plain(listing)
+        |> string.split("\n")
+        |> list.filter_map(fn(line) {
+          case string.split(line, " ") {
+            [path, ..] if path != "" -> Ok(path)
+            _ -> Error(Nil)
+          }
+        })
+      let reads =
+        list.filter_map(made, fn(call) {
+          case call.name {
+            "read_file" ->
+              json.parse(call.arguments_json, {
+                use path <- decode.field("path", decode.string)
+                decode.success(#(call.id, path))
+              })
+              |> result.replace_error(Nil)
+            _ -> Error(Nil)
+          }
+        })
+      let next =
+        list.drop(paths, list.length(reads))
+        |> list.first
+        |> result.map(fn(path) {
+          model.tool_call(
+            id: turn_id(step, "r"),
+            name: "read_file",
+            arguments_json: json.to_string(
+              json.object([#("path", json.string(path))]),
+            ),
+          )
+        })
+      // The file just read, if the last message is its content.
+      let just_read = case list.last(messages) {
+        Ok(ToolResultMessage(id, content)) ->
+          list.key_find(reads, id)
+          |> result.map(fn(path) { #(path, content) })
+        _ -> Error(Nil)
+      }
+      case just_read, next {
+        // Keep the file's facts, and read on or start writing.
+        Ok(#(path, content)), _ -> {
+          let found = solve.facts(path, plain(content))
+          let kept = findings_prefix <> string.join(found, ",")
+          let writes = solve.decide(list.append(kept_findings(messages), found))
+          let then = case next {
+            Ok(next) -> [next]
+            Error(Nil) -> list.take(next_write(step, writes), 1)
+          }
+          case step.view {
+            False -> calls(step, kept, then)
+            True ->
+              calls(step, "", [
+                model.tool_call(
+                  id: turn_id(step, "n"),
+                  name: view.note_tool,
+                  arguments_json: json.to_string(
+                    json.object([#("text", json.string(kept))]),
+                  ),
+                ),
+                model.tool_call(
+                  id: turn_id(step, "e"),
+                  name: view.elide_tool,
+                  arguments_json: json.to_string(
+                    json.object([
+                      #("handles", json.array([handle(content)], json.string)),
+                    ]),
+                  ),
+                ),
+                ..then
+              ])
+          }
+        }
+        Error(Nil), Ok(next) -> calls(step, "", [next])
+        Error(Nil), Error(Nil) ->
+          write_phase(step, solve.decide(kept_findings(messages)))
+      }
+    }
+  }
+}
+
+/// Runs the desk's Lua over the workspace, then makes the writes it
+/// printed.
+fn refunds_in_code(step: Step) -> Result(Reply, model.ModelError) {
+  let messages = step.request.messages
+  let lua_result =
+    assistant_calls(messages)
+    |> list.find(fn(call) { call.name == "lua" })
+    |> result.try(fn(call) { result_of(messages, call.id) })
+  case lua_result {
+    Error(Nil) ->
+      calls(step, "", [
+        model.tool_call(
+          id: turn_id(step, "l"),
+          name: "lua",
+          arguments_json: json.to_string(
+            json.object([#("source", json.string(solve.lua))]),
+          ),
+        ),
+      ])
+    Ok(output) -> write_phase(step, solve.parse_writes(plain(output)))
+  }
+}
+
+/// The next write of `writes` without a receipt, or the final answer.
+fn write_phase(
+  step: Step,
+  writes: List(Write),
+) -> Result(Reply, model.ModelError) {
+  case next_write(step, writes) {
+    [next, ..] -> calls(step, "", [next])
+    [] -> {
+      let refunds =
+        list.count(writes, fn(write) {
+          case write {
+            IssueRefund(..) -> True
+            FlagAccount(..) -> False
+          }
+        })
+      Ok(FinalAnswer(
+        "issued "
+          <> int.to_string(refunds)
+          <> " refunds and flagged "
+          <> int.to_string(list.length(writes) - refunds)
+          <> " accounts",
+        step.usage,
+      ))
+    }
+  }
+}
+
+/// The call for the first of `writes` that has neither a receipt nor a
+/// rejection, if any. A write whose result says it was not made, as a
+/// reconciliation after a lost runner may, is made again.
+fn next_write(step: Step, writes: List(Write)) -> List(model.ToolCall) {
+  let messages = step.request.messages
+  let settled =
+    assistant_calls(messages)
+    |> list.filter_map(fn(call) {
+      use write <- result.try(write_of(call))
+      use content <- result.try(result_of(messages, call.id))
+      case
+        string.contains(content, "RX-")
+        || string.contains(content, "FL-")
+        || string.contains(content, "rejected")
+      {
+        True -> Ok(write)
+        False -> Error(Nil)
+      }
+    })
+  list.filter(writes, fn(write) { !list.contains(settled, write) })
+  |> list.take(1)
+  |> list.map(fn(write) {
+    case write {
+      IssueRefund(order, cents) ->
+        model.tool_call(
+          id: turn_id(step, "w"),
+          name: "issue_refund",
+          arguments_json: json.to_string(
+            json.object([
+              #("order", json.string(order)),
+              #("amount_cents", json.int(cents)),
+            ]),
+          ),
+        )
+      FlagAccount(account, reason) ->
+        model.tool_call(
+          id: turn_id(step, "w"),
+          name: "flag_account",
+          arguments_json: json.to_string(
+            json.object([
+              #("account", json.string(account)),
+              #("reason", json.string(reason)),
+            ]),
+          ),
+        )
+    }
+  })
+}
+
+fn write_of(call: model.ToolCall) -> Result(Write, Nil) {
+  case call.name {
+    "issue_refund" ->
+      json.parse(call.arguments_json, {
+        use order <- decode.field("order", decode.string)
+        use cents <- decode.field("amount_cents", decode.int)
+        decode.success(IssueRefund(order, cents))
+      })
+      |> result.replace_error(Nil)
+    "flag_account" ->
+      json.parse(call.arguments_json, {
+        use account <- decode.field("account", decode.string)
+        use reason <- decode.field("reason", decode.string)
+        decode.success(FlagAccount(account, reason))
+      })
+      |> result.replace_error(Nil)
+    _ -> Error(Nil)
+  }
+}
+
+/// Every call of the model's earlier turns, oldest first.
+fn assistant_calls(messages: List(Message)) -> List(model.ToolCall) {
+  list.flat_map(messages, fn(message) {
+    case message {
+      AssistantMessage(turn) -> turn.calls
+      _ -> []
+    }
+  })
+}
+
+/// The content of the result of the call `id`, if it has one.
+fn result_of(messages: List(Message), id: String) -> Result(String, Nil) {
+  list.find_map(messages, fn(message) {
+    case message {
+      ToolResultMessage(result_id, content) if result_id == id -> Ok(content)
+      _ -> Error(Nil)
+    }
+  })
 }
 
 fn int_range(from: Int, to: Int) -> List(Int) {
