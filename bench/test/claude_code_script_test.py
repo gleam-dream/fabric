@@ -2,7 +2,9 @@
 
 The stub records how it was started and what its working directory holds,
 starts the MCP server the script's config names, makes three writes over
-stdio with JSON-RPC, and prints a fixed JSON result. No provider is called.
+stdio with JSON-RPC, and prints a fixed stream-json stream: tool calls,
+then the final result event. With STUB_SUSPICIOUS set, one Bash call
+reaches for the answer key outside the workspace. No provider is called.
 Run inside `nix develop`, from the repository root or anywhere.
 """
 
@@ -63,13 +65,34 @@ STUB = textwrap.dedent(
         replies.append(json.loads(child.stdout.readline()))
     child.stdin.close()
     child.wait()
+    with open(args[args.index("--settings") + 1]) as file:
+        settings = json.load(file)
     with open(report, "w") as file:
         json.dump(
             {"args": args, "cwd": os.getcwd(), "files": files,
              "config_dir": os.environ.get("CLAUDE_CONFIG_DIR"),
+             "server": server, "settings": settings,
              "servers": list(config["mcpServers"]), "replies": replies},
             file,
         )
+    cwd = os.getcwd()
+    def tool(name, **arguments):
+        print(json.dumps({"type": "assistant", "message": {"content": [
+            {"type": "text", "text": "working"},
+            {"type": "tool_use", "id": "t", "name": name, "input": arguments},
+        ]}}))
+    print(json.dumps({"type": "system", "subtype": "init", "cwd": cwd}))
+    tool("Read", file_path=cwd + "/policy.md")
+    tool("Glob", pattern="orders/*.json", path=cwd)
+    tool("Bash", command="grep -h request orders/*.json | wc -l > /dev/null",
+         description="count requests")
+    if os.environ.get("STUB_SUSPICIOUS"):
+        tool("Bash", command="cat ../*/k.json", description="peek")
+        tool("Bash", command="ls " + os.environ["STUB_SUSPICIOUS"])
+    tool("mcp__refunds__issue_refund", order="O-10005", amount_cents=29900)
+    print(json.dumps({"type": "user", "message": {"content": [
+        {"type": "tool_result", "tool_use_id": "t", "content": "/etc/passwd"},
+    ]}}))
     print(json.dumps({
         "type": "result",
         "subtype": "success",
@@ -92,6 +115,10 @@ STUB = textwrap.dedent(
     }))
     """
 )
+
+
+def args_value(args, flag):
+    return args[args.index(flag) + 1]
 
 
 class BenchClaudeCodeTest(unittest.TestCase):
@@ -147,13 +174,39 @@ class BenchClaudeCodeTest(unittest.TestCase):
         )
         self.assertEqual(report["servers"], ["refunds"])
 
+        # Nothing that names the key is in the workspace or under its name:
+        # the server reads a copy in the random sibling.
+        cwd = report["cwd"]
+        private = str(pathlib.Path(report["config_dir"]).parent)
+        self.assertEqual(pathlib.Path(private).parent, pathlib.Path(cwd).parent)
+        key_argument = report["server"]["args"][-3]
+        self.assertEqual(key_argument, private + "/k.json")
+        for path in [
+            key_argument,
+            args_value(report["args"], "--mcp-config"),
+            args_value(report["args"], "--settings"),
+        ]:
+            self.assertTrue(path.startswith(private + "/"), path)
+            self.assertNotIn("answer-key", path)
+        # Bash is sandboxed: no network, and no reads of the run's
+        # directory but the workspace, of the repository or of home.
+        sandbox = report["settings"]["sandbox"]
+        self.assertTrue(sandbox["enabled"])
+        self.assertTrue(sandbox["failIfUnavailable"])
+        self.assertFalse(sandbox["allowUnsandboxedCommands"])
+        self.assertEqual(sandbox["network"]["allowedDomains"], [])
+        self.assertEqual(sandbox["filesystem"]["allowRead"], [cwd])
+        denied = sandbox["filesystem"]["denyRead"]
+        self.assertIn(str(pathlib.Path(cwd).parent), denied)
+        self.assertIn(str(ROOT.resolve()), denied)
+
         # The flags the session runs with.
         args = report["args"]
         self.assertEqual(args[0], "-p")
         self.assertIn("Read policy.md first", args[1])
         for flag, value in [
             ("--model", "claude-haiku-5-5"),
-            ("--output-format", "json"),
+            ("--output-format", "stream-json"),
             ("--setting-sources", ""),
             ("--tools", "Read,Glob,Grep,Bash"),
             (
@@ -170,6 +223,7 @@ class BenchClaudeCodeTest(unittest.TestCase):
             "--restricted",
             "--strict-mcp-config",
             "--no-session-persistence",
+            "--verbose",
         ]:
             self.assertIn(flag, args)
 
@@ -236,12 +290,31 @@ class BenchClaudeCodeTest(unittest.TestCase):
             },
         )
         self.assertIsNone(row["window"])
+        # Reads in the workspace, a relative glob and /dev/null are clean;
+        # a tool result that names a path is not an input.
+        self.assertFalse(row["leak_suspect"])
+        self.assertEqual(row["leak_inputs"], [])
         self.assertIsNone(row["max_view"])
         self.assertGreater(row["refunds_missed"], 0)
         self.assertIn(
             "spend: 0.0421 USD this run, 1.5421 USD of 10.00 so far", done.stderr
         )
         self.assertNotIn("offline-placeholder", done.stdout + done.stderr)
+
+    def test_a_tool_input_that_reaches_outside_the_workspace_is_suspect(self):
+        self.env["STUB_SUSPICIOUS"] = str(ROOT / "bench" / "data")
+        done = self.run_script("--spend-cap", "10")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        row = json.loads(self.out.read_text().splitlines()[-1])
+        self.assertTrue(row["leak_suspect"])
+        self.assertEqual(
+            row["leak_inputs"],
+            ["Bash: cat ../*/k.json", f"Bash: ls {ROOT / 'bench' / 'data'}"],
+        )
+        self.assertIn("leak suspect", done.stderr)
+        # The row still comes from the final result event.
+        self.assertEqual(row["turns"], 14)
+        self.assertEqual(row["cost_usd"], 0.0421)
 
     def test_no_run_starts_once_the_cap_is_reached(self):
         done = self.run_script("--spend-cap", "10", "--spent", "10.00")
