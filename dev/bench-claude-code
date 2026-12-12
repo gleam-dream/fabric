@@ -19,8 +19,8 @@
 #     names;
 #   - runs `claude -p` in the copy with the refund desk's prompt, no user
 #     or project settings, memory, CLAUDE.md, hooks or other MCP servers,
-#     its own empty config directory, only Read, Glob, Grep, Bash and the
-#     two write tools, and Bash in the CLI's sandbox: no network, and no
+#     its own empty config directory, only Read, Bash and the two write
+#     tools (under --bare the CLI offers no Glob or Grep; Bash searches), and Bash in the CLI's sandbox: no network, and no
 #     reads of the run's directory outside the copy, of the repository or
 #     of the home directory;
 #   - keeps the session's stream-json output, grades the write log, audits
@@ -173,8 +173,8 @@ status=0
     --settings "$private/settings.json" \
     --mcp-config "$private/mcp.json" \
     --strict-mcp-config \
-    --tools "Read,Glob,Grep,Bash" \
-    --allowedTools "Read,Glob,Grep,Bash,mcp__refunds__issue_refund,mcp__refunds__flag_account" \
+    --tools "Read,Bash" \
+    --allowedTools "Read,Bash,mcp__refunds__issue_refund,mcp__refunds__flag_account" \
     --permission-mode dontAsk \
     --disable-slash-commands \
     --no-session-persistence \
