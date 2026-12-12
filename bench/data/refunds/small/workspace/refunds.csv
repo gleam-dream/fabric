@@ -1,0 +1,4 @@
+refund,order,account,issued,amount,currency,note
+RF-7057,O-10058,A-1981,2026-09-18,98.00,USD,agent refund after call
+RF-7047,O-10048,A-3791,2026-10-14,139.00,USD,refund for damaged line
+RF-7049,O-10050,A-6003,2026-10-20,5.00,USD,goodwill credit

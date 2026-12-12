@@ -1,0 +1,10 @@
+payment,order,account,captured_at,amount,currency,status,card,processor_ref,ip_country,risk_score
+PAY-400102,O-10010,A-8919,2026-11-01T18:26,488.99,USD,captured,mastercard ending 7193,auth 758414,US,42
+PAY-400211,O-10020,A-1704,2026-11-02T07:22,701.99,USD,captured,mastercard ending 5088,auth 500198,US,37
+PAY-400311,O-10029,A-8165,2026-11-02T15:36,477.00,USD,captured,amex ending 1755,auth 412184,US,20
+PAY-400419,O-10039,A-1679,2026-11-03T07:27,250.99,USD,captured,amex ending 4913,auth 539793,US,42
+PAY-400079,O-10008,A-7838,2026-11-04T20:35,299.00,CAD,captured,amex ending 4386,auth 779965,CA,39
+PAY-400286,O-10027,A-2785,2026-11-05T10:33,126.99,CAD,captured,visa ending 7895,auth 12727,US,40
+PAY-400473,O-10044,A-8115,2026-11-06T13:39,228.99,EUR,captured,mastercard ending 1405,auth 485661,US,30
+PAY-400144,O-10014,A-4545,2026-11-07T20:41,356.00,USD,captured,mastercard ending 5615,auth 827479,US,40
+PAY-400149,O-10014,A-4545,2026-11-07T20:47,356.00,USD,captured,mastercard ending 5615,auth 874993,US,40

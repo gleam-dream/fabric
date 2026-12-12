@@ -9,12 +9,20 @@
 //// - `logs`: eighteen log pages joined across three services.
 //// - `sales`: a large workspace file summarised with the sandbox's `lua`
 ////   tool, so the file never enters the transcript.
+//// - `refunds` (ADR 0046): a refund desk. The model reads a workspace of
+////   orders, payments, refunds and ledger pages, then writes refunds and
+////   flags; the grader scores its writes, not its answer. `refunds` is the
+////   small workspace (60 orders), `refunds_large` the large one (600).
 
 import fabric/tool
+import fabric_bench/refunds/grade
+import fabric_bench/refunds/workspace as refund_workspace
+import gleam/bit_array
 import gleam/dict
 import gleam/int
 import gleam/list
 import gleam/option
+import gleam/result
 import gleam/set
 import gleam/string
 import json/blueprint/codec.{type Codec}
@@ -23,26 +31,62 @@ pub type Task {
   Task(
     name: String,
     prompt: String,
-    /// The task's application tools, each a read (`tool.read`). A task
-    /// with `files` also gets the sandbox's `lua` tool over a workspace
-    /// seeded with them, as does every task in an arm whose code calls the
-    /// reads.
+    /// The task's application tools, each a read (`tool.read`). Every task
+    /// in an arm whose code calls the reads gets the sandbox's `lua` tool.
     tools: List(tool.Tool(Nil)),
-    /// Workspace files, by path, seeded before the run.
-    files: List(#(String, String)),
-    /// Whether a final answer is right.
-    check: fn(String) -> Bool,
+    /// The files the model reads, and how.
+    workspace: Workspace,
+    /// What makes a run right.
+    goal: Goal,
   )
 }
 
-/// Every task, in the order the runner takes them.
-pub fn all() -> List(Task) {
-  [lookup(), ledger(), logs(), sales()]
+/// A task's files, by path, seeded before the run.
+pub type Workspace {
+  NoFiles
+  /// Read with the sandbox's `lua` tool, in every arm.
+  Sandboxed(files: List(#(String, String)))
+  /// Read with the file reads (`file_reads`) in the arms where the model
+  /// calls the reads, and with the `lua` tool in the code arms.
+  Readable(files: List(#(String, String)))
 }
 
-/// The task named `name`.
+pub fn files(workspace: Workspace) -> List(#(String, String)) {
+  case workspace {
+    NoFiles -> []
+    Sandboxed(files) | Readable(files) -> files
+  }
+}
+
+pub type Goal {
+  /// The final answer is checked.
+  Answer(check: fn(String) -> Bool)
+  /// The run writes through the refund desk (`fabric_bench/refunds/desk`)
+  /// and its write log is graded against `key`.
+  Writes(key: grade.Key)
+}
+
+/// Every task, in the order the runner takes them: those with answers,
+/// then the small refund desk.
+pub fn all() -> List(Task) {
+  [lookup(), ledger(), logs(), sales(), refunds(refund_workspace.Small)]
+}
+
+/// The task named `name`: one of `all`, or `refunds_large`.
 pub fn named(name: String) -> Result(Task, Nil) {
-  list.find(all(), fn(task) { task.name == name })
+  case name {
+    "refunds_large" -> Ok(refunds(refund_workspace.Large))
+    _ -> list.find(all(), fn(task) { task.name == name })
+  }
+}
+
+/// Whether a final answer is right, for a task with an answer; a task
+/// graded on its writes accepts none.
+pub fn check(task: Task, answer: String) -> Bool {
+  case task.goal {
+    Answer(check) -> check(answer)
+    Writes(_) -> False
+  }
 }
 
 // --- deterministic data --------------------------------------------------------
@@ -118,8 +162,8 @@ pub fn lookup() -> Task {
     name: "lookup",
     prompt: "What is the total of all orders of customer C-17, in dollars with cents? Answer with the number only, like 12.34.",
     tools: [get_customer, get_orders],
-    files: [],
-    check: string.contains(_, "475.75"),
+    workspace: NoFiles,
+    goal: Answer(string.contains(_, "475.75")),
   )
 }
 
@@ -229,8 +273,8 @@ pub fn ledger() -> Task {
     name: "ledger",
     prompt: "Audit the invoice ledger. Read every page with get_ledger_page. Find every invoice that was approved by the same person who requested it (approved_by equals requested_by). Answer with the ids of all such invoices, as a comma-separated list, and nothing else.",
     tools: [get_page],
-    files: [],
-    check: fn(answer) { invoice_ids(answer) == expected },
+    workspace: NoFiles,
+    goal: Answer(fn(answer) { invoice_ids(answer) == expected }),
   )
 }
 
@@ -331,8 +375,8 @@ pub fn logs() -> Task {
     name: "logs",
     prompt: "One request failed in all three services (gateway, orders, billing): its trace id has an ERROR line in each service's logs, possibly at different hours. Some other traces have ERROR lines in only two services. Read the logs for every service and hour (1 to 6) with get_logs and find the trace id that has an ERROR in all three services. Answer with that trace id only.",
     tools: [get_logs],
-    files: [],
-    check: string.contains(_, culprit()),
+    workspace: NoFiles,
+    goal: Answer(string.contains(_, culprit())),
   )
 }
 
@@ -385,9 +429,61 @@ pub fn sales() -> Task {
     name: "sales",
     prompt: "The workspace file sales.csv (columns id,region,item,cents; about 3000 rows) holds this quarter's sales. Report the total revenue per region in dollars with cents, one line per region like 'north: 1234.56'. Use the lua tool; the file is too large to read whole.",
     tools: [],
-    files: [#("sales.csv", csv)],
-    check: fn(answer) { list.all(expected, string.contains(answer, _)) },
+    workspace: Sandboxed([#("sales.csv", csv)]),
+    goal: Answer(fn(answer) { list.all(expected, string.contains(answer, _)) }),
   )
+}
+
+// --- refunds -----------------------------------------------------------------------
+
+pub fn refunds(size: refund_workspace.Size) -> Task {
+  let generated = refund_workspace.generate(size)
+  Task(
+    name: case size {
+      refund_workspace.Small -> "refunds"
+      refund_workspace.Large -> "refunds_large"
+    },
+    prompt: "You work a refund desk. The workspace holds orders, payment exports, refunds already issued, ledger pages and policy.md. Read policy.md first and follow it: work through every order with a customer request, issue each refund the evidence supports with issue_refund, and flag each account the policy says to flag with flag_account. When every order is handled, answer with one line saying how many refunds you issued and how many accounts you flagged.",
+    tools: [],
+    workspace: Readable(generated.files),
+    goal: Writes(generated.key),
+  )
+}
+
+/// The reads of a workspace's `files` the model calls: `list_files`, the
+/// sorted paths under a prefix, and `read_file`, a file's text.
+pub fn file_reads(files: List(#(String, String))) -> List(tool.Tool(Nil)) {
+  [
+    tool.define(
+      "list_files",
+      "Lists the workspace's file paths that start with prefix, one per line, sorted, each with its size in bytes. An empty prefix lists every file.",
+      one_field("prefix", codec.string()),
+      codec.string(),
+    )
+      |> tool.read(fn(_context, _call, prefix: String) {
+        files
+        |> list.filter(fn(file) { string.starts_with(file.0, prefix) })
+        |> list.sort(fn(a, b) { string.compare(a.0, b.0) })
+        |> list.map(fn(file) {
+          file.0
+          <> " ("
+          <> int.to_string(bit_array.byte_size(bit_array.from_string(file.1)))
+          <> " bytes)"
+        })
+        |> string.join("\n")
+        |> Ok
+      }),
+    tool.define(
+      "read_file",
+      "Returns the text of the workspace file at path, as list_files names it.",
+      one_field("path", codec.string()),
+      codec.string(),
+    )
+      |> tool.read(fn(_context, _call, path: String) {
+        list.key_find(files, path)
+        |> result.replace_error("no such file: " <> path)
+      }),
+  ]
 }
 
 /// A codec for an object with one field.

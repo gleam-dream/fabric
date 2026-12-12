@@ -10,6 +10,8 @@ import fabric/tool
 import fabric/view
 import fabric_bench/arm.{type Arm}
 import fabric_bench/price
+import fabric_bench/refunds/desk
+import fabric_bench/refunds/grade
 import fabric_bench/task.{type Task}
 import fabric_sandbox
 import fabric_sandbox/persistence
@@ -19,7 +21,7 @@ import gleam/erlang/process.{type Subject}
 import gleam/int
 import gleam/json
 import gleam/list
-import gleam/option.{type Option, None}
+import gleam/option.{type Option, None, Some}
 import gleam/string
 import gleam/time/duration
 import gleam/time/timestamp
@@ -46,7 +48,9 @@ pub type Row {
     model: String,
     round: Int,
     window: Int,
-    /// Whether the run completed with an answer the task's check accepts.
+    /// Whether the run completed with an answer the task's check accepts,
+    /// or, for a task graded on its writes, whether its writes succeed
+    /// (`grade.Score.success`) however the run ended.
     success: Bool,
     /// `completed`, or how the run ended otherwise.
     outcome: String,
@@ -76,6 +80,8 @@ pub type Row {
     model_ms: Int,
     wall_ms: Int,
     answer: String,
+    /// The grade of the run's write log, for a task graded on its writes.
+    writes: Option(grade.Score),
   )
 }
 
@@ -94,11 +100,22 @@ pub fn run(
     |> arm.paced(settings.gap_ms, process.sleep)
     |> arm.wrap(arm, settings.window, observe)
   let reads = list.map(task.tools, tool.callable_from(_, arm.callers(arm)))
-  let #(tools, release) = case task.files, arm.callers(arm) {
-    [], tool.Direct -> #(reads, fn() { Nil })
-    files, _ -> {
-      let #(lua, release) = sandbox_tool(id, files)
+  let #(reads, release) = case task.workspace, arm.callers(arm) {
+    task.NoFiles, tool.Direct -> #(reads, fn() { Nil })
+    task.Readable(files), tool.Direct -> #(
+      list.append(task.file_reads(files), reads),
+      fn() { Nil },
+    )
+    workspace, _ -> {
+      let #(lua, release) = sandbox_tool(id, task.files(workspace))
       #([lua, ..reads], release)
+    }
+  }
+  let #(tools, policy, ledger) = case task.goal {
+    task.Answer(_) -> #(reads, policy.always_allow(), None)
+    task.Writes(_) -> {
+      let ledger = desk.start()
+      #(list.append(reads, desk.tools(ledger)), desk.policy(), Some(ledger))
     }
   }
   let assert Ok(the_agent) =
@@ -108,8 +125,9 @@ pub fn run(
           "bench-" <> task.name <> "-" <> arm.name(arm),
           model,
           tools,
-          policy.always_allow(),
+          policy,
         )
+        |> agent.with_approvers(desk.approvers())
         |> agent.with_system_prompt(arm.system_prompt(arm, settings.window))
         |> agent.with_max_turns(80)
         |> agent.with_tool_timeout(run.After(duration.seconds(30)))
@@ -137,11 +155,29 @@ pub fn run(
       prompt: task.prompt,
       correlation: None,
     )
-  let status = fabric.await(handle, within: duration.minutes(25))
+  let status = case task.goal, ledger {
+    task.Writes(key), Some(ledger) ->
+      desk.drive(
+        handle,
+        key,
+        ledger,
+        timestamp.add(started, duration.minutes(25)),
+      )
+    _, _ -> fabric.await(handle, within: duration.minutes(25))
+  }
   let wall = timestamp.difference(started, timestamp.system_time())
   let assert Ok(snapshot) = fabric.snapshot(handle)
   let assert Ok(Nil) = store.stop(runs)
   release()
+  let writes = case task.goal, ledger {
+    task.Writes(key), Some(ledger) -> {
+      let log = desk.log(ledger)
+      desk.stop(ledger)
+      let assert Ok(score) = grade.grade(key, log)
+      Some(score)
+    }
+    _, _ -> None
+  }
   let #(outcome, answer) = case status {
     Ok(run.Finished(run.Completed(answer))) -> #("completed", answer)
     Ok(run.Finished(other)) -> #(run.describe_outcome(other), "")
@@ -160,7 +196,10 @@ pub fn run(
     model: settings.model_name,
     round: settings.round,
     window: settings.window,
-    success: outcome == "completed" && task.check(answer),
+    success: case writes {
+      Some(score) -> score.success
+      None -> outcome == "completed" && task.check(task, answer)
+    },
     outcome: string.slice(outcome, 0, 300),
     turns: snapshot.turns_used,
     input_tokens: snapshot.usage.input_tokens,
@@ -168,17 +207,9 @@ pub fn run(
     cache_write_tokens: cache_write,
     output_tokens: snapshot.usage.output_tokens,
     unreported_replies: snapshot.usage.unreported_replies,
-    cost: case snapshot.usage.unreported_replies {
-      0 -> price.of(settings.model_name) |> option.from_result
-      _ -> None
-    }
-      |> option.map(price.cost(
-        _,
-        input: snapshot.usage.input_tokens,
-        cache_read:,
-        cache_write:,
-        output: snapshot.usage.output_tokens,
-      )),
+    cost: price.of(settings.model_name)
+      |> option.from_result
+      |> option.then(price.run_cost(_, snapshot.replies)),
     max_view: largest(sizes, 0),
     transcript: arm.estimate(snapshot.transcript),
     view_calls: list.fold(snapshot.transcript, 0, fn(total, message) {
@@ -195,6 +226,7 @@ pub fn run(
     }),
     wall_ms: duration.to_milliseconds(wall),
     answer: string.slice(answer, 0, 300),
+    writes:,
   )
 }
 
@@ -282,5 +314,30 @@ pub fn to_json(row: Row) -> json.Json {
     #("model_ms", json.int(row.model_ms)),
     #("wall_ms", json.int(row.wall_ms)),
     #("answer", json.string(row.answer)),
+    #(
+      "refunds_correct",
+      writes_column(row, fn(score) { score.refunds_correct }),
+    ),
+    #("refunds_wrong", writes_column(row, fn(score) { score.refunds_wrong })),
+    #("refunds_missed", writes_column(row, fn(score) { score.refunds_missed })),
+    #(
+      "refunds_duplicate",
+      writes_column(row, fn(score) { score.refunds_duplicate }),
+    ),
+    #("rejected", writes_column(row, fn(score) { score.rejected })),
+    #("flags_right", writes_column(row, fn(score) { score.flags_right })),
+    #("flags_wrong", writes_column(row, fn(score) { score.flags_wrong })),
+    #("flags_missed", writes_column(row, fn(score) { score.flags_missed })),
+    #(
+      "write_problems",
+      json.nullable(row.writes, fn(score) {
+        json.array(list.take(score.problems, 20), json.string)
+      }),
+    ),
   ])
+}
+
+/// A count of the run's write grade, `null` for a task without writes.
+fn writes_column(row: Row, count: fn(grade.Score) -> Int) -> json.Json {
+  json.nullable(option.map(row.writes, count), json.int)
 }
