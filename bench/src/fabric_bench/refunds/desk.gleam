@@ -40,6 +40,14 @@ pub const refund_tool = "issue_refund"
 
 pub const flag_tool = "flag_account"
 
+/// What the model reads about `issue_refund`, in every harness.
+pub const refund_description =
+  "Issues a refund of amount_cents, in cents of the order's own currency, to order. A refund over 10000 cents (100.00) waits for a reviewer's approval; a rejected refund did not happen. Returns the refund's receipt."
+
+/// What the model reads about `flag_account`, in every harness.
+pub const flag_description =
+  "Flags account for the risk team's review, with a short reason. Returns the flag's receipt."
+
 // --- the ledger -------------------------------------------------------------------------
 
 /// The payment system the writes go to, and their log.
@@ -107,7 +115,7 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
           case state.gate(applies) {
             False -> actor.continue(State(..state, applies:))
             True -> {
-              let receipt = receipt_of(entry, applies)
+              let receipt = receipt_text(entry, applies)
               process.send(reply, receipt)
               actor.continue(
                 State(
@@ -137,7 +145,8 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
   }
 }
 
-fn receipt_of(entry: grade.Entry, number: Int) -> String {
+/// The receipt of `entry`, the `number`th write applied (from 1).
+pub fn receipt_text(entry: grade.Entry, number: Int) -> String {
   let id = string.pad_start(int.to_string(number), 4, "0")
   case entry {
     grade.RefundEntry(order:, amount_cents:, ..) ->
@@ -167,7 +176,7 @@ pub fn receipt(ledger: Ledger, request: String) -> Result(String, Nil) {
 pub fn refund_definition() -> tool.Definition(grade.Refund, String) {
   tool.define(
     refund_tool,
-    "Issues a refund of amount_cents, in cents of the order's own currency, to order. A refund over 10000 cents (100.00) waits for a reviewer's approval; a rejected refund did not happen. Returns the refund's receipt.",
+    refund_description,
     {
       use order <- codec.field(
         "order",
@@ -188,7 +197,7 @@ pub fn refund_definition() -> tool.Definition(grade.Refund, String) {
 pub fn flag_definition() -> tool.Definition(#(String, String), String) {
   tool.define(
     flag_tool,
-    "Flags account for the risk team's review, with a short reason. Returns the flag's receipt.",
+    flag_description,
     {
       use account <- codec.field(
         "account",
