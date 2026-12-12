@@ -314,11 +314,22 @@ fn temp_joined(value: String) -> String {
   }
 }
 
+/// `text` after a TMPDIR reference without the brackets and quotes that close
+/// it and, for a concatenation such as `"TMPDIR"] + "/x"`, the `+` and the
+/// quote that opens the next string. A separate argument keeps its space.
 fn drop_joiners(text: String) -> String {
+  let rest = drop_leading(text, "\"'}])")
+  case string.trim_start(rest) {
+    "+" <> after -> drop_leading(string.trim_start(after), "\"'")
+    _ -> rest
+  }
+}
+
+fn drop_leading(text: String, characters: String) -> String {
   case string.pop_grapheme(text) {
     Ok(#(character, rest)) ->
-      case string.contains("\"'}]) +", character) {
-        True -> drop_joiners(rest)
+      case string.contains(characters, character) {
+        True -> drop_leading(rest, characters)
         False -> text
       }
     Error(Nil) -> text

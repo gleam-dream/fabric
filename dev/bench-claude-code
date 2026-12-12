@@ -160,7 +160,10 @@ with open(f"{private}/mcp.json", "w") as file:
 # reads of the run's directory but the workspace, of the repository or of
 # the home directory. Without a sandbox Bash fails rather than run
 # unconfined.
+# The CLI keeps the OAuth token for its own requests; Bash's subprocesses
+# start without credential variables.
 settings = {
+    "env": {"CLAUDE_CODE_SUBPROCESS_ENV_SCRUB": "1"},
     "sandbox": {
         "enabled": True,
         "failIfUnavailable": True,
@@ -185,6 +188,7 @@ status=0
 (
   cd "$workspace"
   env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN \
+    -u CLAUDE_CODE_USE_BEDROCK -u CLAUDE_CODE_USE_VERTEX -u CLAUDE_CODE_USE_FOUNDRY \
     CLAUDE_CONFIG_DIR="$config" \
     DISABLE_AUTOUPDATER=1 \
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \

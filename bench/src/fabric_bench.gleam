@@ -107,6 +107,11 @@ fn start() -> Result(Nil, String) {
     },
     "BENCH_RECORD records one round of the view and code arms: set BENCH_ARMS to some of view,code,code_only and BENCH_ROUNDS=1",
   )
+  // A cassette replays at llm_wire's default limits, so it is recorded at them.
+  use <- guard(
+    result.is_ok(record) && wire_limits() != [],
+    "BENCH_RECORD records at llm_wire's default limits, which the replays use: unset BENCH_RAISE_LIMITS",
+  )
   use source <- result.try(source(setting("BENCH_PROVIDER", "scripted")))
   use source <- result.try(capped(source, envoy.get("BENCH_SPEND_CAP_USD")))
   use rows <- result.try(

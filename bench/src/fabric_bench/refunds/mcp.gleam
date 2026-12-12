@@ -31,6 +31,9 @@
 
 import fabric_bench/refunds/desk
 import fabric_bench/refunds/grade
+import fabric_bench/refunds/workspace
+import gleam/bit_array
+import gleam/bool
 import gleam/erlang/charlist.{type Charlist}
 import gleam/erlang/process.{type Subject}
 import gleam/int
@@ -86,6 +89,15 @@ fn setup(arguments: List(String)) -> Result(server.Server(Nil), String) {
         int.parse(threshold)
         |> result.replace_error("the threshold is not a number of cents"),
       )
+      // The tool text and the receipts state the policy's threshold.
+      use <- bool.guard(
+        threshold != workspace.approval_cents,
+        Error(
+          "the threshold must be the policy's "
+          <> int.to_string(workspace.approval_cents)
+          <> " cents",
+        ),
+      )
       Ok(service(start(key, threshold, log_path)))
     }
     _ -> Error("usage: ANSWER_KEY_PATH THRESHOLD_CENTS WRITE_LOG_PATH")
@@ -104,15 +116,16 @@ type Write {
   Write(entry: grade.Entry, reply: Subject(Result(String, String)))
 }
 
+/// `bytes` is the log's length after the last write that reached it.
 type State {
-  State(log_path: String, applies: Int)
+  State(log_path: String, applies: Int, bytes: Int)
 }
 
 /// A desk over `key` that sends a refund over `threshold` cents to the
 /// reviewer and appends every request to the file at `log_path`.
 fn start(key: grade.Key, threshold: Int, log_path: String) -> Desk {
   let assert Ok(started) =
-    actor.new(State(log_path:, applies: 0))
+    actor.new(State(log_path:, applies: 0, bytes: log_size(log_path)))
     |> actor.on_message(record)
     |> actor.start
   Desk(key:, threshold:, subject: started.data)
@@ -127,16 +140,40 @@ fn record(state: State, write: Write) -> actor.Next(State, Write) {
   case simplifile.append(state.log_path, line) {
     Ok(Nil) -> {
       process.send(write.reply, Ok(desk.receipt_text(write.entry, applies)))
-      actor.continue(State(..state, applies:))
+      let bytes = state.bytes + bit_array.byte_size(<<line:utf8>>)
+      actor.continue(State(..state, applies:, bytes:))
     }
-    // A write the log does not hold did not happen.
+    // A write the log does not hold did not happen. A partial line would
+    // leave the log ungradable, so the log goes back to its last length.
     Error(error) -> {
+      truncate(state.log_path, state.bytes)
       process.send(
         write.reply,
         Error("the write log failed: " <> simplifile.describe_error(error)),
       )
       actor.continue(state)
     }
+  }
+}
+
+fn log_size(path: String) -> Int {
+  case simplifile.read_bits(path) {
+    Ok(bits) -> bit_array.byte_size(bits)
+    Error(_) -> 0
+  }
+}
+
+fn truncate(path: String, bytes: Int) -> Nil {
+  case simplifile.read_bits(path) {
+    Ok(bits) ->
+      case bit_array.slice(bits, 0, bytes) {
+        Ok(kept) -> {
+          let _ = simplifile.write_bits(path, kept)
+          Nil
+        }
+        Error(Nil) -> Nil
+      }
+    Error(_) -> Nil
   }
 }
 

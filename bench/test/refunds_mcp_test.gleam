@@ -324,10 +324,11 @@ pub fn audit_still_catches_a_parent_after_the_temp_directory_test() {
     [
       bash_event("cat $TMPDIR/../k.json"),
       bash_event("cat /etc/passwd"),
+      bash_event("ls $TMPDIR /etc/passwd"),
     ]
     |> string.join("\n")
   assert list.length(
       claude_code.audit(stream, ["/run/workspace", "/run/config"], []),
     )
-    == 2
+    == 3
 }

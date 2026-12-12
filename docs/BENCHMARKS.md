@@ -222,13 +222,17 @@ fabric_bench/refunds/regenerate` writes both sizes again, and a test fails
   The session runs with no user or project settings, memory, CLAUDE.md,
   hooks or other MCP servers (`--restricted`,
   `--setting-sources ""`, `--strict-mcp-config` and an empty
-  `CLAUDE_CONFIG_DIR`), in `dontAsk` mode with only those tools allowed, at
-  most 80 turns and the spend left under the cap as `--max-budget-usd`.
+  `CLAUDE_CONFIG_DIR`), in `dontAsk` mode with only those tools allowed,
+  `--max-turns 80` and the spend left under the cap as `--max-budget-usd`.
+  Bash's subprocesses start without credential variables
+  (`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`).
   It signs in with the Claude subscription through `CLAUDE_CODE_OAUTH_TOKEN`
   (from `claude setup-token`), with `ANTHROPIC_API_KEY` removed from its
   environment: the API refused promotional credit for Claude Code's requests,
   and `--bare`, which reads only the API key, also drops Glob and Grep. Its
-  `cost_usd` is the CLI's API-equivalent figure, not a charge.
+  `cost_usd` is the CLI's API-equivalent figure, not a charge, and prices
+  cache writes at the one-hour rate, 2x input, where the bench's table
+  uses the five-minute 1.25x.
 - **Keeping the key out of reach.** The server reads a copy of the key under
   a neutral name in a sibling of the workspace with a random name, which
   also holds the MCP config, the settings, the write log and the stream;
@@ -246,7 +250,8 @@ fabric_bench/refunds/regenerate` writes both sizes again, and a test fails
   the repository, `answer-key`, `bench/data` or `mcp.json`; `leak_inputs`
   lists them. A suspect is a run to read, not a proven leak.
 - **Claude Code's row.** The runner's columns with the arm `claude_code`,
-  from the stream's final `result` event: `turns` (`num_turns`), tokens,
+  from the stream's final `result` event: `turns` (`num_turns`, which
+  counts tool calls, not model requests as Fabric's `turns` does), tokens,
   cache reads and writes summed over `modelUsage`, `cost_usd`
   (`total_cost_usd`), `model_ms` (`duration_api_ms`) and `wall_ms`
   (`duration_ms`). The window and view columns are `null`; `cli_version`,
@@ -531,15 +536,23 @@ tool on either side. A code arm also runs programs: Fabric's Lua in the
 sandbox, which may call only those two reads, and Claude Code's Bash, where
 the model wrote Python with the whole Unix toolset. Both write through the
 same desk, receipts, approval rule and oracle reviewer, under the same
-prompt, the same 80-turn limit and a 100k-token window: `--window 100000`
-for Fabric, `--autocompact 100000` (the CLI's least) for Claude Code.
+prompt and a 100k-token window: `--window 100000` for Fabric,
+`--autocompact 100000` (the CLI's least) for Claude Code. Fabric stops at 80
+model requests; Claude Code ran with `--max-turns 80`, and no run of it made
+more than 20 model requests.
 
 Fabric ran on the API key. Claude Code ran on a Claude subscription: the
 API refused promotional credit for Claude Code's requests, and its
 `cost_usd` is the CLI's figure for the same tokens at API prices, not a
-charge. Fabric's costs are the bench's table: $0.10/M input, $0.50/M output,
-cache reads at 0.1x and five-minute cache writes at 1.25x, all five times
-higher in a request over 100k tokens.
+charge. Costs below are the bench's table for both sides: $0.10/M input,
+$0.50/M output, cache reads at 0.1x and five-minute cache writes at 1.25x,
+all five times higher in a request over 100k tokens. The CLI's own figure
+prices cache writes at 2x, the one-hour rate: $0.088 and $0.036 for the two
+large Claude Code arms below.
+
+Claude Code's `num_turns` counts tool calls. The requests below count model
+requests on both sides: Fabric's `turns`, and the distinct assistant message
+ids in each Claude Code run's kept stream.
 
 Commands:
 
@@ -562,19 +575,19 @@ Large desk, about 251k tokens of evidence, 100 refunds and 20 flags due.
 Success counts runs with every refund and flag right; figures are means
 with the range of the three rounds.
 
-| Side        | Code | Arm                        | Success | Refunds right |         Turns |           Cost (range) | Seconds |
-| ----------- | ---- | -------------------------- | ------- | ------------- | ------------: | ---------------------: | ------: |
-| Fabric      | no   | `compact`                  | 0/3     | 0, 0, 0       |             3 |                $0.0030 |      13 |
-| Fabric      | no   | `view`                     | 0/3     | 31, 1, 0      |     33 (8–80) | $0.070 ($0.009–$0.190) |      92 |
-| Claude Code | no   | `claude_code_files`        | 0/3     | 0, 0, 0       |    55 (43–66) | $0.088 ($0.084–$0.091) |     198 |
-| Fabric      | yes  | `code_only`                | 1/3     | 100, 26, 0    |    15 (10–24) | $0.013 ($0.007–$0.021) |      65 |
-| Fabric      | yes  | `code_only`, raised limits | 3/3     | 100 each      |    14 (11–17) | $0.016 ($0.014–$0.018) |      67 |
-| Claude Code | yes  | `claude_code`              | 3/3     | 100 each      | 134 (132–136) | $0.036 ($0.034–$0.037) |     110 |
+| Side        | Code | Arm                        | Success | Refunds right |   Requests |           Cost (range) | Seconds |
+| ----------- | ---- | -------------------------- | ------- | ------------- | ---------: | ---------------------: | ------: |
+| Fabric      | no   | `compact`                  | 0/3     | 0, 0, 0       |          3 |                $0.0030 |      13 |
+| Fabric      | no   | `view`                     | 0/3     | 31, 1, 0      |  33 (8–80) | $0.070 ($0.009–$0.190) |      92 |
+| Claude Code | no   | `claude_code_files`        | 0/3     | 0, 0, 0       |    8 (7–9) | $0.070 ($0.067–$0.073) |     198 |
+| Fabric      | yes  | `code_only`                | 1/3     | 100, 26, 0    | 15 (10–24) | $0.013 ($0.007–$0.021) |      65 |
+| Fabric      | yes  | `code_only`, raised limits | 3/3     | 100 each      | 14 (11–17) | $0.016 ($0.014–$0.018) |      67 |
+| Claude Code | yes  | `claude_code`              | 3/3     | 100 each      | 17 (12–20) | $0.030 ($0.028–$0.032) |     110 |
 
 Small desk, about 26k tokens, 10 refunds and 2 flags due: every one of the
-15 runs was right. Mean cost: Fabric `code_only` $0.0058 in 8 turns,
-`view` $0.0114 and `compact` $0.0118 in 4, Claude Code with Bash $0.0154 in
-24, without Bash $0.0336 in 39.
+15 runs was right. Mean cost: Fabric `code_only` $0.0058 in 8 requests,
+`view` $0.0114 and `compact` $0.0118 in 4, Claude Code with Bash $0.0124 in
+10, without Bash $0.0267 in 5.
 
 No run issued a wrong refund, a duplicate or a wrong flag, and the
 reviewer rejected nothing.
@@ -582,20 +595,20 @@ reviewer rejected nothing.
 - **Code decides whether the large desk is done.** No run without code
   finished it on either side; with code both sides finished it. In
   Claude Code's code runs the model read through about a dozen Bash calls,
-  most of them Python over every page, and spent the rest of its turns on
-  the 120 writes.
+  most of them Python over every page, and made the 120 writes in batches:
+  about 130 tool calls in 12 to 20 requests.
 - **Without code, the runs fail differently.** Fabric's `compact` saw that
   the evidence would not fit and stopped at turn 3. `view` paged until it
   stopped on its own or reached the turn limit; its first round issued 31
   refunds and every flag. Claude Code's CLI ended two runs itself
   ("Autocompact is thrashing": the context refilled within three turns of
   each compaction), and its model stopped the third.
-- **With code, Fabric used fewer turns and spent less.** At the raised
-  limits Fabric's code arm took 14 turns to Claude Code's 134, cost $0.016
-  to $0.036 and took 67 seconds to 110, with the weaker toolbox: Lua that
-  may call two reads, against Python and the Unix tools. Most of the turn
-  gap is the writes: Haiku sent many write calls in one Fabric reply and
-  about one per turn in Claude Code.
+- **With code, Fabric sent less and spent less.** At the raised limits
+  both harnesses took a similar number of requests, 14 for Fabric to 17,
+  and Haiku batched its calls in both. Fabric sent 241k input tokens to
+  Claude Code's 657k and 18k output to 28k, cost $0.016 to $0.030 and took
+  67 seconds to 110, with the weaker toolbox: Lua that may call two reads,
+  against Python and the Unix tools.
 - **llm_wire's default limits cut Fabric's code arm short.** Two of three
   runs at the defaults ended with "Limit active_blocks exceeded: 65 > 64":
   the model batched 65 tool calls into one reply. `--raise-limits` sets 256
@@ -617,8 +630,10 @@ and fail pattern matched the rounds above; their data is in the other
 `2026-12-12-*` files, and the first row of
 [`2026-12-12-claude-code-claude-haiku-5-5.jsonl`](../bench/results/2026-12-12-claude-code-claude-haiku-5-5.jsonl)
 is the run the API refused for credit. The leak audit flagged several
-Claude Code runs; each was read, and none named the key or its directory:
-the flags came from slashes in the programs the model wrote.
+Claude Code runs, and each was read. In one pilot run a Bash input named a
+saved tool output under the config directory, then inside the key's
+directory, which led to the move above; no input named the key. The other
+flags came from slashes in the programs the model wrote.
 
 ### Limits
 
