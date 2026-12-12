@@ -436,6 +436,11 @@ pub fn sales() -> Task {
 
 // --- refunds -----------------------------------------------------------------------
 
+/// The refund desk's prompt, in every arm and in a Claude Code session
+/// (`dev/bench-claude-code`).
+pub const refunds_prompt =
+  "You work a refund desk. The workspace holds orders, payment exports, refunds already issued, ledger pages and policy.md. Read policy.md first and follow it: work through every order with a customer request, issue each refund the evidence supports with issue_refund, and flag each account the policy says to flag with flag_account. When every order is handled, answer with one line saying how many refunds you issued and how many accounts you flagged."
+
 pub fn refunds(size: refund_workspace.Size) -> Task {
   let generated = refund_workspace.generate(size)
   Task(
@@ -443,7 +448,7 @@ pub fn refunds(size: refund_workspace.Size) -> Task {
       refund_workspace.Small -> "refunds"
       refund_workspace.Large -> "refunds_large"
     },
-    prompt: "You work a refund desk. The workspace holds orders, payment exports, refunds already issued, ledger pages and policy.md. Read policy.md first and follow it: work through every order with a customer request, issue each refund the evidence supports with issue_refund, and flag each account the policy says to flag with flag_account. When every order is handled, answer with one line saying how many refunds you issued and how many accounts you flagged.",
+    prompt: refunds_prompt,
     tools: [],
     workspace: Readable(generated.files),
     goal: Writes(generated.key),

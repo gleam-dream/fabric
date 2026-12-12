@@ -237,6 +237,7 @@ fn replayed_in(recording: provider.Recording, name: String, arm: Arm) -> Nil {
       recording.provider,
       provider.replay_key,
       recording.model,
+      [],
     )
   let row =
     runner.run(
@@ -355,6 +356,7 @@ pub fn every_anthropic_request_prepares_with_its_cache_marks_test() {
           provider.Anthropic,
           provider.replay_key,
           provider.anthropic_recording.model,
+          [],
         )
       let failures = process.new_subject()
       let both =
@@ -430,4 +432,43 @@ pub fn the_spend_cap_refuses_calls_once_reached_test() {
   assert !refused.success
   assert string.contains(refused.outcome, "spend cap")
   assert process.receive(sent, 0) == Error(Nil)
+}
+
+// --- llm_wire's limits ---------------------------------------------------------------
+
+/// A request over llm_wire's 1 MiB default is refused before it is sent;
+/// with `provider.raised_limits` it goes out. Both limits pass through the
+/// same `llm_wire.with_limit`.
+pub fn raised_limits_let_a_request_past_one_mebibyte_test() {
+  let assert Ok(task) = task.named("lookup")
+  let first = process.new_subject()
+  let capture =
+    model.new(fn(request) {
+      process.send(first, request)
+      model.call(scripted.model(), request)
+    })
+  let _row = runner.run(task, View, capture, settings("scripted"))
+  let assert Ok(request) = process.receive(first, 0)
+  let large =
+    model.Request(..request, messages: [
+      model.UserMessage(string.repeat("x", 2_000_000)),
+    ])
+  let sent = fn(limits) {
+    let assert Ok(client) =
+      http_testing.playback(http_testing.script([]), provider.http())
+    let anthropic =
+      provider.model(
+        client,
+        provider.Anthropic,
+        provider.replay_key,
+        provider.anthropic_recording.model,
+        limits,
+      )
+    let _ = model.call(anthropic, large)
+    let assert Ok(verdict) = http_testing.verify(client)
+    http_gun.stop(client)
+    list.length(verdict.exhausted)
+  }
+  assert sent([]) == 0
+  assert sent(provider.raised_limits) == 1
 }
