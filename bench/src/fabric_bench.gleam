@@ -6,7 +6,8 @@
 ////   `anthropic`. A provider's key comes from its own variable
 ////   (`GEMINI_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`).
 //// - `BENCH_MODEL`: the model id; each provider has a default.
-//// - `BENCH_TASKS`: `lookup,ledger,logs,sales` by default.
+//// - `BENCH_TASKS`: `lookup,ledger,logs,sales` by default; `refunds` and
+////   `refunds_large` name the refund desk at its two sizes (ADR 0046).
 //// - `BENCH_ARMS`: `full,compact,view,code,code_only` by default.
 //// - `BENCH_ROUNDS` (1), `BENCH_WINDOW` (48000), `BENCH_GAP_MS` (0).
 //// - `BENCH_OUT`: the JSON Lines file rows are appended to. After the
