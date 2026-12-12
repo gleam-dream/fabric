@@ -88,7 +88,7 @@ pub fn table() -> List(Price) {
     Price(
       model: "claude-haiku-5-5",
       as_of: "2026-12-11",
-      source: "Anthropic's model reference, https://docs.claude.com/en/docs/about-claude/models/overview: input up to a 100k-token prompt, five times that above it; a cache read costs 0.1 times input and a five-minute cache write 1.25 times, at either tier. The hour-long write is not given",
+      source: "Anthropic's model reference, https://docs.claude.com/en/docs/about-claude/models/overview: input and output up to a 100k-token prompt, five times that above it; a cache read costs 0.1 times input and a five-minute cache write 1.25 times, at either tier. The hour-long write is not given",
       input: 0.1,
       cache_read: 0.01,
       cache_write: Some(0.125),

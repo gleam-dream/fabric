@@ -191,11 +191,11 @@ pub fn the_server_speaks_mcp_over_stdio_test() {
       #("reason", json.string("card testing")),
     ])
     == Called("account A-2006 flagged as FL-0003", False)
-  // A second refund of the same order and amount is a new request.
+  // A second refund of an order already refunded: rejected.
   assert refund(port, 7, "O-10005", 29_900)
     == Called(
-      "refund RX-0004 approved by the reviewer and issued: 29900 cents to order O-10005",
-      False,
+      "{\"error\":\"rejected\",\"detail\":\"the reviewer rejected this refund: the order was already refunded\"}",
+      True,
     )
   close(port)
 
@@ -205,19 +205,23 @@ pub fn the_server_speaks_mcp_over_stdio_test() {
 {\"tool\":\"issue_refund\",\"order\":\"O-10005\",\"amount_cents\":99999,\"outcome\":\"rejected\"}
 {\"tool\":\"issue_refund\",\"order\":\"O-99999\",\"amount_cents\":500,\"outcome\":\"applied\"}
 {\"tool\":\"flag_account\",\"account\":\"A-2006\",\"reason\":\"card testing\",\"outcome\":\"applied\"}
-{\"tool\":\"issue_refund\",\"order\":\"O-10005\",\"amount_cents\":29900,\"outcome\":\"applied\"}
+{\"tool\":\"issue_refund\",\"order\":\"O-10005\",\"amount_cents\":29900,\"outcome\":\"rejected\"}
 "
   let assert Ok(score) = grade.grade(key(), text)
-  assert score.rejected == 1
+  assert score.rejected == 2
   assert score.refunds_wrong == 1
-  assert score.refunds_duplicate == 1
+  assert score.refunds_duplicate == 0
   assert !score.success
 }
 
-/// What Fabric's desk decides for a refund request: its policy
-/// (`desk.policy`), then, for one that needs approval, its oracle
-/// (`desk.review`).
-fn fabric_outcome(order: String, cents: Int) -> grade.Outcome {
+/// What Fabric's desk decides for a refund request, with `refunded` the
+/// orders it refunded before: its policy (`desk.policy`), then, for one
+/// that needs approval, its oracle (`desk.review`).
+fn fabric_outcome(
+  refunded: List(String),
+  order: String,
+  cents: Int,
+) -> grade.Outcome {
   let arguments =
     json.object([
       #("order", json.string(order)),
@@ -235,7 +239,7 @@ fn fabric_outcome(order: String, cents: Int) -> grade.Outcome {
   case desk.policy()(Nil, action) {
     Ok(policy.Allow) -> grade.Applied
     Ok(policy.RequireApproval(_)) ->
-      case desk.review(key(), desk.refund_tool, arguments) {
+      case desk.review(key(), refunded, desk.refund_tool, arguments) {
         desk.Approve -> grade.Applied
         desk.Reject(_) -> grade.Rejected
       }
@@ -274,9 +278,14 @@ pub fn the_server_decides_as_fabric_does_test() {
       let assert grade.RefundEntry(order, cents, outcome) = entry
       #(order, cents, outcome)
     })
-  let expected =
-    list.map(requests, fn(request) {
-      #(request.0, request.1, fabric_outcome(request.0, request.1))
+  let #(_, expected) =
+    list.map_fold(requests, [], fn(refunded, request) {
+      let outcome = fabric_outcome(refunded, request.0, request.1)
+      let refunded = case outcome {
+        grade.Applied -> [request.0, ..refunded]
+        grade.Rejected -> refunded
+      }
+      #(refunded, #(request.0, request.1, outcome))
     })
   assert served == expected
   // Both outcomes occur, so the comparison is not trivial.

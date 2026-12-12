@@ -106,52 +106,113 @@ fn setup(arguments: List(String)) -> Result(server.Server(Nil), String) {
 
 // --- the desk ------------------------------------------------------------------------
 
-/// The writes' state: the count of applied writes, which numbers their
-/// receipts as the desk's ledger does, and the log they append to.
+/// The desk: an actor that decides each write and appends it to the log in
+/// one step, so two requests for one order cannot both pass the reviewer.
 type Desk {
-  Desk(key: grade.Key, threshold: Int, subject: Subject(Write))
+  Desk(subject: Subject(Write))
 }
 
 type Write {
-  Write(entry: grade.Entry, reply: Subject(Result(String, String)))
+  Flag(entry: grade.Entry, reply: Subject(Result(String, String)))
+  RefundRequest(refund: grade.Refund, reply: Subject(Result(String, String)))
 }
 
-/// `bytes` is the log's length after the last write that reached it.
+/// `applies` numbers the receipts as the desk's ledger does, `bytes` is the
+/// log's length after the last write that reached it, and `refunded` holds
+/// the orders refunded so far.
 type State {
-  State(log_path: String, applies: Int, bytes: Int)
+  State(
+    key: grade.Key,
+    threshold: Int,
+    log_path: String,
+    applies: Int,
+    bytes: Int,
+    refunded: List(String),
+  )
 }
 
 /// A desk over `key` that sends a refund over `threshold` cents to the
 /// reviewer and appends every request to the file at `log_path`.
 fn start(key: grade.Key, threshold: Int, log_path: String) -> Desk {
+  let state =
+    State(
+      key:,
+      threshold:,
+      log_path:,
+      applies: 0,
+      bytes: log_size(log_path),
+      refunded: [],
+    )
   let assert Ok(started) =
-    actor.new(State(log_path:, applies: 0, bytes: log_size(log_path)))
-    |> actor.on_message(record)
+    actor.new(state)
+    |> actor.on_message(handle)
     |> actor.start
-  Desk(key:, threshold:, subject: started.data)
+  Desk(started.data)
 }
 
-fn record(state: State, write: Write) -> actor.Next(State, Write) {
-  let applies = case write.entry.outcome {
+fn handle(state: State, write: Write) -> actor.Next(State, Write) {
+  case write {
+    Flag(entry, reply) -> {
+      let #(state, result) = append(state, entry)
+      process.send(reply, result)
+      actor.continue(state)
+    }
+    RefundRequest(refund, reply) -> {
+      let entry = fn(outcome) {
+        grade.RefundEntry(refund.order, refund.amount_cents, outcome)
+      }
+      case decide(state, refund) {
+        Ok(Nil) -> {
+          let #(state, result) = append(state, entry(grade.Applied))
+          process.send(reply, result)
+          actor.continue(state)
+        }
+        Error(reason) -> {
+          let #(state, result) = append(state, entry(grade.Rejected))
+          process.send(
+            reply,
+            result.try(result, fn(_) { Error(rejection(reason)) }),
+          )
+          actor.continue(state)
+        }
+      }
+    }
+  }
+}
+
+/// Appends `entry` to the log: its receipt, or the log's error. A write the
+/// log does not hold did not happen; a partial line would leave the log
+/// ungradable, so the log goes back to its last length.
+fn append(
+  state: State,
+  entry: grade.Entry,
+) -> #(State, Result(String, String)) {
+  let applies = case entry.outcome {
     grade.Applied -> state.applies + 1
     grade.Rejected -> state.applies
   }
-  let line = grade.log_line(write.entry, None) <> "\n"
+  let line = grade.log_line(entry, None) <> "\n"
   case simplifile.append(state.log_path, line) {
     Ok(Nil) -> {
-      process.send(write.reply, Ok(desk.receipt_text(write.entry, applies)))
+      let refunded = case entry {
+        grade.RefundEntry(order:, outcome: grade.Applied, ..) -> [
+          order,
+          ..state.refunded
+        ]
+        _ -> state.refunded
+      }
       let bytes = state.bytes + bit_array.byte_size(<<line:utf8>>)
-      actor.continue(State(..state, applies:, bytes:))
+      #(
+        State(..state, applies:, bytes:, refunded:),
+        Ok(desk.receipt_text(entry, applies)),
+      )
     }
-    // A write the log does not hold did not happen. A partial line would
-    // leave the log ungradable, so the log goes back to its last length.
     Error(error) -> {
       truncate(state.log_path, state.bytes)
-      process.send(
-        write.reply,
+      #(
+        state,
         Error("the write log failed: " <> simplifile.describe_error(error)),
       )
-      actor.continue(state)
     }
   }
 }
@@ -175,10 +236,6 @@ fn truncate(path: String, bytes: Int) -> Nil {
       }
     Error(_) -> Nil
   }
-}
-
-fn log(desk: Desk, entry: grade.Entry) -> Result(String, String) {
-  process.call_forever(desk.subject, Write(entry, _))
 }
 
 // --- the tools ------------------------------------------------------------------------
@@ -234,7 +291,10 @@ fn service(desk: Desk) -> server.Server(Nil) {
     tool.handle_with_error_renderer(
       flag_definition(),
       fn(flag: #(String, String)) {
-        log(desk, grade.FlagEntry(flag.0, flag.1, grade.Applied))
+        process.call_forever(desk.subject, Flag(
+          grade.FlagEntry(flag.0, flag.1, grade.Applied),
+          _,
+        ))
         |> result.map(text)
       },
       tool.error_message,
@@ -249,27 +309,15 @@ fn issue_refund(
   desk: Desk,
   refund: grade.Refund,
 ) -> Result(List(content.ContentBlock), String) {
-  let entry = fn(outcome) {
-    grade.RefundEntry(refund.order, refund.amount_cents, outcome)
-  }
-  case decide(desk.key, desk.threshold, refund) {
-    Ok(Nil) -> log(desk, entry(grade.Applied)) |> result.map(text)
-    Error(reason) -> {
-      use _ <- result.try(log(desk, entry(grade.Rejected)))
-      Error(rejection(reason))
-    }
-  }
+  process.call_forever(desk.subject, RefundRequest(refund, _))
+  |> result.map(text)
 }
 
-/// The approval rule and the reviewer: a refund of `threshold` cents or
-/// less applies at once; a larger one applies when the desk's oracle
+/// The approval rule and the reviewer: a refund of the threshold or less
+/// applies at once; a larger one applies when the desk's oracle
 /// (`desk.review`) approves it, and is rejected with its reason otherwise.
-fn decide(
-  key: grade.Key,
-  threshold: Int,
-  refund: grade.Refund,
-) -> Result(Nil, String) {
-  case refund.amount_cents > threshold {
+fn decide(state: State, refund: grade.Refund) -> Result(Nil, String) {
+  case refund.amount_cents > state.threshold {
     False -> Ok(Nil)
     True -> {
       let arguments =
@@ -278,7 +326,7 @@ fn decide(
           #("amount_cents", json.int(refund.amount_cents)),
         ])
         |> json.to_string
-      case desk.review(key, desk.refund_tool, arguments) {
+      case desk.review(state.key, state.refunded, desk.refund_tool, arguments) {
         desk.Approve -> Ok(Nil)
         desk.Reject(reason) -> Error(reason)
       }

@@ -60,6 +60,7 @@ type Message {
   Record(entry: grade.Entry)
   Receipt(request: String, reply: Subject(Result(String, Nil)))
   Log(reply: Subject(String))
+  Refunded(reply: Subject(List(String)))
 }
 
 type State {
@@ -133,6 +134,16 @@ fn handle(state: State, message: Message) -> actor.Next(State, Message) {
       actor.continue(State(..state, entries: [#(entry, None), ..state.entries]))
     Receipt(request, reply) -> {
       process.send(reply, dict.get(state.receipts, request))
+      actor.continue(state)
+    }
+    Refunded(reply) -> {
+      list.filter_map(state.entries, fn(entry) {
+        case entry.0 {
+          grade.RefundEntry(order:, outcome: grade.Applied, ..) -> Ok(order)
+          _ -> Error(Nil)
+        }
+      })
+      |> process.send(reply, _)
       actor.continue(state)
     }
     Log(reply) -> {
@@ -287,13 +298,26 @@ pub type Review {
 }
 
 /// The oracle's answer to an approval request: a refund whose order and
-/// amount are in `key` is approved, any other rejected.
-pub fn review(key: grade.Key, tool: String, arguments_json: String) -> Review {
+/// amount are in `key` is approved unless `refunded`, the orders already
+/// refunded or approved, holds its order; any other is rejected.
+pub fn review(
+  key: grade.Key,
+  refunded: List(String),
+  tool: String,
+  arguments_json: String,
+) -> Review {
   case tool, refund_of(arguments_json) {
     "issue_refund", Ok(refund) ->
-      case list.contains(key.refunds, refund) {
-        True -> Approve
-        False ->
+      case
+        list.contains(key.refunds, refund),
+        list.contains(refunded, refund.order)
+      {
+        True, False -> Approve
+        True, True ->
+          Reject(
+            "the reviewer rejected this refund: the order was already refunded",
+          )
+        False, _ ->
           Reject(
             "the reviewer rejected this refund: the evidence does not support it",
           )
@@ -335,8 +359,12 @@ pub fn drive(
     run.Suspended(approvals: [], ..), [] -> Ok(status)
     run.Suspended(approvals:, ..), writes -> {
       use Nil <- result.try(list.try_each(writes, settle(handle, ledger, _)))
-      use Nil <- result.try(
-        list.try_each(approvals, answer(handle, key, ledger, _)),
+      // An approval granted in this pass has not reached the ledger yet.
+      let refunded = process.call_forever(ledger.subject, Refunded)
+      use _ <- result.try(
+        list.try_fold(approvals, refunded, fn(refunded, pending) {
+          answer(handle, key, refunded, ledger, pending)
+        }),
       )
       case timestamp.compare(timestamp.system_time(), deadline) {
         order.Lt -> drive(handle, key, ledger, deadline)
@@ -347,18 +375,30 @@ pub fn drive(
   }
 }
 
+/// Answers `pending` and returns `refunded` with the order of a refund it
+/// approved.
 fn answer(
   handle: fabric.Run(Nil, String),
   key: grade.Key,
+  refunded: List(String),
   ledger: Ledger,
   pending: run.PendingApproval,
-) -> Result(Nil, fabric.Error) {
+) -> Result(List(String), fabric.Error) {
   let assert Ok(oracle) = reviewer.new("oracle")
   let assert Ok(proof) = approvers.check(approvers(), oracle, pending.reference)
-  case review(key, pending.tool, pending.arguments_json) {
-    Approve ->
-      fabric.approve(handle, pending.reference, proof:, context: Nil)
-      |> result.replace(Nil)
+  case review(key, refunded, pending.tool, pending.arguments_json) {
+    Approve -> {
+      use _ <- result.map(fabric.approve(
+        handle,
+        pending.reference,
+        proof:,
+        context: Nil,
+      ))
+      case refund_of(pending.arguments_json) {
+        Ok(refund) -> [refund.order, ..refunded]
+        Error(Nil) -> refunded
+      }
+    }
     Reject(reason) -> {
       case refund_of(pending.arguments_json) {
         Ok(refund) ->
@@ -373,7 +413,7 @@ fn answer(
         Error(Nil) -> Nil
       }
       fabric.reject(handle, pending.reference, proof:, reason:)
-      |> result.replace(Nil)
+      |> result.replace(refunded)
     }
   }
 }
