@@ -404,8 +404,9 @@ transcript with four typed tools: elide, condense, recall and note. Each edit
 is an action in the run's record, so the record stays complete and recovery
 recomputes the view. Every request ends with a status line of turn, view size
 and token totals. `fabric.generated_messages` hands the final view to a
-follow-on run, whose model can recall what was elided from the earlier
-record. See
+follow-on run. A run recalls only from its own family by default, so a
+follow-on run that starts a new root recalls what the earlier run elided only
+when its agent's `agent.with_recall_scope` admits that run. See
 [`usage/managed_view`](https://github.com/gleam-dream/fabric/blob/main/examples/usage/src/usage/managed_view.gleam)
 and [ADR 0033](https://github.com/gleam-dream/fabric/blob/main/docs/adr/0033-let-the-model-manage-its-view.md).
 
@@ -464,8 +465,10 @@ pub fn analyst(
 <!-- prettier-ignore-end -->
 
 **The file system.** `fs.read`, `fs.write`, `fs.delete`, `fs.list` and
-`fs.exists` work on paths relative to the run's workspace. Every call saves a
-tree, which its result names. A sub-agent starts from a copy of its parent's
+`fs.exists` work on paths relative to the run's workspace. When a `lua` call
+ends, the sandbox saves the tree it left and the result names that tree; the
+save is per call, not per `fs` operation, and a save the persistence refuses
+is noted in the result as not saved. A sub-agent starts from a copy of its parent's
 tree and writes only its own copy, so sub-agents running at once never see
 each other's writes; the parent reads their final trees with `fs.read_tree`
 and `fs.list_tree`. A rerun after a crash starts from the tree its action
@@ -480,7 +483,9 @@ Each call passes the agent's policy and is recorded as an action nested under
 the `lua` call. Values cross as JSON, and `json.decode` and `json.encode` run
 natively outside Lua. A tool callable only from code (`tool.Code`) is never
 declared to the model, so its results reach the model only through what the
-code prints.
+code prints. The example below assumes the agent also declares a
+`balance` read, such as the one in [Tools that only read](#tools-that-only-read),
+beside the sandbox's tool.
 
 ```lua
 local totals = {}
@@ -494,8 +499,9 @@ fs.write("notes/totals.json", json.encode(totals))
 print("north", totals.north, "balance", tools.balance{account = "A-4127"})
 ```
 
-**Bounds.** Each call is bounded in printed output (16 KiB, the rest saved to
-`.sandbox/output.txt`), time (10 seconds, not counting waits on reads) and
+**Bounds.** Each call is bounded in printed output (16 KiB; the rest goes to
+`.sandbox/output.txt` up to the workspace's file limit, or is dropped with a
+note when the workspace has no room), time (10 seconds, not counting waits on reads) and
 heap (400 MB), and each workspace in file size, file count and total bytes;
 every bound has a setter. The [sandbox README](https://github.com/gleam-dream/fabric/blob/main/integrations/fabric_sandbox/README.md)
 covers memory sizing, persistence, release and Luerl's gaps.
@@ -513,7 +519,7 @@ reads and writes ([ADR 0043](https://github.com/gleam-dream/fabric/blob/main/doc
 
 ## Benchmarks
 
-![Fabric benchmark results: on the large refund desk, Fabric and Claude Code each finished 3 of 3 runs with code and 0 of 3 without; Fabric's code arm cost $0.016 a run against $0.030. On Gemini, code arms cost $0.45 against $3.35 for the view and $5.53 for compaction.](https://raw.githubusercontent.com/gleam-dream/fabric/main/docs/images/benchmark-poster.svg)
+![Fabric benchmark results: on the large refund desk, Fabric, with raised llm_wire limits, and Claude Code each finished 3 of 3 runs with code and 0 of 3 without; Fabric's code arm cost $0.016 a run against $0.030. On Gemini, code arms cost $0.45 against $3.35 for the view and $5.53 for compaction.](https://raw.githubusercontent.com/gleam-dream/fabric/main/docs/images/benchmark-poster.svg)
 
 [`bench/`](https://github.com/gleam-dream/fabric/tree/main/bench) runs generated
 tasks with automatic checks through five context arms: the full transcript,
@@ -523,9 +529,12 @@ offline; live runs are explicit commands.
 
 - **Code over the evidence decides long tasks.** On the large refund desk
   (claude-haiku-5-5, 251k tokens of evidence, 120 writes due), no run without
-  code finished, in Fabric or in Claude Code. With code both finished 3 of 3;
-  Fabric's Lua arm sent 241k input tokens to Claude Code's 657k and cost
-  $0.016 a run to $0.030, with a weaker toolbox than Python and Unix.
+  code finished, in Fabric or in Claude Code. With code Claude Code finished 3 of 3,
+  and so did Fabric's Lua arm once llm_wire's limits were raised; at the
+  default limits it finished 1 of 3, the other two stopping when the model
+  batched 65 tool calls into one reply. With the raised limits Fabric sent
+  241k input tokens to Claude Code's 657k and cost $0.016 a run to $0.030,
+  with a weaker toolbox than Python and Unix.
 - **Code is the cheap arm.** On Gemini, over four tasks and three rounds, the
   code arms cost $0.45 and $0.46 in all against $3.35 for the view and $5.53
   for compaction; the full transcript failed every long task on the window.
