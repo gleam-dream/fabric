@@ -1,0 +1,115 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 980" width="1200" height="980" role="img" aria-labelledby="title desc">
+  <title id="title">Fabric benchmark results, December 2026</title>
+  <desc id="desc">Large refund desk on claude-haiku-5-5: with code, Fabric (with raised llm_wire limits; 1 of 3 at the defaults) and Claude Code each finished 3 of 3 runs, Fabric at $0.016 a run, 241k input tokens and 67 seconds against Claude Code's $0.030, 657k and 110 seconds; without code both finished 0 of 3. Five context arms on gemini-4-neon, total cost over 12 runs: full $1.84 with 6 failures, compact $5.53, view $3.35, code $0.45, code_only $0.46.</desc>
+  <style>
+    text { font-family: system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #191919; }
+    .muted { fill: #666666; }
+    .h1 { font-size: 34px; font-weight: 700; }
+    .h2 { font-size: 20px; font-weight: 650; }
+    .sub { font-size: 13.5px; }
+    .label { font-size: 14px; }
+    .value { font-size: 14px; font-weight: 600; }
+    .big { font-size: 40px; font-weight: 700; }
+    .body { font-size: 14.5px; }
+    .fabric { fill: #257de0; }
+    .cc { fill: #f47230; }
+    .none { fill: #b8b8b8; }
+    .rule { stroke: #e3e3e3; stroke-width: 1; }
+  </style>
+
+  <rect width="1200" height="980" fill="#ffffff"/>
+
+  <!-- Header -->
+  <text x="40" y="68" class="h1">Fabric, measured</text>
+  <text x="40" y="98" class="sub muted">Dated live-provider runs from bench/, 9–12 December 2026. Observations, not thresholds.</text>
+  <line x1="40" y1="122" x2="1160" y2="122" class="rule"/>
+
+  <!-- Panel A: refund desk -->
+  <text x="40" y="164" class="h2">Refund desk, large: Fabric against Claude Code</text>
+  <text x="40" y="188" class="sub muted">claude-haiku-5-5 · 251k tokens of evidence · 100 refunds and 20 flags due · 3 rounds</text>
+
+  <rect x="40" y="208" width="256" height="96" rx="8" fill="#f4f7fc"/>
+  <text x="58" y="234" class="label muted">With code: every refund right</text>
+  <text x="58" y="276" class="big">3/3 · 3/3</text>
+  <text x="58" y="296" class="sub muted">Fabric · Claude Code</text>
+  <rect x="312" y="208" width="256" height="96" rx="8" fill="#f5f5f5"/>
+  <text x="330" y="234" class="label muted">Without code: the desk unfinished</text>
+  <text x="330" y="276" class="big">0/3 · 0/3</text>
+  <text x="330" y="296" class="sub muted">Fabric · Claude Code, no Bash</text>
+
+  <rect x="40" y="326" width="12" height="12" rx="2" class="fabric"/>
+  <text x="58" y="337" class="label">Fabric: Lua over the virtual file system</text>
+  <rect x="340" y="326" width="12" height="12" rx="2" class="cc"/>
+  <text x="358" y="337" class="label">Claude Code: Bash</text>
+
+  <text x="40" y="378" class="label muted">Cost per run, US dollars</text>
+  <rect x="40" y="388" width="216" height="20" rx="4" class="fabric"/>
+  <text x="264" y="403" class="value">$0.016</text>
+  <rect x="40" y="412" width="410" height="20" rx="4" class="cc"/>
+  <text x="458" y="427" class="value">$0.030</text>
+
+  <text x="40" y="474" class="label muted">Input tokens per run</text>
+  <rect x="40" y="484" width="150" height="20" rx="4" class="fabric"/>
+  <text x="198" y="499" class="value">241k</text>
+  <rect x="40" y="508" width="410" height="20" rx="4" class="cc"/>
+  <text x="458" y="523" class="value">657k</text>
+
+  <text x="40" y="570" class="label muted">Seconds per run</text>
+  <rect x="40" y="580" width="250" height="20" rx="4" class="fabric"/>
+  <text x="298" y="595" class="value">67 s</text>
+  <rect x="40" y="604" width="410" height="20" rx="4" class="cc"/>
+  <text x="458" y="619" class="value">110 s</text>
+
+  <text x="40" y="654" class="sub muted">Fabric's code_only arm with raised llm_wire limits; at the default limits it finished 1/3.</text>
+
+  <!-- Panel B: Gemini arms -->
+  <text x="620" y="164" class="h2">Five context arms on Gemini</text>
+  <text x="620" y="188" class="sub muted">gemini-4-neon · 4 tasks × 3 rounds · 24k window · total cost of each arm's 12 runs</text>
+
+  <text x="620" y="248" class="label">full</text>
+  <text x="620" y="266" class="sub muted">6/12 · window</text>
+  <rect x="750" y="241" width="120" height="22" rx="4" class="none"/>
+  <text x="878" y="257" class="value">$1.84</text>
+
+  <text x="620" y="312" class="label">compact</text>
+  <text x="620" y="330" class="sub muted">12/12</text>
+  <rect x="750" y="305" width="360" height="22" rx="4" class="fabric"/>
+  <text x="1118" y="321" class="value">$5.53</text>
+
+  <text x="620" y="376" class="label">view</text>
+  <text x="620" y="394" class="sub muted">12/12</text>
+  <rect x="750" y="369" width="218" height="22" rx="4" class="fabric"/>
+  <text x="976" y="385" class="value">$3.35</text>
+
+  <text x="620" y="440" class="label">code</text>
+  <text x="620" y="458" class="sub muted">12/12</text>
+  <rect x="750" y="433" width="29" height="22" rx="4" class="fabric"/>
+  <text x="787" y="449" class="value">$0.45</text>
+
+  <text x="620" y="504" class="label">code_only</text>
+  <text x="620" y="522" class="sub muted">12/12</text>
+  <rect x="750" y="497" width="30" height="22" rx="4" class="fabric"/>
+  <text x="788" y="513" class="value">$0.46</text>
+
+  <rect x="620" y="560" width="540" height="100" rx="8" fill="#f4f7fc"/>
+  <text x="638" y="590" class="body">Code that calls the reads keeps the pages in the sandbox:</text>
+  <text x="638" y="614" class="body">about 5× cheaper than the view on ledger, 18–24× on logs.</text>
+  <text x="638" y="638" class="body">The full transcript passed the window on every long task.</text>
+
+  <!-- Freehand -->
+  <line x1="40" y1="700" x2="1160" y2="700" class="rule"/>
+  <text x="40" y="742" class="h2">Beside Freehand (arXiv 2612.02442)</text>
+
+  <text x="40" y="778" class="body">Freehand gives the model a bash shell in a container and</text>
+  <text x="40" y="800" class="body">its own transcript as a file to edit. Replacing that</text>
+  <text x="40" y="822" class="body">self-management with threshold compaction kept accuracy</text>
+  <text x="40" y="844" class="body">and raised cost by 7 to 19 percent.</text>
+
+  <text x="620" y="778" class="body">Fabric keeps the record whole and lets the model edit a view</text>
+  <text x="620" y="800" class="body">with typed, recorded actions, and computes in Lua over a</text>
+  <text x="620" y="822" class="body">virtual file system rather than a shell. On Gemini the view</text>
+  <text x="620" y="844" class="body">cost 43% (ledger) and 38% (logs) less than compaction.</text>
+
+  <text x="40" y="900" class="sub muted">Fabric's compaction arm clears tool results and does not summarise, so its gap is not Freehand's 7–19 percent.</text>
+  <text x="40" y="944" class="sub muted">One model per comparison, three rounds, generated tasks. Method, raw data and caveats: docs/BENCHMARKS.md</text>
+</svg>
