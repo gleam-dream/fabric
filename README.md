@@ -1,68 +1,66 @@
 # Fabric
 
-> **Fabric 0.10.0 is a breaking release.** Read the [migration guide](https://github.com/gleam-dream/fabric/blob/main/docs/MIGRATION.md) before you upgrade from 0.9. The guide also covers the upgrades from 0.8, 0.7, 0.6 and 0.5.
->
-> - Prompt caching is on by default: every request marks where its stable prefixes end (`model.Request` gains `cache_breakpoints`), and Anthropic caches up to each mark for five minutes. `agent.with_prompt_cache(spec, Some(model.OneHour))` keeps a prefix for an hour; `agent.with_prompt_cache(spec, None)` sends no marks. Pass `None` for an agent on Anthropic whose model edits its view often: each edit writes the cache again from the edited message onward. In the [benchmark](https://github.com/gleam-dream/fabric/blob/main/docs/BENCHMARKS.md#anthropic-with-prompt-caching), the view arm's input cost came to 1.03 times its uncached price, against 0.50 and 0.56 in the code arms.
-> - The status line of an agent with a view is recorded as sent: `model.Message` has a new variant, `model.StatusLine`, and `history.codec` writes `fabric.history.v3` for a history that holds one.
-> - The view's size estimate counts the provider replay data a reply carries, such as thought signatures, so a view fills its window sooner.
-> - Records move to version 12. A 0.9 node cannot read one: keep writing version 11 (`store.with_record_version(store, 11)`) until every node runs 0.10.
-> - Fabric 0.10.0 depends on `llm_wire >= 0.5.1 and < 0.6.0` and `http_gun >= 0.4.0 and < 0.5.0`. llm_wire 0.5.1 leaves out an Anthropic thinking block whose earlier content a view edit changed, which Anthropic would refuse.
-> - The PostgreSQL adapter for Fabric 0.10 is `fabric_postgres-v0.9.0`, and the [sandbox](https://github.com/gleam-dream/fabric/blob/main/integrations/fabric_sandbox/README.md) for it is `fabric_sandbox-v0.2.0`: both require `fabric >= 0.10.0 and < 0.11.0` and change no API and no table. `fabric_postgres-v0.8.0` and `fabric_sandbox-v0.1.1` remain the releases for Fabric 0.9.
-> - Depend on `fabric >= 0.10.0 and < 0.11.0`.
-
 [![CI](https://github.com/gleam-dream/fabric/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/gleam-dream/fabric/actions/workflows/ci.yml)
 [![fabric on Hex](https://img.shields.io/hexpm/v/fabric?label=Hex%3A%20fabric)](https://hex.pm/packages/fabric)
 [![Gleam](https://img.shields.io/badge/Gleam-FFAFF3?logo=gleam&logoColor=000000)](https://gleam.run/)
 
-Fabric runs bounded LLM agents and durable control graphs in Gleam on Erlang/OTP.
-Typed tools and application policy govern effects; recorded outcomes support
-approval and recovery. Applications provide models, domain operations,
-authorization and resource supervision.
+Fabric runs bounded LLM agents and durable control graphs in Gleam on
+Erlang/OTP. Typed tools and application policy govern every effect; recorded
+outcomes support approval, cancellation and recovery across process loss. The
+application provides models, domain operations, authorization and resource
+supervision.
 
-Use Fabric when an agent or workflow needs typed boundaries, approval, or recovery across process loss. Fabric targets Erlang and requires Gleam 1.18 or later.
+Fabric targets Erlang and requires Gleam 1.18 or later.
 
-## Capabilities
+> **Upgrading to 0.10?** It is a breaking release: prompt caching is on by
+> default, the status line of an agent with a view is recorded, and records
+> move to version 12. Read the
+> [migration guide](https://github.com/gleam-dream/fabric/blob/main/docs/MIGRATION.md),
+> which also covers every upgrade from 0.5.
 
-- Build checked agents with typed tools, typed final answers, and explicit limits.
-- Bound model attempts, concurrent tool bodies, timeouts, and optional token or family budgets.
-- Gate actions with application policy; support approval, rejection, cancellation, and effect reconciliation.
-- Retain run records and inspect, reopen, or recover work through a supervised store.
-- Build conditional graphs with typed state and durable routes, signals, jobs, managed children, and structured forks.
-- Use a model callback or the `llm_wire` adapter, with provider generation settings.
-- Serve agents or graphs through protocol-neutral, optionally keyed invocation.
+## What it gives you
 
-## Typical uses
+- **Checked agents**: typed tools, typed final answers, and explicit limits on
+  model attempts, concurrent tool bodies, timeouts and optional token or
+  family budgets.
+- **A policy gate**: the application allows, denies, asks for approval or
+  hands a call over to another system; uncertain effects wait for
+  reconciliation.
+- **Durable runs**: a supervised store retains each run, so the application
+  can inspect, reopen or recover it by a stable id.
+- **Conditional graphs**: typed state with durable routes, signals, jobs,
+  managed children and structured forks.
+- **A model-managed view**: the model edits what it sees of a long transcript
+  while the record stays whole.
+- **A sandbox**: a virtual file system per run and a `lua` tool over it, whose
+  code may call the run's reads.
+- **Providers**: a model callback, or the `llm_wire` adapter with provider
+  generation settings and prompt caching.
 
-- Approval-gated external actions such as payments, where an uncertain request must wait for review or reconciliation. See the [tested payment desk](https://github.com/gleam-dream/fabric/blob/main/test/fabric/readme_example.gleam) and its [test](https://github.com/gleam-dream/fabric/blob/main/test/fabric/readme_test.gleam).
-- Multi-stage workflows that route on typed results, wait for human signals, or observe external jobs. See the [graph consumer](https://github.com/gleam-dream/fabric/blob/main/consumers/graph/README.md) and [job consumer](https://github.com/gleam-dream/fabric/blob/main/consumers/jobs/README.md).
-- Request or job handlers that need to reopen a run by a stable id after a retry or restart. See the [usage examples](https://github.com/gleam-dream/fabric/blob/main/examples/usage/README.md).
+Fabric does not provide retrieval or vector storage, agent token streaming,
+remote agent protocols, distributed Erlang or general workflow compensation.
 
-Fabric does not provide retrieval or vector storage, agent token streaming, remote agent protocols, distributed Erlang, or general workflow compensation. Saga, Relay, and Hellhound integrations are application recipes; see the [module documentation](https://github.com/gleam-dream/fabric/blob/main/src/fabric/tool.gleam) and [consumer examples](https://github.com/gleam-dream/fabric/tree/main/consumers/).
+## Packages
 
-## Install
-
-Add Fabric from Hex:
+| Package                                                                                                     | Release                      | Gives                                      |
+| ----------------------------------------------------------------------------------------------------------- | ---------------------------- | ------------------------------------------ |
+| `fabric`                                                                                                    | Hex `0.10.0`                 | the runtime                                |
+| [`fabric_postgres`](https://github.com/gleam-dream/fabric/blob/main/integrations/fabric_postgres/README.md) | Git `fabric_postgres-v0.9.0` | a PostgreSQL store with leases             |
+| [`fabric_sandbox`](https://github.com/gleam-dream/fabric/blob/main/integrations/fabric_sandbox/README.md)   | Git `fabric_sandbox-v0.2.0`  | the virtual file system and the `lua` tool |
 
 ```sh
 gleam add fabric
 ```
 
-Commit `gleam.toml` and `manifest.toml` to retain the resolved versions.
-The examples below are for Fabric 0.10. The
-[migration guide](https://github.com/gleam-dream/fabric/blob/main/docs/MIGRATION.md)
-lists every change from 0.9, from 0.8, from 0.7, from 0.6 and from 0.5. In
-Fabric 0.5 the function `agent.build` is named `agent.build_with`.
-The optional [PostgreSQL adapter](https://github.com/gleam-dream/fabric/blob/main/integrations/fabric_postgres/README.md)
-installs from a Git subdirectory; its release `fabric_postgres-v0.9.0`
-requires fabric `>= 0.10.0 and < 0.11.0`, and `fabric_postgres-v0.8.0` remains
-the adapter for Fabric 0.9. The optional
-[sandbox](https://github.com/gleam-dream/fabric/blob/main/integrations/fabric_sandbox/README.md)
-installs the same way from its release `fabric_sandbox-v0.2.0`, which also
-requires Fabric 0.10.
+The two integrations install from Git subdirectories pinned to their tags;
+both require `fabric >= 0.10.0 and < 0.11.0`. Commit `gleam.toml` and
+`manifest.toml` to keep the resolved versions.
 
 ## Start with an agent
 
-This short-lived summarizer uses an in-memory store. Pass a model made with `fabric/llm.model(client, config, model_id)` and the application's started HTTP Gun client, or provide a custom `fabric/model.Model`.
+A short-lived summarizer with an in-memory store. Pass a model made with
+`fabric/llm.model(client, config, model_id)` and the application's started
+HTTP Gun client, or your own `fabric/model.Model`.
 
 <!-- prettier-ignore-start -->
 
@@ -121,18 +119,67 @@ pub fn summarize(
 
 <!-- prettier-ignore-end -->
 
-The in-memory records disappear when the store stops. Services needing recovery supervise a persistent store and keep each run id. A completed answer does not prove every action succeeded; inspect `fabric.snapshot` before treating it as business success.
+The in-memory records disappear when the store stops; a service that needs
+recovery supervises a persistent store and keeps each run id. A completed
+answer does not prove every action succeeded: inspect `fabric.snapshot` before
+treating it as business success.
 
-## Codecs in tools and answers
+## How it fits together
 
-Every run executes in its own runner process, with its tool bodies and model calls in tasks of that runner, and the BEAM copies a value whole into each process it reaches. Fabric therefore never sends an agent: `agent.build` keeps the function that makes the agent's spec, and a process that needs the agent builds it there. The caller builds it once per `fabric.start`, `open` or `recover`, and each runner once before it writes anything. A tool's task receives only that tool, with its codecs. What a run copies is its builder, its context and its record.
+The application builds a checked `Agent` or `Graph` and starts runs in a
+`Store`. The store retains run state and supervises runners; a handle only
+addresses a run. Typed `Tool` and graph `Operation` boundaries classify
+external results, and the application's `Policy` and approval verifiers decide
+who may proceed.
 
-Write tool and answer codecs by the [json_blueprint codec practice](https://github.com/gleam-dream/json_blueprint/blob/main/docs/CODEC-PRACTICE.md) (json_blueprint 3.0.0 or later). Fabric's part of it:
+```mermaid
+flowchart LR
+  app[Application] -->|defines and starts| control[Agent or graph]
+  app -->|owns| supervisor[OTP supervisor]
+  supervisor --> store[Store]
+  control -->|committed transitions| store
+  store -->|supervises| runners[Runners]
+  store --> backend[Memory, directory, or custom backend]
+  runners --> model[Model or provider]
+  runners --> effects[Tools and graph operations]
+```
 
-- Give `agent.build` a builder that builds the same agent every time from small values that are the same for every run: an HTTP client, settings, ids loaded once. A builder that captures a built tool or codec brings the copy back. Another name or version is refused before anything is stored (`fabric.AgentUnbuildable`), but `open`, `recover` and the sweeper check only those, not what the builder captured.
-- Make subjects, names and tables outside the builder and capture them; one made inside is made again in every process.
-- Make tool and answer codecs inside the builder, by the guide's rules for child codecs and run-time enums. A run-time enum from values that differ per run makes a per-run agent: re-derive its values when you `open` or `recover`, and recover those runs yourself, since `sweeper.agent` registers one agent per name and version.
-- A `fabric.Run` handle holds the built agent: send the run's id to another process and `open` it there.
+- **Ownership.** The application starts and stops HTTP clients, database
+  pools, verifiers and store supervision. Context and credentials stay live in
+  the application and are never stored with runs.
+- **Handles.** Dropping a handle does not cancel its run. `open` reads or
+  commands a run; `recover` takes over only when its prior runner is gone. A
+  sub-agent recovers through its family: `open` and `recover` refuse its own
+  id with `fabric.SubAgentRun`, which names the root.
+- **Uncertain effects.** A tool that may have reached an external system
+  without a saved result is retained as uncertain and blocks dependent
+  progress until reconciled. Declare replay only when repeating it is safe.
+- **Durability.** The directory store survives a process or VM restart on one
+  host but not power loss; use the PostgreSQL adapter or your own backend in
+  production.
+- **Bounds.** Model and tool timeouts are not a whole-run deadline; token and
+  family budgets are opt-in. See
+  [agent](https://github.com/gleam-dream/fabric/blob/main/src/fabric/agent.gleam)
+  and [graph](https://github.com/gleam-dream/fabric/blob/main/src/fabric/graph.gleam).
+- **Rolling upgrades.** Records carry a format version. Keep every node writing
+  a version every node reads, such as `store.with_record_version(store, 11)`
+  until all nodes run 0.10.
+
+## Tools and codecs
+
+Each run executes in its own runner process, and the BEAM copies a value whole
+into each process it reaches, so Fabric never sends an agent: `agent.build`
+keeps the function that makes the agent's spec, and each process that needs
+the agent builds it there. Write that builder by the
+[json_blueprint codec practice](https://github.com/gleam-dream/json_blueprint/blob/main/docs/CODEC-PRACTICE.md):
+
+- Build the same agent every time from small values that are the same for
+  every run: an HTTP client, settings, ids loaded once. Capture no built tool
+  or codec.
+- Make subjects, names and tables outside the builder and capture them.
+- Make tool and answer codecs inside it. A run-time enum from values that
+  differ per run makes a per-run agent, which you recover yourself.
+- To use a run from another process, send its id and `open` it there.
 
 <!-- prettier-ignore-start -->
 
@@ -219,40 +266,14 @@ pub fn payer(
 
 <!-- prettier-ignore-end -->
 
-## Core model
+### Tools that only read
 
-The application builds a checked `Agent` or `Graph` definition and starts runs in a `Store`. The store retains run state and supervises runners; a handle only addresses a run, not its worker. Typed `Tool` and graph `Operation` boundaries classify external results, while application `Policy` and approval verifiers decide who may proceed.
-
-```mermaid
-flowchart LR
-  app[Application] -->|defines and starts| control[Agent or graph]
-  app -->|owns| supervisor[OTP supervisor]
-  supervisor --> store[Store]
-  control -->|committed transitions| store
-  store -->|supervises| runners[Runners]
-  store --> backend[Memory, directory, or custom backend]
-  runners --> model[Model or provider]
-  runners --> effects[Tools and graph operations]
-```
-
-## Ownership and recovery
-
-- The application starts and stops HTTP clients, database pools, verifiers, and store supervision. Context and credentials stay live in the application and are not stored with runs.
-- Dropping a run handle does not cancel its run. `open` reads or commands a run; `recover` takes over work only when its prior runner is gone. On an unleased store, recover after the prior owner has stopped. A leased store checks ownership before takeover. A sub-agent recovers through its family: `recover` and `open` refuse a sub-agent run's own id with `fabric.SubAgentRun`, which names the root run to recover or open instead; `child` reaches the sub-agent through the root's handle.
-- If a tool or operation may have reached an external system without a saved result, Fabric retains it as uncertain and blocks dependent progress until it is reconciled. Declare replay only when repeating that effect is safe.
-- Records carry a format version. Version 11 holds a run whose input carries the stubs and condensations of an earlier run's model-managed view (`fabric.generated_messages` of an agent with `agent.with_view`). Version 12 records the status line each request of an agent with a view ended with, and it is the default writer. During a rolling upgrade, keep every node writing the version every node reads (`store.with_record_version(store, 11)`): a version 11 writer sends the status line unrecorded, and a version 10 writer also refuses a run whose input carries a view's stubs with `fabric.HistoryUnsupported` before storing anything, and stores every other run as before.
-- The directory store supports process or VM restart on one host, but does not promise power-loss durability. Use an application backend for production durability; see the [PostgreSQL adapter](https://github.com/gleam-dream/fabric/blob/main/integrations/fabric_postgres/README.md).
-- Set execution bounds before starting work. Model/tool timeouts are not a whole-run
-  deadline; token and family budgets are opt-in. See [agent](https://github.com/gleam-dream/fabric/blob/main/src/fabric/agent.gleam)
-  and [graph](https://github.com/gleam-dream/fabric/blob/main/src/fabric/graph.gleam) for the available limits.
-
-## Prompt caching
-
-Every request an agent sends marks where its stable prefixes end (`model.Request` `cache_breakpoints`): after the tools and the system prompt, at the end of the exchange holding a model-managed view's newest condensation, and at the end of the latest exchange. Anthropic caches a prefix only up to such a mark and bills a later read of it at a fraction of the input price; OpenAI and Google cache by their own rules and receive the same request with or without the marks. A prefix stays cached for five minutes by default. `agent.with_prompt_cache(spec, Some(model.OneHour))` keeps it for an hour, for an agent whose turns are further apart, such as one waiting on people, and `agent.with_prompt_cache(spec, None)` sends no marks. A cache write costs more than uncached input, so a mark pays off only when the next request comes within that time and repeats the prefix up to the mark. Pass `None` for an agent on Anthropic whose model edits its view often: an edit changes the prefix from the edited message onward, so the next request writes the cache again rather than reading it. In the [benchmark](https://github.com/gleam-dream/fabric/blob/main/docs/BENCHMARKS.md#anthropic-with-prompt-caching), the view arm's input cost on Anthropic came to 1.03 times its uncached price, against 0.50 and 0.56 in the code arms; `run.TokenUsage` reports the cache reads and writes ([ADR 0043](https://github.com/gleam-dream/fabric/blob/main/docs/adr/0043-mark-where-the-cached-prefix-ends.md)).
-
-## Tools that only read
-
-Declare a tool that changes nothing with `tool.read` instead of `tool.bind`. One run then reads one world: a call whose arguments decode to the same value as an earlier successful call of that tool in the run is answered with the recorded result, without running the body, and identical calls in one model turn run the body once. The policy and any approval still apply to every call. A failed read is not remembered, a sub-agent's run keeps its own reads, and `run.ActionRecord.recalled_from` names the call a result came from. A tool that must see the source again on every call, such as polling a job's status, stays bound with `tool.bind`; `tool.with_replay` remains for idempotent writes.
+Declare a tool that changes nothing with `tool.read` instead of `tool.bind`.
+One run then reads one world: a call whose arguments decode to the same value
+as an earlier successful call is answered from the record, and identical calls
+in one turn run the body once. Policy and approval still apply to every call.
+A tool that must see the source again each time, such as a job's status, stays
+on `tool.bind`.
 
 <!-- prettier-ignore-start -->
 
@@ -279,30 +300,13 @@ fn balance(ledger: Ledger) -> tool.Tool(Nil) {
 
 <!-- prettier-ignore-end -->
 
-The [`usage/reads`](https://github.com/gleam-dream/fabric/blob/main/examples/usage/src/usage/reads.gleam) example reads a ledger that changes between two reads of one run.
-
-## Handing a call over to another system
+### Handing a call over
 
 When a person or another system decides a call, possibly days later, the
-policy hands it over with `policy.HandOver(reason)`. The run ends at once as
-`run.HandedOver`, with the call's action, tool and arguments as recorded: the
-tool never runs, the model takes no further turn, and no approval is left to
-answer or expire. Other calls of the same model reply that had not started are
-withdrawn. The application files the call keyed by its action's text form
-(`run.action_ref_to_string`, read back with `run.parse_action_ref`).
-
-When the decision is recorded, the application starts a fresh follow-on run
-under its own id. It builds that run's input from the world as it is then,
-with the recorded decision in it. It does not reuse what the handed-over run
-read: a decision can take days, and a customer's address that changed
-overnight would otherwise be told from the old read. The follow-on run loses
-the handed-over run's reasoning; the decision and the application's own record
-of the call carry what it needs. The handed-over run itself never continues.
-
-The follow-on run has the same agent and the same policy. A policy that always
-hands the call over hands it over again if the follow-on model repeats the
-call, so the policy recognises the follow-on, here from its context, and denies
-the repeat.
+policy answers `policy.HandOver(reason)`. The run ends at once as
+`run.HandedOver` with the call's action and arguments; the tool never runs.
+The application files the call by its action's text form and, once it is
+decided, starts a fresh follow-on run built from the world as it is then.
 
 <!-- prettier-ignore-start -->
 
@@ -386,79 +390,172 @@ fn tell(
 
 <!-- prettier-ignore-end -->
 
-For a short wait, a follow-on run may instead continue the handed-over
-conversation. `fabric.handover_history` returns the run's transcript (for an
-agent with a model-managed view, its final view) with the decision as the
-call's result, and `input.continuation` takes it as the
-follow-on run's whole input with no new user message, so the model continues
-from the decision as it would have in the original run. That input carries
-every read the waiting run made, however stale, and `input.continuation`
-takes nothing beside the history, so use it only when nothing the run read can
-have changed meanwhile.
+For a short wait, `fabric.handover_history` and `input.continuation` continue
+the handed-over conversation instead; see
+[`usage/handover`](https://github.com/gleam-dream/fabric/blob/main/examples/usage/src/usage/handover.gleam),
+[ADR 0021](https://github.com/gleam-dream/fabric/blob/main/docs/adr/0021-hand-a-call-over-by-policy-and-end-the-run.md)
+and [ADR 0026](https://github.com/gleam-dream/fabric/blob/main/docs/adr/0026-lead-with-a-fresh-follow-on-run-after-a-handover.md).
+A graph run waits for the other system as a signal instead.
+
+## A view the model manages
+
+`agent.with_view(spec, window)` lets the model edit what it sees of a long
+transcript with four typed tools: elide, condense, recall and note. Each edit
+is an action in the run's record, so the record stays complete and recovery
+recomputes the view. Every request ends with a status line of turn, view size
+and token totals. `fabric.generated_messages` hands the final view to a
+follow-on run, whose model can recall what was elided from the earlier
+record. See
+[`usage/managed_view`](https://github.com/gleam-dream/fabric/blob/main/examples/usage/src/usage/managed_view.gleam)
+and [ADR 0033](https://github.com/gleam-dream/fabric/blob/main/docs/adr/0033-let-the-model-manage-its-view.md).
+
+## The sandbox: a virtual file system and Lua
+
+[`fabric_sandbox`](https://github.com/gleam-dream/fabric/blob/main/integrations/fabric_sandbox/README.md)
+gives each run a workspace of files and one tool, `lua(source)`, that runs
+Lua 5.3 over it with [Luerl](https://github.com/rvirding/luerl) on the BEAM.
+There is no shell and no container: the code reaches nothing outside its Lua
+state but the workspace, `print` and the reads the application lets it call.
 
 <!-- prettier-ignore-start -->
 
-<!-- snips: examples/usage/src/usage/handover/continuation.gleam#handover-continuation -->
+<!-- snips: integrations/fabric_sandbox/test/fabric_sandbox/readme_example.gleam#setup -->
 ```gleam
-/// For a short wait: a follow-on run that continues the handed-over
-/// conversation from the decision, given as the call's result. It carries
-/// every read the handed-over run made, however old. The caller retains
-/// `id` first; a retry after an unconfirmed start reuses it.
-pub fn continue_handed_over(
-  runs: store.Store,
-  desk: agent.Agent(context, answer),
-  id id: run.RunId,
-  handed handed: run.RunId,
-  deciding deciding: context,
-  following following: context,
-  decided decided: String,
-) -> Result(fabric.Run(context, answer), String) {
-  use first <- result.try(
-    fabric.open(runs, desk, deciding, handed)
-    |> result.map_error(string.inspect),
-  )
-  use snapshot <- result.try(
-    fabric.snapshot(first) |> result.map_error(string.inspect),
-  )
-  use history <- result.try(
-    fabric.handover_history(snapshot, result: decided)
-    |> result.map_error(string.inspect),
-  )
-  use follow <- result.try(
-    input.continuation(history) |> result.map_error(string.inspect),
-  )
-  fabric.start_with_input(
-    runs,
-    desk,
-    id:,
-    context: following,
-    input: follow,
-    correlation: None,
-  )
-  |> result.map_error(string.inspect)
+import fabric/agent.{type Agent, type ConfigError}
+import fabric/model.{type Model}
+import fabric/policy
+import fabric_sandbox.{type Sandbox}
+import fabric_sandbox/persistence
+import gleam/erlang/process
+import gleam/otp/static_supervisor
+
+pub fn start() -> Sandbox {
+  let trees = process.new_name("trees")
+  let sandbox =
+    fabric_sandbox.new(process.new_name("sandbox"))
+    |> fabric_sandbox.with_persistence(persistence.in_memory(trees))
+
+  // The trees first, the sandbox after them: the sandbox saves into them.
+  let assert Ok(_) =
+    static_supervisor.new(static_supervisor.RestForOne)
+    |> static_supervisor.add(persistence.in_memory_supervised(trees))
+    |> static_supervisor.add(fabric_sandbox.supervised(sandbox))
+    |> static_supervisor.start
+  sandbox
+}
+
+/// An agent whose one tool is `lua`. The builder captures the sandbox,
+/// which is a name and settings, not a process.
+pub fn analyst(
+  sandbox: Sandbox,
+  model: Model,
+) -> Result(Agent(Nil, String), List(ConfigError)) {
+  agent.build(fn() {
+    agent.new(
+      "analyst",
+      model,
+      [fabric_sandbox.tool(sandbox)],
+      policy.always_allow(),
+    )
+  })
 }
 ```
 
 <!-- prettier-ignore-end -->
 
-Only a run that ended `HandedOver` has a handover history;
-`fabric.handover_history` returns `NotHandedOver` for any other run. A run that
-parked on an approval and was then ended with `fabric.cancel` cannot be
-continued this way: the application tells those cases from its own record or
-starts a fresh run.
+**The file system.** `fs.read`, `fs.write`, `fs.delete`, `fs.list` and
+`fs.exists` work on paths relative to the run's workspace. Every call saves a
+tree, which its result names. A sub-agent starts from a copy of its parent's
+tree and writes only its own copy, so sub-agents running at once never see
+each other's writes; the parent reads their final trees with `fs.read_tree`
+and `fs.list_tree`. A rerun after a crash starts from the tree its action
+started from, so the workspace sees each action once. Trees outlive the
+sandbox process only through its persistence port (`persistence.in_memory`
+for tests and single-node work, or your own).
 
-A graph run takes no handover; it waits for the other system as a signal. See
-[`usage/handover`](https://github.com/gleam-dream/fabric/blob/main/examples/usage/src/usage/handover.gleam),
-[ADR 0021](https://github.com/gleam-dream/fabric/blob/main/docs/adr/0021-hand-a-call-over-by-policy-and-end-the-run.md),
-[ADR 0026](https://github.com/gleam-dream/fabric/blob/main/docs/adr/0026-lead-with-a-fresh-follow-on-run-after-a-handover.md)
-and the decision it follows,
-[ADR 0053 of gleam-dream/decisions](https://github.com/gleam-dream/decisions/blob/main/docs/adr/0053-a-follow-on-run-starts-fresh-from-the-world-as-it-is.md).
+**Lua tools.** Code may call the run's reads, the `tool.read` tools the
+application allows from code (`tool.callable_from`, `Both` by default):
+`tools.<name>{...}` calls one and `tools.all{...}` calls several at once.
+Each call passes the agent's policy and is recorded as an action nested under
+the `lua` call. Values cross as JSON, and `json.decode` and `json.encode` run
+natively outside Lua. A tool callable only from code (`tool.Code`) is never
+declared to the model, so its results reach the model only through what the
+code prints.
 
-## Examples
+```lua
+local totals = {}
+for _, path in ipairs(fs.list("orders/")) do
+  for line in fs.read(path):gmatch("[^\n]+") do
+    local order = json.decode(line)
+    totals[order.region] = (totals[order.region] or 0) + order.cents
+  end
+end
+fs.write("notes/totals.json", json.encode(totals))
+print("north", totals.north, "balance", tools.balance{account = "A-4127"})
+```
 
-The [usage examples](https://github.com/gleam-dream/fabric/blob/main/examples/usage/README.md) cover bounds, failure classification, waiting, budgets, reconciliation, and recovery. The [graph consumer](https://github.com/gleam-dream/fabric/blob/main/consumers/graph/README.md), [decision consumer](https://github.com/gleam-dream/fabric/blob/main/consumers/decision/README.md), [jobs consumer](https://github.com/gleam-dream/fabric/blob/main/consumers/jobs/README.md), and [writing consumer](https://github.com/gleam-dream/fabric/blob/main/consumers/writing/README.md) show larger applications. The [PostgreSQL adapter](https://github.com/gleam-dream/fabric/blob/main/integrations/fabric_postgres/README.md) documents database-backed leases and operations.
+**Bounds.** Each call is bounded in printed output (16 KiB, the rest saved to
+`.sandbox/output.txt`), time (10 seconds, not counting waits on reads) and
+heap (400 MB), and each workspace in file size, file count and total bytes;
+every bound has a setter. The [sandbox README](https://github.com/gleam-dream/fabric/blob/main/integrations/fabric_sandbox/README.md)
+covers memory sizing, persistence, release and Luerl's gaps.
 
-Generation settings are fixed on a model instance and supplied again when rebuilding a runtime. Fabric retains its own messages, tools, answer decoding, and correlation. This checked excerpt assumes imports from `fabric/agent`, `fabric/llm`, `fabric/policy`, `llm_wire/generation`, and `json/blueprint/codec`; `client` and `config` come from your provider setup.
+## Prompt caching
+
+Every request marks where its stable prefixes end: after the tools and system
+prompt, at a view's newest condensation, and at the latest exchange. Anthropic
+caches up to each mark for five minutes; OpenAI and Google cache by their own
+rules. `agent.with_prompt_cache(spec, Some(model.OneHour))` keeps a prefix for
+an hour, and `agent.with_prompt_cache(spec, None)` sends no marks. Pass `None`
+for an agent on Anthropic whose model edits its view often: each edit writes
+the cache again from the edited message on. `run.TokenUsage` reports cache
+reads and writes ([ADR 0043](https://github.com/gleam-dream/fabric/blob/main/docs/adr/0043-mark-where-the-cached-prefix-ends.md)).
+
+## Benchmarks
+
+![Fabric benchmark results: on the large refund desk, Fabric and Claude Code each finished 3 of 3 runs with code and 0 of 3 without; Fabric's code arm cost $0.016 a run against $0.030. On Gemini, code arms cost $0.45 against $3.35 for the view and $5.53 for compaction.](https://raw.githubusercontent.com/gleam-dream/fabric/main/docs/images/benchmark-poster.svg)
+
+[`bench/`](https://github.com/gleam-dream/fabric/tree/main/bench) runs generated
+tasks with automatic checks through five context arms: the full transcript,
+application compaction, the model-managed view, and the view with the sandbox,
+where the model or only code calls the reads. The gate replays recorded runs
+offline; live runs are explicit commands.
+
+- **Code over the evidence decides long tasks.** On the large refund desk
+  (claude-haiku-5-5, 251k tokens of evidence, 120 writes due), no run without
+  code finished, in Fabric or in Claude Code. With code both finished 3 of 3;
+  Fabric's Lua arm sent 241k input tokens to Claude Code's 657k and cost
+  $0.016 a run to $0.030, with a weaker toolbox than Python and Unix.
+- **Code is the cheap arm.** On Gemini, over four tasks and three rounds, the
+  code arms cost $0.45 and $0.46 in all against $3.35 for the view and $5.53
+  for compaction; the full transcript failed every long task on the window.
+- **Beside Freehand.** [Freehand](https://arxiv.org/abs/2612.02442) gives the
+  model a shell and its transcript as a file, and measured threshold
+  compaction at 7 to 19 percent more cost than self-management. Fabric's view
+  cost 43% and 38% less than its compaction arm on the two long Gemini tasks,
+  but that arm clears results rather than summarising, so the figures are not
+  comparable.
+- **Caching and the view pull apart on Anthropic.** A view edit rewrites the
+  cached prefix, so the view arm's input cost came to 1.03 of uncached against
+  0.50 and 0.56 in the code arms.
+
+These are dated observations on one model per comparison and three rounds,
+not thresholds. [BENCHMARKS.md](https://github.com/gleam-dream/fabric/blob/main/docs/BENCHMARKS.md)
+holds the method, every table, the raw data and the commands to rerun them.
+
+## Examples and further reading
+
+- [Usage examples](https://github.com/gleam-dream/fabric/blob/main/examples/usage/README.md):
+  bounds, failure classification, waiting, budgets, reconciliation, recovery,
+  the managed view and handovers.
+- Consumers: [graph](https://github.com/gleam-dream/fabric/blob/main/consumers/graph/README.md),
+  [decision](https://github.com/gleam-dream/fabric/blob/main/consumers/decision/README.md),
+  [jobs](https://github.com/gleam-dream/fabric/blob/main/consumers/jobs/README.md)
+  and [writing](https://github.com/gleam-dream/fabric/blob/main/consumers/writing/README.md).
+  Saga, Relay and Hellhound integrations are application recipes shown there.
+- The [tested payment desk](https://github.com/gleam-dream/fabric/blob/main/test/fabric/readme_example.gleam):
+  an approval-gated external action that waits for review or reconciliation.
+- Generation settings for a provider model, fixed on the model instance:
 
 <!-- prettier-ignore-start -->
 
@@ -482,4 +579,8 @@ let assert Ok(agent) =
 
 <!-- prettier-ignore-end -->
 
-The [design](https://github.com/gleam-dream/fabric/blob/main/docs/design/design-layer.pdf) defines supported contracts, limits, and unbuilt capabilities. [BENCHMARKS.md](https://github.com/gleam-dream/fabric/blob/main/docs/BENCHMARKS.md) records historical live-provider measurements and their limits; Fabric has no runtime benchmark harness. See [AGENTS.md](https://github.com/gleam-dream/fabric/blob/main/AGENTS.md) for development and validation commands.
+The [design](https://github.com/gleam-dream/fabric/blob/main/docs/design/design-layer.pdf)
+defines the supported contracts, limits and unbuilt capabilities, and
+[`docs/adr/`](https://github.com/gleam-dream/fabric/tree/main/docs/adr) records
+why. [AGENTS.md](https://github.com/gleam-dream/fabric/blob/main/AGENTS.md)
+lists the development and validation commands.
