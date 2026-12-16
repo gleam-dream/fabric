@@ -20,8 +20,9 @@ unreadable.
 
 ## Decision
 
-- **Erasure is a break-glass act, named as one.** `fabric.break_glass_erase_stored(store, run, text:, marker:)`
-  is the only Fabric call that changes content a run has recorded. Its name
+- **Erasure is a break-glass act, named as one.** `fabric.break_glass_erase_stored(store, run, erasure)`
+  is the only Fabric call that changes content a run has recorded, and
+  `fabric.break_glass_erasure(text:, marker:)` makes its erasure. Its name
   says that it breaks the rule that records only grow, so no caller uses it
   as an ordinary write.
 - **The application names an exact text and a marker.** Fabric replaces every
@@ -29,10 +30,10 @@ unreadable.
   what the model received or produced: original input, replies, status
   lines, call arguments, results, reconciliations, the answer and a
   handover's reason. Ids, tool names, usage and opaque provider replay data
-  are not content and are never changed. Inside JSON (call arguments, and a
-  result or answer that holds JSON), the text also matches in its escaped
-  form as a JSON string, and the marker replaces it in the same form, so the
-  JSON stays valid.
+  are not content and are never changed. Content that is JSON (call
+  arguments, and a result or answer that holds JSON) is rewritten in its
+  string values, so the text matches whatever escaping the JSON used, and
+  the JSON stays valid. Content without the text keeps its exact bytes.
 - **It reaches the whole family.** The run and every descendant are erased.
   A delegation passes its content to the child, so erasing only the parent
   would leave a copy.
@@ -42,8 +43,8 @@ unreadable.
   reads it again. A graph run is refused: its state is application JSON
   whose meaning Fabric does not know.
 - **It reports what it did and can be repeated.** The call returns how many
-  occurrences it replaced. The text must not be empty and the marker must
-  not contain it, so a repeat replaces nothing. Records commit one by one,
+  occurrences it replaced. An erasure whose text is empty, or whose marker
+  contains the text, cannot be made, so a repeat replaces nothing. Records commit one by one,
   so an interrupted erasure is finished by calling it again.
 - **The record keeps no note of the erasure.** The marker in the content is
   the only trace, and the application keeps its own audit of who erased
@@ -79,4 +80,4 @@ unreadable.
   pruning keeps families whole for a reason: a missing child blocks the
   whole family.
 - Editing records in the backend. It skips the revision check, races
-  runners, and cannot keep escaped JSON valid.
+  runners, and misses the text where JSON escaped it.
