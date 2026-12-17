@@ -32,19 +32,25 @@ unreadable.
   handover's reason. Ids, tool names, usage and opaque provider replay data
   are not content and are never changed. Content that is JSON (call
   arguments, and a result or answer that holds JSON) is rewritten in its
-  string values, so the text matches whatever escaping the JSON used, and
-  the JSON stays valid. Content without the text keeps its exact bytes.
+  keys and string values, so the text matches whatever escaping the JSON
+  used. An occurrence still in the stored string, as in a number or in a
+  text result that only reads as JSON, is then replaced as text: removing
+  the text outranks keeping such content valid JSON. Content without the
+  text keeps its exact bytes.
 - **It reaches the whole family.** The run and every descendant are erased.
   A delegation passes its content to the child, so erasing only the parent
   would leave a copy.
 - **It touches only finished, unheld runs.** Every run in the family must
   have ended, and none may have a runner, here or under a live lease. Each
-  record is written by compare-and-set at its read revision, and a conflict
-  reads it again. A graph run is refused: its state is application JSON
+  record is written by compare-and-set at its read revision and leaves the
+  lease as it was read: a lease that a claim took since refuses the write,
+  and a conflict or a refusal reads the run again. A graph run is refused: its state is application JSON
   whose meaning Fabric does not know.
 - **It reports what it did and can be repeated.** The call returns how many
   occurrences it replaced. An erasure whose text is empty, or whose marker
-  contains the text, cannot be made, so a repeat replaces nothing. Records commit one by one,
+  could form the text, alone or joined to the content beside it, cannot be
+  made. An empty marker can only join a match's neighbours, so it is
+  applied until no match is left. A repeat therefore replaces nothing. Records commit one by one,
   so an interrupted erasure is finished by calling it again.
 - **The record keeps no note of the erasure.** The marker in the content is
   the only trace, and the application keeps its own audit of who erased

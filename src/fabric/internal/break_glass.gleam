@@ -7,9 +7,10 @@
 ////
 //// Content is what the model received or produced, and what Fabric wrote
 //// about it: messages, call arguments, results and reasons, the answer. A
-//// content string that is JSON is rewritten in its string values, so the
-//// text matches whatever escaping the JSON used and the result stays valid
-//// JSON; any other string is rewritten as text. Ids, tool names, usage,
+//// content string that is JSON is rewritten in its keys and string values,
+//// so the text matches whatever escaping the JSON used; then any occurrence
+//// left in the string as it is stored, such as one in a number or in text
+//// that only reads as JSON, is replaced as text. Ids, tool names, usage,
 //// phases and opaque provider replay data are never touched, and a string
 //// without the text keeps its exact bytes.
 
@@ -29,16 +30,46 @@ import gleam/string
 import json/blueprint/value.{type Value}
 
 /// A text to erase and the marker that replaces it. The text is never
-/// empty and the marker never contains it, so erasing twice replaces
-/// nothing the second time.
+/// empty, and the marker can never form the text, alone or with what
+/// surrounds it, so a replaced string holds no match and erasing twice
+/// replaces nothing the second time.
 pub opaque type Erasure {
   Erasure(text: String, marker: String)
 }
 
 pub fn new(text text: String, marker marker: String) -> Result(Erasure, Nil) {
-  case text == "" || string.contains(marker, text) {
+  case text == "" || rebuilds(text, marker) {
     True -> Error(Nil)
     False -> Ok(Erasure(text:, marker:))
+  }
+}
+
+/// Whether `marker` could form `text` once it replaces a match: by holding
+/// it, by sitting inside it, or by joining a start or an end of the text to
+/// the content beside it. An empty marker joins only its neighbours, which
+/// `plain` handles by replacing until no match is left.
+fn rebuilds(text: String, marker: String) -> Bool {
+  let points = string.to_utf_codepoints(marker)
+  marker != ""
+  && {
+    string.contains(marker, text)
+    || string.contains(text, marker)
+    || joins(text, points, 1, list.length(points))
+  }
+}
+
+/// Whether a proper prefix of the marker (`points`) ends the text, or a
+/// proper suffix of it starts the text, for every split from `at`.
+fn joins(text: String, points: List(UtfCodepoint), at: Int, size: Int) -> Bool {
+  case at < size {
+    False -> False
+    True ->
+      string.ends_with(text, string.from_utf_codepoints(list.take(points, at)))
+      || string.starts_with(
+        text,
+        string.from_utf_codepoints(list.drop(points, at)),
+      )
+      || joins(text, points, at + 1, size)
   }
 }
 
@@ -63,7 +94,7 @@ pub fn erase(
   use family <- result.try(family(runs, id, None, max_depth))
   list.try_fold(family, 0, fn(total, member) {
     let #(entry, state) = member
-    erase_run(runs, entry, state, erasure, retries)
+    erase_run(runs, entry, state, erasure)
     |> result.map(fn(replaced) { total + replaced })
   })
 }
@@ -112,7 +143,7 @@ fn family(
   Ok([#(entry, state), ..list.flatten(descendants)])
 }
 
-fn load(runs, id) {
+fn load(runs: store.Store, id: String) -> Result(#(store.Entry, State), Error) {
   runner.load(runs, id) |> result.map_error(Unreadable)
 }
 
@@ -127,7 +158,18 @@ fn erasable(entry: store.Entry, state: State) -> Result(Nil, Error) {
   }
 }
 
-fn erase_run(
+/// Erases `erasure` from one run that `erasable` admitted as `entry`, and
+/// returns how many occurrences it replaced.
+pub fn erase_run(
+  runs: store.Store,
+  entry: store.Entry,
+  before: State,
+  erasure: Erasure,
+) -> Result(Int, Error) {
+  erase_attempt(runs, entry, before, erasure, retries)
+}
+
+fn erase_attempt(
   runs: store.Store,
   entry: store.Entry,
   before: State,
@@ -142,27 +184,37 @@ fn erase_run(
         |> result.map_error(fn(error) { Unreadable(runner.StoreFailed(error)) }),
       )
       case
-        store.commit(
-          runs,
-          after.run,
-          entry.revision,
-          encoded,
-          store.Detached(False, False),
-        )
+        store.commit(runs, after.run, entry.revision, encoded, ownership(entry))
       {
         Ok(_) -> {
           observe.committed(Some(before), after)
           Ok(replaced)
         }
-        Error(backend.Conflict(_)) if tries > 1 -> {
+        Error(backend.Conflict(_))
+          | Error(backend.LeaseRefused(_))
+          if tries > 1
+        -> {
           use #(entry, state) <- result.try(load(runs, before.run))
           use Nil <- result.try(erasable(entry, state))
-          erase_run(runs, entry, state, erasure, tries - 1)
+          erase_attempt(runs, entry, state, erasure, tries - 1)
         }
-        Error(backend.Conflict(_)) -> Error(Contended)
+        Error(backend.Conflict(_)) | Error(backend.LeaseRefused(_)) ->
+          Error(Contended)
         Error(error) -> Error(Unreadable(runner.StoreFailed(error)))
       }
     }
+  }
+}
+
+/// The commit leaves the lease as `erasable` found it. A run nobody holds
+/// is released; one whose lease expired is claimed as already expired,
+/// which the store refuses if a claim took it since, so the erasure never
+/// clears a lease it did not check.
+fn ownership(entry: store.Entry) -> store.Ownership {
+  case entry.holding {
+    store.HeldElsewhere(..) -> store.Detached(in_flight: True, seize: False)
+    store.Unheld | store.HeldHere ->
+      store.Detached(in_flight: False, seize: False)
   }
 }
 
@@ -321,17 +373,21 @@ fn map(rewritten: #(a, Int), wrap: fn(a) -> b) -> #(b, Int) {
   #(wrap(rewritten.0), rewritten.1)
 }
 
-/// One content string. JSON is rewritten in its string values and
-/// encoded again only when one changed; other text is rewritten as text.
+/// One content string. JSON is rewritten in its keys and string values
+/// and encoded again only when one changed, so an escaped occurrence is
+/// found; then what is left is rewritten as text, which reaches text that
+/// only reads as JSON, such as a tool's text result "12345".
 pub fn content(erasure: Erasure, text: String) -> #(String, Int) {
-  case value.parse(text, value.unlimited()) {
+  let #(text, in_json) = case value.parse(text, value.unlimited()) {
     Ok(json) ->
       case json_value(erasure, json) {
         #(_, 0) -> #(text, 0)
         #(json, replaced) -> #(value.to_string(json), replaced)
       }
-    Error(_) -> plain(erasure, text)
+    Error(_) -> #(text, 0)
   }
+  let #(text, in_text) = plain(erasure, text)
+  #(text, in_json + in_text)
 }
 
 fn json_value(erasure: Erasure, json: Value) -> #(Value, Int) {
@@ -341,9 +397,9 @@ fn json_value(erasure: Erasure, json: Value) -> #(Value, Int) {
     value.Object(members) ->
       map(
         each(members, fn(member) {
-          map(json_value(erasure, member.1), fn(rewritten) {
-            #(member.0, rewritten)
-          })
+          let #(key, in_key) = plain(erasure, member.0)
+          let #(rewritten, in_value) = json_value(erasure, member.1)
+          #(#(key, rewritten), in_key + in_value)
         }),
         value.Object,
       )
@@ -351,9 +407,16 @@ fn json_value(erasure: Erasure, json: Value) -> #(Value, Int) {
   }
 }
 
+/// Replaces every match, and again while a replacement left one: only an
+/// empty marker can, by joining the neighbours of a match it removed, and
+/// each pass then shortens the text, so the loop ends with no match.
 fn plain(erasure: Erasure, text: String) -> #(String, Int) {
   case list.length(string.split(text, erasure.text)) - 1 {
     0 -> #(text, 0)
-    replaced -> #(string.replace(text, erasure.text, erasure.marker), replaced)
+    replaced -> {
+      let #(text, again) =
+        plain(erasure, string.replace(text, erasure.text, erasure.marker))
+      #(text, replaced + again)
+    }
   }
 }

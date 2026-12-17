@@ -1,6 +1,8 @@
 import fabric
+import fabric/internal/break_glass
 import fabric/internal/controller
 import fabric/internal/record
+import fabric/internal/runner
 import fabric/internal/store as store_core
 import fabric/model
 import fabric/run
@@ -11,7 +13,7 @@ import fabric/support
 import gleam/erlang/process
 import gleam/json
 import gleam/list
-import gleam/option.{None, Some}
+import gleam/option.{type Option, None, Some}
 import gleam/string
 import gleam/time/duration
 import gleeunit/should
@@ -24,7 +26,7 @@ const secret = "Dados de terceiro:\nsalário \"R$ 1.234\" e endereço"
 
 const marker = "[removido]"
 
-fn erasure() {
+fn erasure() -> fabric.BreakGlassErasure {
   let assert Ok(erasure) = fabric.break_glass_erasure(text: secret, marker:)
   erasure
 }
@@ -43,7 +45,7 @@ fn arguments() -> String {
   )
 }
 
-fn delegation(child) {
+fn delegation(child: Option(run.RunId)) -> run.ActionRecord {
   run.ActionRecord(
     run.ActionId(1, "ask"),
     model.tool_call(id: "ask", name: "helper", arguments_json: arguments()),
@@ -56,7 +58,12 @@ fn delegation(child) {
   )
 }
 
-fn state(id, parent, history, phase) {
+fn state(
+  id: String,
+  parent: Option(run.Parent),
+  history: List(run.ActionRecord),
+  phase: controller.Phase,
+) -> controller.State {
   controller.State(
     id,
     run.DefinitionId("removed-agent", 1),
@@ -101,11 +108,14 @@ fn state(id, parent, history, phase) {
   )
 }
 
-fn ended(answer) {
+fn ended(answer: String) -> controller.Phase {
   controller.Ended(run.Completed(answer))
 }
 
-fn family(runs, child_phase) {
+fn family(
+  runs: store.Store,
+  child_phase: controller.Phase,
+) -> #(controller.State, controller.State) {
   let root =
     state(
       "root",
@@ -124,7 +134,7 @@ fn family(runs, child_phase) {
   #(root, child)
 }
 
-fn insert(runs, state: controller.State) {
+fn insert(runs: store.Store, state: controller.State) -> Nil {
   let assert Ok(_) =
     store_core.insert(
       runs,
@@ -135,7 +145,7 @@ fn insert(runs, state: controller.State) {
   Nil
 }
 
-fn entry(runs, id) {
+fn entry(runs: store.Store, id: String) -> store_core.Entry {
   let assert Ok(entry) = store_core.get(runs, id)
   entry
 }
@@ -144,7 +154,7 @@ fn holds(record: String, text: String) -> Bool {
   string.contains(record, text) || string.contains(record, escaped(text))
 }
 
-pub fn an_erasure_reaches_every_copy_in_a_finished_family_test() {
+pub fn an_erasure_reaches_every_copy_in_a_finished_family_test() -> Nil {
   let runs = support.store()
   let _ = family(runs, ended("done"))
   let assert Ok(replaced) =
@@ -168,7 +178,7 @@ pub fn an_erasure_reaches_every_copy_in_a_finished_family_test() {
   })
 }
 
-pub fn a_repeated_erasure_replaces_nothing_and_writes_nothing_test() {
+pub fn a_repeated_erasure_replaces_nothing_and_writes_nothing_test() -> Nil {
   let runs = support.store()
   let _ = family(runs, ended("done"))
   let assert Ok(_) =
@@ -179,7 +189,7 @@ pub fn a_repeated_erasure_replaces_nothing_and_writes_nothing_test() {
   list.map(["root", "root-1"], entry(runs, _)) |> should.equal(before)
 }
 
-pub fn content_without_the_text_keeps_its_exact_bytes_test() {
+pub fn content_without_the_text_keeps_its_exact_bytes_test() -> Nil {
   let runs = support.store()
   let plain =
     state(
@@ -201,7 +211,7 @@ pub fn content_without_the_text_keeps_its_exact_bytes_test() {
   entry(runs, "plain") |> should.equal(before)
 }
 
-pub fn an_unfinished_descendant_refuses_the_whole_family_test() {
+pub fn an_unfinished_descendant_refuses_the_whole_family_test() -> Nil {
   let runs = support.store()
   let _ = family(runs, controller.AwaitingModel(1))
   let before = list.map(["root", "root-1"], entry(runs, _))
@@ -210,7 +220,7 @@ pub fn an_unfinished_descendant_refuses_the_whole_family_test() {
   list.map(["root", "root-1"], entry(runs, _)) |> should.equal(before)
 }
 
-pub fn a_run_whose_lease_another_node_holds_refuses_erasure_test() {
+pub fn a_run_whose_lease_another_node_holds_refuses_erasure_test() -> Nil {
   let memory = conformance.leased_memory()
   let held = state("held", None, [], ended("done"))
   let assert Ok(Nil) =
@@ -233,8 +243,69 @@ pub fn a_run_whose_lease_another_node_holds_refuses_erasure_test() {
   current.revision |> should.equal(1)
 }
 
-pub fn an_erasure_needs_a_text_its_marker_does_not_contain_test() {
+pub fn an_erasure_needs_a_text_its_marker_does_not_contain_test() -> Nil {
   fabric.break_glass_erasure(text: "", marker:) |> should.be_error
   fabric.break_glass_erasure(text: "abc", marker: "[abc]") |> should.be_error
-  fabric.break_glass_erasure(text: "abc", marker: "") |> should.be_ok
+  let assert Ok(_) = fabric.break_glass_erasure(text: "abc", marker: "")
+  Nil
+}
+
+pub fn a_lease_claimed_after_the_check_is_kept_test() -> Nil {
+  let memory = conformance.leased_memory()
+  let held = state("held", None, [], ended("done"))
+  let assert Ok(Nil) =
+    memory.backend.insert(
+      "held",
+      record.encode(held),
+      backend.Claim("elsewhere:1", 1000),
+    )
+  memory.advance(2000)
+  let assert Ok(runs) =
+    store.leased(
+      process.new_name("erasure-race-store"),
+      node: "here",
+      lease: duration.milliseconds(1500),
+      backend: memory.backend,
+    )
+  let runs = support.started(runs)
+  // The erasure checks the run: it has ended and its lease has expired.
+  let assert Ok(#(entry, checked)) = runner.load(runs, "held")
+  // A recovery claims the run before the erasure commits.
+  let assert Ok(["held"]) =
+    memory.backend.claim_expired("recovery:2", 60_000, 10)
+  break_glass.erase_run(runs, entry, checked, erasure())
+  |> should.equal(Error(break_glass.NotFinished))
+  let assert Ok(current) = memory.backend.get("held")
+  current.revision |> should.equal(1)
+  current.holder |> should.equal(backend.Held("recovery:2", True))
+}
+
+pub fn text_that_reads_as_a_json_number_is_erased_test() -> Nil {
+  let assert Ok(erasure) =
+    fabric.break_glass_erasure(text: "12345", marker: marker)
+  // The transcript keeps a text result as it came; the action keeps it
+  // encoded as a JSON string.
+  break_glass.content(erasure, "12345") |> should.equal(#(marker, 1))
+  break_glass.content(erasure, json.to_string(json.string("12345")))
+  |> should.equal(#(json.to_string(json.string(marker)), 1))
+  break_glass.content(erasure, marker) |> should.equal(#(marker, 0))
+}
+
+pub fn a_marker_that_could_rebuild_the_text_is_refused_test() -> Nil {
+  // The marker would join the text's start or end to what surrounds it.
+  fabric.break_glass_erasure(text: "ab", marker: "b") |> should.be_error
+  fabric.break_glass_erasure(text: "ab", marker: "b]") |> should.be_error
+  fabric.break_glass_erasure(text: "ab", marker: "[a") |> should.be_error
+  // The marker sits inside the text.
+  fabric.break_glass_erasure(text: "xmy", marker: "m") |> should.be_error
+  let assert Ok(_) =
+    fabric.break_glass_erasure(text: "ab", marker: "[removido]")
+  Nil
+}
+
+pub fn an_empty_marker_leaves_no_rebuilt_match_test() -> Nil {
+  let assert Ok(erasure) = fabric.break_glass_erasure(text: "ab", marker: "")
+  // Removing the inner match joins its neighbours into another.
+  break_glass.content(erasure, "aabb") |> should.equal(#("", 2))
+  break_glass.content(erasure, "") |> should.equal(#("", 0))
 }

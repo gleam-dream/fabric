@@ -1450,8 +1450,9 @@ pub type BreakGlassErasure =
   break_glass.Erasure
 
 /// Names `text` for a break-glass erasure, to be replaced by `marker`.
-/// Refused when `text` is empty or `marker` contains it, so that repeating
-/// an erasure replaces nothing.
+/// Refused when `text` is empty or `marker` could form it, alone or joined
+/// to the content beside a replaced match, so that no replacement leaves a
+/// match and repeating an erasure replaces nothing.
 pub fn break_glass_erasure(
   text text: String,
   marker marker: String,
