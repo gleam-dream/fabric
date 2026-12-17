@@ -14,7 +14,7 @@ gleam_erlang = ">= 1.0.0 and < 2.0.0"
 gleam_otp = ">= 1.0.0 and < 2.0.0"
 gleam_crypto = ">= 1.6.0 and < 2.0.0"
 gleam_time = ">= 1.11.0 and < 2.0.0"
-fabric = ">= 0.10.0 and < 0.11.0"
+fabric = ">= 0.10.0 and < 0.12.0"
 # Spans 3 and 4 while the published Fabric 0.10 requires json_blueprint 3:
 # alone this package locks 3, and the benchmark builds it on the in-repository
 # core with 4. Narrow it to 4 when the release moves this package to the next
