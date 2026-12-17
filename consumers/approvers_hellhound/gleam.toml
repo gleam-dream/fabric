@@ -15,7 +15,7 @@ gleam_otp = ">= 1.0.0 and < 2.0.0"
 gleam_time = ">= 1.11.0 and < 2.0.0"
 fabric = { path = "../.." }
 json_blueprint = ">= 4.0.0 and < 5.0.0"
-hellhound = ">= 0.4.0 and < 0.5.0"
+hellhound = ">= 0.5.0 and < 0.6.0"
 
 [dev-dependencies]
 gleeunit = ">= 1.0.0 and < 2.0.0"
