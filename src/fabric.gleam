@@ -88,6 +88,7 @@ import fabric/input
 import fabric/internal/answer as answers
 import fabric/internal/answerer
 import fabric/internal/approvers as approvers_core
+import fabric/internal/break_glass
 import fabric/internal/budget/model as reservations
 import fabric/internal/checked_agent
 import fabric/internal/clock
@@ -1441,6 +1442,59 @@ pub fn settle_stored(
   settlement.settle(store, id_to_string(id))
   |> result.map(controller.snapshot)
   |> result.map_error(settlement_error)
+}
+
+/// A text to erase from a finished family and the marker that replaces it
+/// (`break_glass_erase_stored`).
+pub type BreakGlassErasure =
+  break_glass.Erasure
+
+/// Names `text` for a break-glass erasure, to be replaced by `marker`.
+/// Refused when `text` is empty or `marker` could form it, alone or joined
+/// to the content beside a replaced match, so that no replacement leaves a
+/// match and repeating an erasure replaces nothing.
+pub fn break_glass_erasure(
+  text text: String,
+  marker marker: String,
+) -> Result(BreakGlassErasure, Nil) {
+  break_glass.new(text:, marker:)
+}
+
+/// Breaks the rule that a run's record only grows (ADR 0047): replaces
+/// every occurrence of the erasure's text with its marker in the content of
+/// the run `id` and of every descendant, and returns how many occurrences
+/// it replaced. Use it only to remove text that must not be kept, such as
+/// personal data sent by mistake; a recall of erased content returns the
+/// marker.
+///
+/// Content is the messages, call arguments, results, reasons, failure
+/// details and answer. A content string that is JSON is rewritten in its
+/// keys and string values, whatever escaping it used; an occurrence left
+/// outside them, as in a number or in a text result that only reads as
+/// JSON, is then replaced as text. Removing the text outranks keeping JSON
+/// valid: content whose text appeared only in its string values stays valid
+/// JSON, while a bare marker, or a rewritten key equal to another, may not. Ids, tool names, usage and
+/// provider replay data never change, and a record without the text is not
+/// written. The record keeps no note of the erasure beyond the marker.
+///
+/// Every run of the family must have ended, with no runner here and no
+/// live lease elsewhere; otherwise it returns `RunNotFinished` before any
+/// record is written. A graph run does not read as an agent run and is
+/// refused as `CorruptRecord`. Each record commits on its own: after an
+/// error some records may be erased, and repeating the call finishes them.
+pub fn break_glass_erase_stored(
+  store: Store,
+  id: RunId,
+  erasure: BreakGlassErasure,
+) -> Result(Int, Error) {
+  break_glass.erase(store, id_to_string(id), erasure)
+  |> result.map_error(fn(error) {
+    case error {
+      break_glass.NotFinished -> RunNotFinished
+      break_glass.Unreadable(problem) -> record_error(problem)
+      break_glass.Contended -> Contended
+    }
+  })
 }
 
 fn settlement_error(error: settlement.Error) -> Error {
