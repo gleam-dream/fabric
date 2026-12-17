@@ -40,5 +40,5 @@ gleam_otp = { version = ">= 1.0.0 and < 2.0.0" }
 gleam_stdlib = { version = ">= 0.70.0 and < 2.0.0" }
 gleam_time = { version = ">= 1.11.0 and < 2.0.0" }
 gleeunit = { version = ">= 1.0.0 and < 2.0.0" }
-json_blueprint = { version = ">= 3.0.0 and < 4.0.0" }
+json_blueprint = { version = ">= 3.0.0 and < 5.0.0" }
 luerl = { version = ">= 1.5.0 and < 2.0.0" }
