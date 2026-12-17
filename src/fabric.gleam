@@ -1467,9 +1467,13 @@ pub fn break_glass_erasure(
 /// personal data sent by mistake; a recall of erased content returns the
 /// marker.
 ///
-/// Content is the messages, call arguments, results, reasons and answer. A
-/// content string that is JSON is rewritten in its string values, whatever
-/// escaping it used, and stays valid JSON. Ids, tool names, usage and
+/// Content is the messages, call arguments, results, reasons, failure
+/// details and answer. A content string that is JSON is rewritten in its
+/// keys and string values, whatever escaping it used; an occurrence left
+/// outside them, as in a number or in a text result that only reads as
+/// JSON, is then replaced as text. Removing the text outranks keeping JSON
+/// valid: content whose text appeared only in its string values stays valid
+/// JSON, while a bare marker, or a rewritten key equal to another, may not. Ids, tool names, usage and
 /// provider replay data never change, and a record without the text is not
 /// written. The record keeps no note of the erasure beyond the marker.
 ///

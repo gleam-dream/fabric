@@ -10,7 +10,9 @@
 //// content string that is JSON is rewritten in its keys and string values,
 //// so the text matches whatever escaping the JSON used; then any occurrence
 //// left in the string as it is stored, such as one in a number or in text
-//// that only reads as JSON, is replaced as text. Ids, tool names, usage,
+//// that only reads as JSON, is replaced as text. Removing the text outranks
+//// keeping JSON valid: a bare marker, or a rewritten key equal to another,
+//// can leave content that a strict reader refuses. Ids, tool names, usage,
 //// phases and opaque provider replay data are never touched, and a string
 //// without the text keeps its exact bytes.
 
@@ -365,7 +367,27 @@ fn host_failure(
     run.ToolChanged(id, detail) -> map(erase(detail), run.ToolChanged(id, _))
     run.ModelProtocolViolation(reason) ->
       map(erase(reason), run.ModelProtocolViolation)
-    run.ModelFailed(_) -> #(failure, 0)
+    run.ModelFailed(error) -> map(model_error(erasure, error), run.ModelFailed)
+  }
+}
+
+/// A model failure with its detail erased; its kind and retry delay stay.
+fn model_error(
+  erasure: Erasure,
+  error: model.ModelError,
+) -> #(model.ModelError, Int) {
+  case content(erasure, model.error_detail(error)) {
+    #(_, 0) -> #(error, 0)
+    #(detail, replaced) -> {
+      let rebuilt = model.error(model.error_kind(error), detail)
+      #(
+        case model.retry_after(error) {
+          Some(delay) -> model.with_retry_after(rebuilt, delay)
+          None -> rebuilt
+        },
+        replaced,
+      )
+    }
   }
 }
 

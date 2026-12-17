@@ -28,14 +28,16 @@ unreadable.
 - **The application names an exact text and a marker.** Fabric replaces every
   occurrence of the text in the run's content with the marker. Content is
   what the model received or produced: original input, replies, status
-  lines, call arguments, results, reconciliations, the answer and a
-  handover's reason. Ids, tool names, usage and opaque provider replay data
+  lines, call arguments, results, reconciliations, failure details, the
+  answer and a handover's reason. Ids, tool names, usage and opaque provider replay data
   are not content and are never changed. Content that is JSON (call
   arguments, and a result or answer that holds JSON) is rewritten in its
   keys and string values, so the text matches whatever escaping the JSON
   used. An occurrence still in the stored string, as in a number or in a
   text result that only reads as JSON, is then replaced as text: removing
-  the text outranks keeping such content valid JSON. Content without the
+  the text outranks keeping such content valid JSON. A rewritten key that
+  equals another key of its object is kept too, though a strict reader
+  refuses the duplicate; refusing the erasure instead would keep the text. Content without the
   text keeps its exact bytes.
 - **It reaches the whole family.** The run and every descendant are erased.
   A delegation passes its content to the child, so erasing only the parent

@@ -280,15 +280,87 @@ pub fn a_lease_claimed_after_the_check_is_kept_test() -> Nil {
   current.holder |> should.equal(backend.Held("recovery:2", True))
 }
 
+/// A stored run whose only content is `transcript`, an action whose
+/// result is `result`, and the ended `phase`.
+fn stored(
+  runs: store.Store,
+  id: String,
+  transcript: List(model.Message),
+  result: String,
+  phase: controller.Phase,
+) -> Nil {
+  let action =
+    run.ActionRecord(
+      run.ActionId(1, "lookup"),
+      model.tool_call(id: "lookup", name: "lookup", arguments_json: "{}"),
+      run.Succeeded(result),
+      [],
+      None,
+      0,
+      None,
+      None,
+    )
+  insert(
+    runs,
+    controller.State(..state(id, None, [action], phase), transcript:),
+  )
+}
+
+/// A prompt, the turn that called `lookup`, and its text result.
+fn lookup(result: String) -> List(model.Message) {
+  [
+    model.UserMessage("consulte"),
+    model.AssistantMessage(model.AssistantTurn(
+      "",
+      [model.tool_call(id: "lookup", name: "lookup", arguments_json: "{}")],
+      None,
+    )),
+    model.ToolResultMessage("lookup", result),
+  ]
+}
+
 pub fn text_that_reads_as_a_json_number_is_erased_test() -> Nil {
+  let runs = support.store()
+  // A text tool result: the transcript keeps it as it came, the action
+  // keeps it encoded as a JSON string.
+  stored(
+    runs,
+    "numeric",
+    lookup("12345"),
+    json.to_string(json.string("12345")),
+    ended("done"),
+  )
   let assert Ok(erasure) =
     fabric.break_glass_erasure(text: "12345", marker: marker)
-  // The transcript keeps a text result as it came; the action keeps it
-  // encoded as a JSON string.
-  break_glass.content(erasure, "12345") |> should.equal(#(marker, 1))
-  break_glass.content(erasure, json.to_string(json.string("12345")))
-  |> should.equal(#(json.to_string(json.string(marker)), 1))
-  break_glass.content(erasure, marker) |> should.equal(#(marker, 0))
+  fabric.break_glass_erase_stored(runs, support.id("numeric"), erasure)
+  |> should.equal(Ok(2))
+  let saved = entry(runs, "numeric")
+  string.contains(saved.record, "12345") |> should.be_false
+  let assert Ok(state) = record.decode(saved.record)
+  state.transcript |> should.equal(lookup(marker))
+}
+
+pub fn a_model_failure_s_detail_is_erased_test() -> Nil {
+  let runs = support.store()
+  let failure =
+    model.error(model.Rejected, "provider echoed: " <> secret)
+    |> model.with_retry_after(duration.seconds(3))
+  stored(
+    runs,
+    "failed",
+    [model.UserMessage("nada aqui")],
+    "{}",
+    controller.Ended(run.Failed(run.ModelFailed(failure))),
+  )
+  fabric.break_glass_erase_stored(runs, support.id("failed"), erasure())
+  |> should.equal(Ok(1))
+  let saved = entry(runs, "failed")
+  holds(saved.record, secret) |> should.be_false
+  let assert Ok(state) = record.decode(saved.record)
+  let assert controller.Ended(run.Failed(run.ModelFailed(kept))) = state.phase
+  model.error_kind(kept) |> should.equal(model.Rejected)
+  model.error_detail(kept) |> should.equal("provider echoed: " <> marker)
+  model.retry_after(kept) |> should.equal(Some(duration.seconds(3)))
 }
 
 pub fn a_marker_that_could_rebuild_the_text_is_refused_test() -> Nil {
@@ -304,8 +376,12 @@ pub fn a_marker_that_could_rebuild_the_text_is_refused_test() -> Nil {
 }
 
 pub fn an_empty_marker_leaves_no_rebuilt_match_test() -> Nil {
+  let runs = support.store()
+  stored(runs, "joined", [model.UserMessage("aabb")], "{}", ended("done"))
   let assert Ok(erasure) = fabric.break_glass_erasure(text: "ab", marker: "")
   // Removing the inner match joins its neighbours into another.
-  break_glass.content(erasure, "aabb") |> should.equal(#("", 2))
-  break_glass.content(erasure, "") |> should.equal(#("", 0))
+  fabric.break_glass_erase_stored(runs, support.id("joined"), erasure)
+  |> should.equal(Ok(2))
+  let assert Ok(state) = record.decode(entry(runs, "joined").record)
+  state.transcript |> should.equal([model.UserMessage("")])
 }
