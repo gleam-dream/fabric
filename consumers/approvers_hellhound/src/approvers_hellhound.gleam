@@ -9,7 +9,9 @@ import hellhound/resource
 /// audience and carrying the scope `approve:<requirement name>`. The answer
 /// records the token's `sub` and `iss`, and the verifier `"hellhound"`. Call
 /// it once, at boot: the agent and the request handlers share the value.
-pub fn hellhound_approvers(validator: resource.Validator) -> Approvers(String) {
+pub fn hellhound_approvers(
+  validator: resource.Validator(id),
+) -> Approvers(String) {
   use token, request <- approvers.new("hellhound")
   use claims <- result.try(
     resource.verify(validator, token) |> result.map_error(denial),

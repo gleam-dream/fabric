@@ -52,7 +52,7 @@ type Desk {
   Desk(
     provider: testing.Provider,
     client: hellhound.Client,
-    validator: resource.Validator,
+    validator: resource.Validator(String),
   )
 }
 
