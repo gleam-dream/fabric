@@ -42,18 +42,18 @@ remote agent protocols, distributed Erlang or general workflow compensation.
 
 ## Packages
 
-| Package                                                                                                     | Release                      | Gives                                      |
-| ----------------------------------------------------------------------------------------------------------- | ---------------------------- | ------------------------------------------ |
-| `fabric`                                                                                                    | Hex `0.10.0`                 | the runtime                                |
-| [`fabric_postgres`](https://github.com/gleam-dream/fabric/blob/main/integrations/fabric_postgres/README.md) | Git `fabric_postgres-v0.9.0` | a PostgreSQL store with leases             |
-| [`fabric_sandbox`](https://github.com/gleam-dream/fabric/blob/main/integrations/fabric_sandbox/README.md)   | Git `fabric_sandbox-v0.2.0`  | the virtual file system and the `lua` tool |
+| Package                                                                                                     | Release                       | Gives                                      |
+| ----------------------------------------------------------------------------------------------------------- | ----------------------------- | ------------------------------------------ |
+| `fabric`                                                                                                    | Hex `0.11.0`                  | the runtime                                |
+| [`fabric_postgres`](https://github.com/gleam-dream/fabric/blob/main/integrations/fabric_postgres/README.md) | Git `fabric_postgres-v0.10.0` | a PostgreSQL store with leases             |
+| [`fabric_sandbox`](https://github.com/gleam-dream/fabric/blob/main/integrations/fabric_sandbox/README.md)   | Git `fabric_sandbox-v0.3.0`   | the virtual file system and the `lua` tool |
 
 ```sh
 gleam add fabric
 ```
 
 The two integrations install from Git subdirectories pinned to their tags;
-both require `fabric >= 0.10.0 and < 0.11.0`. Commit `gleam.toml` and
+both require `fabric >= 0.11.0 and < 0.12.0`. Commit `gleam.toml` and
 `manifest.toml` to keep the resolved versions.
 
 ## Start with an agent
