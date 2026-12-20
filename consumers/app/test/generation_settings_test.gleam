@@ -208,7 +208,7 @@ pub fn settings_apply_on_both_tool_turns_without_replacing_tools_or_output_test(
   let assert [
     model.UserMessage("answer"),
     model.AssistantMessage(turn),
-    model.ToolResultMessage("call1", "14"),
+    model.ToolResultMessage("call1", "14", []),
     model.AssistantMessage(_),
   ] = snapshot.transcript
   let assert [call] = turn.calls

@@ -172,9 +172,9 @@ fn compact(messages: List(Message), budget: Int) -> List(Message) {
     True ->
       list.map_fold(messages, size, fn(remaining, message) {
         case message, remaining * 2 > budget {
-          ToolResultMessage(id, content), True -> #(
+          ToolResultMessage(id, content, []), True -> #(
             remaining - tokens_of(content) + tokens_of(cleared),
-            ToolResultMessage(id, cleared),
+            ToolResultMessage(id, cleared, []),
           )
           _, _ -> #(remaining, message)
         }
@@ -190,7 +190,7 @@ pub fn estimate(messages: List(Message)) -> Int {
     total
     + case message {
       UserMessage(text) | model.StatusLine(text) -> tokens_of(text)
-      ToolResultMessage(_, content) -> tokens_of(content)
+      ToolResultMessage(_, content, _) -> tokens_of(content)
       // A carried stub or condensation, from a run continued from a view.
       model.ElidedResultMessage(..) -> tokens_of(cleared)
       model.CondensedMessage(_, summary, _) -> tokens_of(summary)

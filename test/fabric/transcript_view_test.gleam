@@ -104,7 +104,7 @@ fn content_of(messages: List(Message), id: String) -> String {
   let assert Ok(content) =
     list.find_map(messages, fn(message) {
       case message {
-        ToolResultMessage(call_id, content) if call_id == id -> Ok(content)
+        ToolResultMessage(call_id, content, []) if call_id == id -> Ok(content)
         _ -> Error(Nil)
       }
     })
@@ -113,8 +113,9 @@ fn content_of(messages: List(Message), id: String) -> String {
 
 fn with_status(message: Message) -> Bool {
   case message {
-    ToolResultMessage(_, text) | UserMessage(text) | model.StatusLine(text) ->
-      string.contains(text, "[status]")
+    ToolResultMessage(_, text, _)
+    | UserMessage(text)
+    | model.StatusLine(text) -> string.contains(text, "[status]")
     AssistantMessage(_)
     | model.ElidedResultMessage(..)
     | model.CondensedMessage(..) -> False
@@ -170,7 +171,7 @@ pub fn a_model_that_elides_and_recalls_sees_its_view_test() {
   // Nothing before the recall changed: the earlier request, its status
   // line included, is a prefix of the next (ADR 0044).
   list.take(recalled, list.length(elided)) |> should.equal(elided)
-  let assert [ToolResultMessage("c2", _), model.StatusLine(_)] =
+  let assert [ToolResultMessage("c2", _, []), model.StatusLine(_)] =
     list.drop(elided, list.length(elided) - 2)
   let assert Ok(#(_, body)) =
     string.split_once(content_of(recalled, "c3"), "\n")
@@ -490,7 +491,7 @@ pub fn a_fabric_elision_persists_until_the_model_recalls_it_test() {
   |> should.be_true
   list.count(recalled, fn(message) {
     case message {
-      ToolResultMessage(_, content) -> string.contains(content, "qqqq")
+      ToolResultMessage(_, content, _) -> string.contains(content, "qqqq")
       _ -> False
     }
   })
@@ -543,8 +544,8 @@ pub fn view_edits_are_settled_without_a_task_test() {
   dispatched |> should.equal(["c1"])
   let assert Ok(snapshot) = fabric.snapshot(run)
   let assert [_, elide, recall] = snapshot.actions
-  elide.state |> should.equal(run.Succeeded("\"\""))
-  recall.state |> should.equal(run.Succeeded("\"\""))
+  elide.state |> should.equal(run.Succeeded("\"\"", []))
+  recall.state |> should.equal(run.Succeeded("\"\"", []))
   elide.replays |> should.equal(0)
 }
 
@@ -584,7 +585,7 @@ pub fn an_approved_view_edit_settles_in_the_approving_step_test() {
       let arrival = probe.arrival(probe)
       let assert Ok(snapshot) = fabric.snapshot(run)
       let assert [_, elide] = snapshot.actions
-      elide.state |> should.equal(run.Succeeded("\"\""))
+      elide.state |> should.equal(run.Succeeded("\"\"", []))
       list.length(elide.approvals) |> should.equal(1)
       elide.replays |> should.equal(0)
       probe.release(arrival)

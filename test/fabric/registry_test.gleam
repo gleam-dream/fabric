@@ -100,7 +100,7 @@ pub fn invocation_distinguishes_success_failure_and_uncertainty_test() {
     registry.invoke(tools, Nil, call(), name, args, unsettled)
   }
   invoke("lookup_weather", "{\"city\":\"Paris\"}")
-  |> should.equal(invocation.Returned("{\"summary\":\"sunny\"}"))
+  |> should.equal(invocation.Returned("{\"summary\":\"sunny\"}", []))
   invoke("lookup_weather", "{\"city\":\"Oslo\"}")
   |> should.equal(invocation.FailedVisibly("{\"error\":\"unknown city: Oslo\"}"))
   invoke("transfer_funds", "{\"to\":\"bob\",\"amount\":5000}")
@@ -151,7 +151,7 @@ pub fn handler_receives_context_separately_from_input_test() {
     "{\"city\":\"Rome\"}",
     unsettled,
   )
-  |> should.equal(invocation.Returned("\"alice@Rome\""))
+  |> should.equal(invocation.Returned("\"alice@Rome\"", []))
 }
 
 pub fn unencodable_output_is_a_host_failure_test() {

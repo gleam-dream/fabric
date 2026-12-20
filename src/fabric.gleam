@@ -397,15 +397,23 @@ pub fn start_with_input(
         | model.StatusLine(_) -> False
       }
     })
+  let of_images =
+    list.any(messages, fn(message) {
+      case message {
+        model.ToolResultMessage(_, _, [_, ..]) -> True
+        _ -> False
+      }
+    })
   use Nil <- result.try(
     case
       list.length(messages) > 1 && !store_core.supports_history(store),
       continues && !store_core.supports_continuation(store),
       { of_view || input.source(input) != None }
-      && !store_core.supports_view_history(store)
+      && !store_core.supports_view_history(store),
+      of_images && !store_core.supports_images(store)
     {
-      False, False, False -> Ok(Nil)
-      _, _, _ -> Error(HistoryUnsupported)
+      False, False, False, False -> Ok(Nil)
+      _, _, _, _ -> Error(HistoryUnsupported)
     },
   )
   use agent <- result.try(built(agent))
@@ -584,7 +592,11 @@ pub fn handover_history(
           controller.model_content(state)
           |> result.replace_error(CallWithoutResult(action.id))
       }
-      |> result.map(model.ToolResultMessage(action.call.id, _))
+      |> result.map(model.ToolResultMessage(
+        action.call.id,
+        _,
+        controller.model_images(action.state),
+      ))
     }),
   )
   list.append(option.unwrap(snapshot.view, snapshot.transcript), results)

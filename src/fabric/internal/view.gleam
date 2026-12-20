@@ -33,6 +33,7 @@
 //// inside a condensed range; this run's own prompt and the messages it
 //// generated may not.
 
+import fabric/image.{type Image}
 import fabric/internal/run_id
 import fabric/model.{
   type AssistantTurn, type Message, type Retained, type ToolCall,
@@ -156,6 +157,7 @@ pub fn final(
                     ToolResultMessage(
                       entry.call_id,
                       content(state, number, entry),
+                      entry.images,
                     )
                 }
               })
@@ -422,20 +424,29 @@ type Entry {
     call_id: String,
     call: Option(ToolCall),
     recorded: String,
+    images: List(Image),
     stub: Option(Retained),
     folds: Option(#(String, List(Retained))),
   )
 }
 
 fn parse(messages: List(Message), editable: Int) -> List(Item) {
-  let attach = fn(items, call_id, recorded, stub, folds) {
+  let attach = fn(items, call_id, recorded, images, stub, folds) {
     case items {
       [Exchange(number, turn, results), ..rest] -> {
         let call =
           list.find(turn.calls, fn(call) { call.id == call_id })
           |> option.from_result
         let entry =
-          Entry(list.length(results) + 1, call_id, call, recorded, stub, folds)
+          Entry(
+            list.length(results) + 1,
+            call_id,
+            call,
+            recorded,
+            images,
+            stub,
+            folds,
+          )
         Ok([Exchange(number, turn, list.append(results, [entry])), ..rest])
       }
       _ -> Error(Nil)
@@ -449,14 +460,14 @@ fn parse(messages: List(Message), editable: Int) -> List(Item) {
           Exchange(0, turn, []),
           ..items
         ]
-        ToolResultMessage(call_id, content) ->
-          attach(items, call_id, content, None, None)
+        ToolResultMessage(call_id, content, images) ->
+          attach(items, call_id, content, images, None, None)
           |> result.lazy_unwrap(loose)
         ElidedResultMessage(call_id, retained) ->
-          attach(items, call_id, "", Some(retained), None)
+          attach(items, call_id, "", [], Some(retained), None)
           |> result.lazy_unwrap(loose)
         CondensedMessage(call_id, summary, results) ->
-          attach(items, call_id, "", None, Some(#(summary, results)))
+          attach(items, call_id, "", [], None, Some(#(summary, results)))
           |> result.lazy_unwrap(loose)
         StatusLine(text) -> [Status(text), ..items]
         _ -> loose()
@@ -703,9 +714,11 @@ fn apply_edits(items: List(Item), applied: Set(#(Int, String))) -> State {
             let size = case entry.stub {
               Some(retained) -> retained.tokens
               None ->
-                list.key_find(contents, handle)
-                |> result.unwrap(entry.recorded)
-                |> tokens_of
+                tokens_of(
+                  list.key_find(contents, handle)
+                  |> result.unwrap(entry.recorded),
+                )
+                + images_tokens(entry.images)
             }
             dict.insert(sizes, handle, size)
           })
@@ -1046,16 +1059,16 @@ fn render(
                 AssistantMessage(turn),
                 ..list.map(results, fn(entry) {
                   let handle = result_handle(number, entry.index)
+                  let shown = shown(state, forced, handle)
+                  // An elided result's images leave the view with its text.
+                  let images = case shown {
+                    Whole -> entry.images
+                    ElidedByModel | ElidedForWindow -> []
+                  }
                   ToolResultMessage(
                     entry.call_id,
-                    show(
-                      state,
-                      number,
-                      turn,
-                      entry,
-                      shown(state, forced, handle),
-                      window,
-                    ),
+                    show(state, number, turn, entry, shown, window),
+                    images,
                   )
                 })
               ]
@@ -1312,10 +1325,21 @@ fn replay_tokens(bytes: Int) -> Int {
   { bytes * 2 + 4 } / 5
 }
 
+/// The approximate size of `images` in tokens: a fixed estimate per image,
+/// that of a screenshot of about a megapixel on the providers that publish
+/// a rate (ADR 0048). The view cannot read an image's dimensions without
+/// decoding it.
+fn images_tokens(images: List(Image)) -> Int {
+  list.length(images) * image_tokens
+}
+
+const image_tokens = 1600
+
 fn message_tokens(message: Message) -> Int {
   case message {
     UserMessage(text) -> tokens_of(text)
-    ToolResultMessage(_, content) -> tokens_of(content)
+    ToolResultMessage(_, content, images) ->
+      tokens_of(content) + images_tokens(images)
     AssistantMessage(turn) -> turn_tokens(turn)
     ElidedResultMessage(_, retained) -> retained.tokens
     CondensedMessage(_, summary, _) -> tokens_of(summary)
@@ -1360,7 +1384,8 @@ pub fn applied(
     let number = imported + position + 1
     list.fold(batch, applied, fn(applied, action) {
       case public.is_view_tool(action.call.name), action.state {
-        True, run.Succeeded(_) -> set.insert(applied, #(number, action.call.id))
+        True, run.Succeeded(..) ->
+          set.insert(applied, #(number, action.call.id))
         _, _ -> applied
       }
     })

@@ -779,5 +779,5 @@ pub fn cancel_stored_of_a_parent_with_a_settling_child_test() {
   |> should.equal(Ok(Nil))
   fabric.await(child, within: duration.milliseconds(5000))
   |> should.equal(Ok(run.Finished(run.Cancelled)))
-  states(child) |> should.equal([run.Succeeded("{\"summary\":\"cloudy\"}")])
+  states(child) |> should.equal([run.Succeeded("{\"summary\":\"cloudy\"}", [])])
 }

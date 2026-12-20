@@ -115,7 +115,7 @@ pub fn a_stopped_tool_is_settled_definitely_before_the_run_ends_test() {
   |> should.equal(Ok(Nil))
   fabric.await(run, within: duration.milliseconds(5000))
   |> should.equal(Ok(run.Finished(run.Cancelled)))
-  only_state(run) |> should.equal(run.Succeeded("{\"summary\":\"cloudy\"}"))
+  only_state(run) |> should.equal(run.Succeeded("{\"summary\":\"cloudy\"}", []))
 
   // Exactly once: the action has its result, and nothing is lost.
   tool.settle(handed.settlement, Error(tool.Explain("again")), summary: "")
@@ -337,7 +337,7 @@ pub fn a_settlement_is_accepted_once_per_action_test() {
   states(run)
   |> should.equal([
     run.Uncertain("unknown"),
-    run.Succeeded("{\"summary\":\"rain\"}"),
+    run.Succeeded("{\"summary\":\"rain\"}", []),
   ])
 }
 

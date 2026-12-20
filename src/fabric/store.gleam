@@ -119,7 +119,11 @@ pub type UnwritableVersion {
 /// with a view ended with (`agent.with_status_line`); an earlier writer
 /// sends the line unrecorded, so the next request does not repeat it and
 /// its cached prefix ends before it. Keep writing 11 until every node
-/// reads 12. Upgrade all readers before selecting a newer writer.
+/// reads 12. Version 13 records the images a tool returned beside its
+/// output (`tool.bind_with_images`); with an earlier writer the result is
+/// kept without them and the model receives its text only. Keep writing 12
+/// until every node reads 13. Upgrade all readers before selecting a newer
+/// writer.
 /// Records are changed only by ordinary writes, never by this setting.
 pub fn with_record_version(
   store: Store,

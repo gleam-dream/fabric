@@ -2,6 +2,7 @@
 //// run is exactly its stored `Snapshot`, with no process behind it.
 
 import fabric/budget
+import fabric/image.{type Image}
 import fabric/internal/ids
 import fabric/internal/run_id
 import fabric/model.{type Message, type ModelError, type ToolCall}
@@ -428,7 +429,9 @@ pub type ActionState {
     revision: Int,
     expires: Option(Timestamp),
   )
-  Succeeded(content: String)
+  /// The tool's encoded output, and the images it returned beside it
+  /// (`tool.bind_with_images`).
+  Succeeded(content: String, images: List(Image))
   /// A typed failure; `content` is what the model sees.
   ToolFailed(content: String)
   Denied(reason: String)
@@ -485,7 +488,7 @@ pub fn action_state_kind(state: ActionState) -> ActionStateKind {
     Queued | Running | Delegated -> Active
     AwaitingApproval(..) -> NeedsApproval
     Uncertain(_) -> NeedsReconciliation
-    Succeeded(_)
+    Succeeded(..)
     | ToolFailed(_)
     | Denied(_)
     | Rejected(_)
@@ -520,7 +523,7 @@ pub fn describe_action_state(state: ActionState) -> String {
           ", expires at " <> timestamp.to_rfc3339(at, calendar.utc_offset)
         option.None -> ""
       }
-    Succeeded(_) -> "succeeded"
+    Succeeded(..) -> "succeeded"
     ToolFailed(_) -> "the tool failed; the model sees its failure"
     Denied(reason) -> "denied by the policy: " <> reason
     Rejected(reason) -> "rejected by a reviewer: " <> reason

@@ -90,7 +90,7 @@ fn cancelled() -> State {
 }
 
 fn settle(id: run.ActionId, content: String) -> controller.Event {
-  controller.Settled(id, invocation.Returned(content))
+  controller.Settled(id, invocation.Returned(content, []))
 }
 
 fn states(state: State) -> List(run.ActionState) {
@@ -133,6 +133,6 @@ pub fn a_settlement_after_the_bound_is_refused_test() {
     run.Uncertain(
       "stopped while running; no settlement arrived within the tool's bound",
     ),
-    run.Succeeded("b"),
+    run.Succeeded("b", []),
   ])
 }

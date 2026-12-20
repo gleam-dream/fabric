@@ -6,6 +6,7 @@
 //// complete, deterministic model, and `fabric/llm` adapts an llm_wire
 //// provider to the same port.
 
+import fabric/image.{type Image}
 import fabric/internal/model_port
 import fabric/internal/run_id.{type RunId}
 import fabric/internal/tool_call
@@ -74,7 +75,10 @@ pub type Message {
   UserMessage(text: String)
   /// `turn.calls` is empty for a plain answer.
   AssistantMessage(turn: AssistantTurn)
-  ToolResultMessage(call_id: String, content: String)
+  /// The result of the call `call_id`: `content` is the text the model
+  /// sees, and `images` the images a tool returned beside it
+  /// (`tool.bind_with_images`), which the model sees as images.
+  ToolResultMessage(call_id: String, content: String, images: List(Image))
   /// The result of the call `call_id`, elided by an earlier run's view: it
   /// answers the call as a result does, and `retained` names the record
   /// that keeps its content. A model with a view sees a stub it can recall

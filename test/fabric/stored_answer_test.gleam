@@ -103,7 +103,7 @@ pub fn a_stored_delegation_reads_with_its_child_test() {
     fabric.open(runs, lead, Nil, support.id("run-delegated"))
   let assert Ok(snapshot) = fabric.snapshot(parent)
   let assert run.Finished(run.Completed(_)) = snapshot.status
-  let assert [run.ActionRecord(state: run.Succeeded(content), ..)] =
+  let assert [run.ActionRecord(state: run.Succeeded(content, []), ..)] =
     snapshot.actions
   content |> should.equal("\"{\\\"summary\\\":\\\"Paris is sunny\\\"}\"")
   let assert Ok(researcher) =
@@ -189,7 +189,8 @@ pub fn a_stored_delegation_reads_under_a_typed_child_test() {
   let assert Ok(parent) =
     fabric.open(runs, lead, Nil, support.id("run-delegated"))
   let assert Ok(snapshot) = fabric.snapshot(parent)
-  let assert [run.ActionRecord(state: run.Succeeded(_), ..)] = snapshot.actions
+  let assert [run.ActionRecord(state: run.Succeeded(_, []), ..)] =
+    snapshot.actions
   fabric.open(runs, researcher, Nil, support.id("run-delegated-1"))
   |> should.equal(Error(fabric.SubAgentRun(root: support.id("run-delegated"))))
   let assert Ok(child) = fabric.child(parent, support.id("run-delegated-1"))

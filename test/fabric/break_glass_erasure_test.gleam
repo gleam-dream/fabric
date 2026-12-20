@@ -90,6 +90,7 @@ fn state(
       model.ToolResultMessage(
         "ask",
         json.to_string(json.object([#("echo", json.string(secret))])),
+        [],
       ),
     ],
     1,
@@ -293,7 +294,7 @@ fn stored(
     run.ActionRecord(
       run.ActionId(1, "lookup"),
       model.tool_call(id: "lookup", name: "lookup", arguments_json: "{}"),
-      run.Succeeded(result),
+      run.Succeeded(result, []),
       [],
       None,
       0,
@@ -315,7 +316,7 @@ fn lookup(result: String) -> List(model.Message) {
       [model.tool_call(id: "lookup", name: "lookup", arguments_json: "{}")],
       None,
     )),
-    model.ToolResultMessage("lookup", result),
+    model.ToolResultMessage("lookup", result, []),
   ]
 }
 

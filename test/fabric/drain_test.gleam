@@ -82,7 +82,7 @@ pub fn a_stop_lets_a_running_tool_finish_and_hands_the_run_off_test() {
   let assert Ok(run) = fabric.open(runs, one_slow(probe), Nil, fabric.id(run))
   fabric.await(run, within: duration.milliseconds(0))
   |> should.equal(Ok(run.Unattended))
-  states(run) |> should.equal([run.Succeeded("\"a\"")])
+  states(run) |> should.equal([run.Succeeded("\"a\"", [])])
   turns_used(run) |> should.equal(1)
 
   let assert Ok(run) =
@@ -354,7 +354,7 @@ pub fn a_store_stops_after_its_draining_runners_test() {
 
   let app = restart.application(runs)
   let assert Ok(run) = fabric.open(runs, one_slow(probe), Nil, fabric.id(run))
-  states(run) |> should.equal([run.Succeeded("\"a\"")])
+  states(run) |> should.equal([run.Succeeded("\"a\"", [])])
   restart.stop(app)
   restart.remove_dir(dir)
 }
@@ -423,7 +423,7 @@ pub fn a_child_run_drains_on_its_own_and_is_recovered_with_its_parent_test() {
   |> should.equal(Ok(run.Unattended))
   let assert Ok(child) =
     fabric.child(run, support.child_id(fabric.id(run), 1, "r"))
-  states(child) |> should.equal([run.Succeeded("\"a\"")])
+  states(child) |> should.equal([run.Succeeded("\"a\"", [])])
   turns_used(child) |> should.equal(1)
 
   let assert Ok(run) = fabric.recover(runs, parent, Nil, fabric.id(run))
@@ -548,7 +548,7 @@ pub fn a_delegation_approved_ahead_of_the_stop_does_not_hold_up_the_drain_test()
 
   let app = restart.application(runs)
   let assert Ok(run) = fabric.open(runs, parent, Nil, fabric.id(run))
-  states(run) |> should.equal([run.Succeeded("\"a\""), run.Delegated])
+  states(run) |> should.equal([run.Succeeded("\"a\"", []), run.Delegated])
   let assert Ok(run) = fabric.recover(runs, parent, Nil, fabric.id(run))
   fabric.await(run, within: duration.milliseconds(5000))
   |> should.equal(Ok(run.Finished(run.Completed("done: a,found"))))
@@ -710,7 +710,7 @@ pub fn a_shutdown_queued_behind_a_report_is_taken_first_test() {
 
   let app = restart.application(runs)
   let assert Ok(run) = fabric.open(runs, two, Nil, fabric.id(run))
-  states(run) |> should.equal([run.Succeeded("\"a\""), run.Queued])
+  states(run) |> should.equal([run.Succeeded("\"a\"", []), run.Queued])
   let assert Ok(run) = fabric.recover(runs, two, Nil, fabric.id(run))
   probe.release(probe.arrival(probe))
   fabric.await(run, within: duration.milliseconds(5000))
@@ -799,7 +799,7 @@ pub fn a_tool_body_starting_a_run_during_the_stop_does_not_hold_up_the_drain_tes
 
   let app = restart.application(runs)
   let assert Ok(run) = fabric.open(runs, parent, Nil, fabric.id(run))
-  let assert [run.Succeeded(started)] = states(run)
+  let assert [run.Succeeded(started, [])] = states(run)
   let assert Ok(id) = run.parse_id(string.replace(started, "\"", ""))
   let assert Ok(sub) = fabric.open(runs, child, Nil, id)
   fabric.await(sub, within: duration.milliseconds(0))

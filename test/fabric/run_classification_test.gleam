@@ -59,7 +59,7 @@ pub fn every_action_state_has_a_kind_test() {
     #(run.Delegated, run.Active),
     #(run.AwaitingApproval(requirement, 3, None), run.NeedsApproval),
     #(run.Uncertain("lost"), run.NeedsReconciliation),
-    #(run.Succeeded("ok"), run.Ended),
+    #(run.Succeeded("ok", []), run.Ended),
     #(run.ToolFailed("no"), run.Ended),
     #(run.Denied("policy"), run.Ended),
     #(run.Rejected("reviewer"), run.Ended),
@@ -79,7 +79,7 @@ pub fn every_action_state_has_a_kind_test() {
 /// A tool's result and a sub-agent's answer are named only by presence;
 /// host-written reasons and evidence are shown.
 pub fn an_action_state_line_names_results_by_presence_test() {
-  run.describe_action_state(run.Succeeded("secret result"))
+  run.describe_action_state(run.Succeeded("secret result", []))
   |> should.equal("succeeded")
   run.describe_action_state(run.ToolFailed("secret failure"))
   |> string.contains("secret")

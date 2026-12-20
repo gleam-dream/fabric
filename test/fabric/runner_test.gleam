@@ -70,8 +70,8 @@ pub fn run_completes_with_two_typed_tools_test() {
   |> should.equal([
     UserMessage("weather, then pay bob"),
     AssistantMessage(model.AssistantTurn("", calls, None)),
-    ToolResultMessage("c1", "{\"summary\":\"sunny\"}"),
-    ToolResultMessage("c2", "{\"receipt\":\"r-bob\"}"),
+    ToolResultMessage("c1", "{\"summary\":\"sunny\"}", []),
+    ToolResultMessage("c2", "{\"receipt\":\"r-bob\"}", []),
     AssistantMessage(model.AssistantTurn(answer, [], None)),
   ])
   snapshot.turns_used |> should.equal(2)
@@ -171,10 +171,10 @@ pub fn approval_suspends_the_run_as_data_test() {
   |> should.equal(run.Requirement("transfer", 1))
   // No process holds the suspended run.
   restart.runner(held, fabric.id(run)) |> should.equal(Error(Nil))
-  let assert [run.Succeeded(_), run.AwaitingApproval(_, 1, _)] = states(run)
+  let assert [run.Succeeded(_, []), run.AwaitingApproval(_, 1, _)] = states(run)
   // Cancelling it is a transition on the stored record.
   fabric.cancel(run) |> should.equal(Ok(run.Finished(run.Cancelled)))
-  let assert [run.Succeeded(_), run.NotStarted] = states(run)
+  let assert [run.Succeeded(_, []), run.NotStarted] = states(run)
   fabric.cancel(run) |> should.equal(Error(fabric.RunEnded))
 }
 
@@ -205,7 +205,7 @@ pub fn an_idle_approval_holds_no_tool_body_slot_test() {
   let assert Ok(run.Suspended([pending], [])) =
     fabric.await(run, within: duration.milliseconds(5000))
   pending.reference.id |> should.equal(ActionId(1, "t"))
-  let assert [run.AwaitingApproval(_, 1, _), run.Succeeded(_)] = states(run)
+  let assert [run.AwaitingApproval(_, 1, _), run.Succeeded(_, [])] = states(run)
 }
 
 pub fn cancel_kills_running_tools_and_records_them_uncertain_test() {

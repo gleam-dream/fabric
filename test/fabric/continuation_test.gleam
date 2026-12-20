@@ -166,7 +166,7 @@ fn content_of(messages: List(Message), id: String) -> String {
   let assert Ok(content) =
     list.find_map(messages, fn(message) {
       case message {
-        ToolResultMessage(call_id, content) if call_id == id -> Ok(content)
+        ToolResultMessage(call_id, content, []) if call_id == id -> Ok(content)
         _ -> Error(Nil)
       }
     })
@@ -251,8 +251,8 @@ pub fn a_later_run_recalls_the_exact_bytes_from_the_earlier_record_test() {
   let assert Ok(snapshot) = fabric.snapshot(second)
   list.map(snapshot.actions, fn(action) { action.state })
   |> should.equal([
-    run.Succeeded(json.to_string(json.string(alpha))),
-    run.Succeeded(json.to_string(json.string(beta))),
+    run.Succeeded(json.to_string(json.string(alpha)), []),
+    run.Succeeded(json.to_string(json.string(beta)), []),
   ])
   // Run 2 hands on its whole view: run 1's stubs keep naming run 1, and the
   // recalled content is ordinary results.
@@ -365,9 +365,9 @@ pub fn the_handover_history_of_a_run_with_a_view_is_its_final_view_test() {
       ),
     ),
     call("c2", view.elide_tool, "{\"handles\":[\"x1\"]}"),
-    ToolResultMessage("c2", "elided x1"),
+    ToolResultMessage("c2", "elided x1", []),
     call("c3", "pay", "\"bob\""),
-    ToolResultMessage("c3", "paid by a person"),
+    ToolResultMessage("c3", "paid by a person", []),
   ])
 
   // The follow-on run continues from it and can recall the elided read.

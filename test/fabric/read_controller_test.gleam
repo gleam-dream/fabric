@@ -116,13 +116,16 @@ pub fn the_first_of_identical_reads_runs_for_both_test() {
     step(
       env,
       state,
-      controller.ToolReported(ActionId(1, "r1"), invocation.Returned("\"a\"")),
+      controller.ToolReported(
+        ActionId(1, "r1"),
+        invocation.Returned("\"a\"", []),
+      ),
     )
   let assert [CallModel(2, _, _)] = effects
   actions(state)
   |> should.equal([
-    #("r1", run.Succeeded("\"a\""), None),
-    #("r2", run.Succeeded("\"a\""), Some(ActionId(1, "r1"))),
+    #("r1", run.Succeeded("\"a\"", []), None),
+    #("r2", run.Succeeded("\"a\"", []), Some(ActionId(1, "r1"))),
   ])
 }
 
@@ -149,7 +152,10 @@ pub fn a_read_runs_itself_beside_an_uncertain_identical_read_test() {
     step(
       env,
       state,
-      controller.ToolReported(ActionId(1, "r2"), invocation.Returned("\"a\"")),
+      controller.ToolReported(
+        ActionId(1, "r2"),
+        invocation.Returned("\"a\"", []),
+      ),
     )
   let #(state, effects) =
     step(env, state, controller.Reconcile(ActionId(1, "r1"), "\"b\""))
@@ -157,7 +163,7 @@ pub fn a_read_runs_itself_beside_an_uncertain_identical_read_test() {
   actions(state)
   |> should.equal([
     #("r1", run.Reconciled("\"b\""), None),
-    #("r2", run.Succeeded("\"a\""), None),
+    #("r2", run.Succeeded("\"a\"", []), None),
   ])
 }
 
@@ -222,13 +228,16 @@ pub fn a_read_waits_for_a_running_identical_read_test() {
     step(
       env,
       state,
-      controller.ToolReported(ActionId(1, "r2"), invocation.Returned("\"a\"")),
+      controller.ToolReported(
+        ActionId(1, "r2"),
+        invocation.Returned("\"a\"", []),
+      ),
     )
   let assert [CallModel(2, _, _)] = effects
   actions(state)
   |> should.equal([
-    #("r1", run.Succeeded("\"a\""), Some(ActionId(1, "r2"))),
-    #("r2", run.Succeeded("\"a\""), None),
+    #("r1", run.Succeeded("\"a\"", []), Some(ActionId(1, "r2"))),
+    #("r2", run.Succeeded("\"a\"", []), None),
   ])
 }
 
@@ -271,13 +280,16 @@ pub fn identical_queued_calls_recovered_as_reads_run_once_test() {
     step(
       env,
       state,
-      controller.ToolReported(ActionId(1, "r1"), invocation.Returned("\"a\"")),
+      controller.ToolReported(
+        ActionId(1, "r1"),
+        invocation.Returned("\"a\"", []),
+      ),
     )
   let assert [CallModel(2, _, _)] = effects
   actions(state)
   |> should.equal([
-    #("r1", run.Succeeded("\"a\""), None),
-    #("r2", run.Succeeded("\"a\""), Some(ActionId(1, "r1"))),
+    #("r1", run.Succeeded("\"a\"", []), None),
+    #("r2", run.Succeeded("\"a\"", []), Some(ActionId(1, "r1"))),
   ])
 }
 
@@ -362,7 +374,7 @@ pub fn after_identical_reads_ran_twice_a_later_call_recalls_the_first_test() {
       step(
         bound,
         state,
-        controller.ToolReported(id, invocation.Returned(content)),
+        controller.ToolReported(id, invocation.Returned(content, [])),
       )
     state
   }
@@ -383,9 +395,9 @@ pub fn after_identical_reads_ran_twice_a_later_call_recalls_the_first_test() {
   let assert [CallModel(3, _, _)] = effects
   actions(state)
   |> should.equal([
-    #("r1", run.Succeeded("\"a\""), None),
-    #("r2", run.Succeeded("\"b\""), None),
-    #("r3", run.Succeeded("\"a\""), Some(ActionId(1, "r1"))),
+    #("r1", run.Succeeded("\"a\"", []), None),
+    #("r2", run.Succeeded("\"b\"", []), None),
+    #("r3", run.Succeeded("\"a\"", []), Some(ActionId(1, "r1"))),
   ])
 }
 
@@ -407,7 +419,10 @@ pub fn a_handover_withdraws_a_recalled_read_of_its_reply_test() {
     step(
       env,
       state,
-      controller.ToolReported(ActionId(1, "r1"), invocation.Returned("\"a\"")),
+      controller.ToolReported(
+        ActionId(1, "r1"),
+        invocation.Returned("\"a\"", []),
+      ),
     )
   let other =
     model.tool_call(id: "h", name: "lookup", arguments_json: "{\"x\":\"z\"}")
@@ -429,7 +444,7 @@ pub fn a_handover_withdraws_a_recalled_read_of_its_reply_test() {
   let assert run.Finished(run.HandedOver(..)) = controller.status(state)
   actions(state)
   |> should.equal([
-    #("r1", run.Succeeded("\"a\""), None),
+    #("r1", run.Succeeded("\"a\"", []), None),
     #("r2", run.NotStarted, None),
     #("h", run.Handover("a person decides"), None),
   ])
@@ -447,7 +462,10 @@ pub fn a_stop_after_admission_keeps_a_recalled_read_test() {
     step(
       env,
       state,
-      controller.ToolReported(ActionId(1, "r1"), invocation.Returned("\"a\"")),
+      controller.ToolReported(
+        ActionId(1, "r1"),
+        invocation.Returned("\"a\"", []),
+      ),
     )
   let other =
     model.tool_call(id: "s", name: "lookup", arguments_json: "{\"x\":\"z\"}")
@@ -470,8 +488,8 @@ pub fn a_stop_after_admission_keeps_a_recalled_read_test() {
   controller.status(state) |> should.equal(run.Finished(run.Cancelled))
   actions(state)
   |> should.equal([
-    #("r1", run.Succeeded("\"a\""), None),
-    #("r2", run.Succeeded("\"a\""), Some(ActionId(1, "r1"))),
+    #("r1", run.Succeeded("\"a\"", []), None),
+    #("r2", run.Succeeded("\"a\"", []), Some(ActionId(1, "r1"))),
     #("s", run.NotStarted, None),
   ])
 }

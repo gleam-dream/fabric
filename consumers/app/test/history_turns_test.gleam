@@ -186,7 +186,7 @@ pub fn historical_tools_are_context_and_current_tools_recheck_live_authority_tes
   let history = [
     model.UserMessage("previous note"),
     model.AssistantMessage(old_turn),
-    model.ToolResultMessage("note", "\"old note\""),
+    model.ToolResultMessage("note", "\"old note\"", []),
     assistant("old answer"),
   ]
   let new_turn = replay_turn("new-signature")
@@ -219,7 +219,7 @@ pub fn historical_tools_are_context_and_current_tools_recheck_live_authority_tes
   |> should.equal(
     Ok([
       model.AssistantMessage(new_turn),
-      model.ToolResultMessage("note", "current note"),
+      model.ToolResultMessage("note", "current note", []),
       assistant("{\"text\":\"done\"}"),
     ]),
   )
@@ -228,7 +228,7 @@ pub fn historical_tools_are_context_and_current_tools_recheck_live_authority_tes
       [
         model.UserMessage("previous note"),
         model.AssistantMessage(replay_turn("changed-signature")),
-        model.ToolResultMessage("note", "\"old note\""),
+        model.ToolResultMessage("note", "\"old note\"", []),
         assistant("old answer"),
       ],
       "record another note",
@@ -289,13 +289,16 @@ pub fn malformed_history_is_refused_by_the_public_constructor_test() {
   list.each(
     [
       [assistant("no user")],
-      [model.UserMessage("first"), model.ToolResultMessage("missing", "orphan")],
+      [
+        model.UserMessage("first"),
+        model.ToolResultMessage("missing", "orphan", []),
+      ],
       [model.UserMessage("first"), model.AssistantMessage(call)],
       [
         model.UserMessage("first"),
         model.AssistantMessage(call),
-        model.ToolResultMessage("note", "once"),
-        model.ToolResultMessage("note", "twice"),
+        model.ToolResultMessage("note", "once", []),
+        model.ToolResultMessage("note", "twice", []),
       ],
     ],
     fn(history) { input.new(history, "next") |> should.be_error },

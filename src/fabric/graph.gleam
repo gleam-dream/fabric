@@ -1617,7 +1617,7 @@ fn attend(
     | CancellingJob(_, job.RequestStarted, _), True
     | CancellingChild(_, _), True
     | Child(_, child.Working), True
-    | Child(_, child.Succeeded(_)), True
+    | Child(_, child.Succeeded(..)), True
     | Child(_, child.InvalidOutput(..)), True
     | Child(_, child.Failed(_)), True
     | Child(_, child.Cancelled(_)), True

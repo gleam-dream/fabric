@@ -410,7 +410,7 @@ pub fn an_answer_racing_a_cancel_has_a_defined_outcome_test() {
         { paid <= 1 } |> should.be_true
         case action.state {
           run.NotStarted -> paid |> should.equal(0)
-          run.Succeeded(_) -> paid |> should.equal(1)
+          run.Succeeded(_, []) -> paid |> should.equal(1)
           run.Uncertain(_) -> Nil
           other -> panic as { "unexpected state " <> string.inspect(other) }
         }

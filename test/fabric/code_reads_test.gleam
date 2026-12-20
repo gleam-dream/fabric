@@ -149,7 +149,7 @@ pub fn a_body_calls_reads_as_nested_actions_test() {
   |> should.equal(#(
     run.ActionId(1, "c1/1"),
     Some(run.ActionId(1, "c1")),
-    run.Succeeded("20"),
+    run.Succeeded("20", []),
   ))
   #(second.id, second.caller)
   |> should.equal(#(run.ActionId(1, "c1/2"), Some(run.ActionId(1, "c1"))))
@@ -364,7 +364,7 @@ pub fn a_replayed_body_reads_from_the_record_test() {
   process.receive(runs, 100) |> should.equal(Error(Nil))
   let assert [caller, first, again] = snapshot.actions
   caller.replays |> should.equal(1)
-  first.state |> should.equal(run.Succeeded("20"))
+  first.state |> should.equal(run.Succeeded("20", []))
   again.recalled_from |> should.equal(Some(first.id))
 }
 
@@ -469,7 +469,7 @@ pub fn a_read_lost_with_its_runner_runs_again_test() {
   let assert Ok(snapshot) = fabric.snapshot(recovered)
   let assert [_, lost, again] = snapshot.actions
   lost.state |> should.equal(run.NotStarted)
-  again.state |> should.equal(run.Succeeded("20"))
+  again.state |> should.equal(run.Succeeded("20", []))
   restart.remove_dir(dir)
 }
 
@@ -507,7 +507,7 @@ pub fn a_draining_runner_runs_the_reads_of_a_running_body_test() {
   let assert Ok(opened) = fabric.open(runs, scripter, Nil, fabric.id(handle))
   let assert Ok(snapshot) = fabric.snapshot(opened)
   list.map(snapshot.actions, fn(action) { action.state })
-  |> should.equal([run.Succeeded("\"ok 20\""), run.Succeeded("20")])
+  |> should.equal([run.Succeeded("\"ok 20\"", []), run.Succeeded("20", [])])
   restart.stop(app)
   restart.remove_dir(dir)
 }

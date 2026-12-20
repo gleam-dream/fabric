@@ -211,16 +211,16 @@ pub fn two_calls_are_correlated_and_fed_back_in_call_order_test() {
   ])
   // Reports arrive in the opposite order.
   let assert #(state, []) =
-    run_tool(env, state, c2, invocation.Returned("{\"receipt\":\"r-bob\"}"))
+    run_tool(env, state, c2, invocation.Returned("{\"receipt\":\"r-bob\"}", []))
   let #(state, effects) =
-    run_tool(env, state, c1, invocation.Returned("{\"summary\":\"sunny\"}"))
+    run_tool(env, state, c1, invocation.Returned("{\"summary\":\"sunny\"}", []))
   let assert [CallModel(2, request, _)] = effects
   request.messages
   |> should.equal([
     UserMessage("hello"),
     AssistantMessage(model.AssistantTurn("", calls, None)),
-    ToolResultMessage("c1", "{\"summary\":\"sunny\"}"),
-    ToolResultMessage("c2", "{\"receipt\":\"r-bob\"}"),
+    ToolResultMessage("c1", "{\"summary\":\"sunny\"}", []),
+    ToolResultMessage("c2", "{\"receipt\":\"r-bob\"}", []),
   ])
   controller.snapshot(state).turns_used |> should.equal(2)
 }
@@ -235,8 +235,12 @@ pub fn unknown_tools_and_malformed_arguments_never_reach_policy_test() {
       call("m", "lookup_weather", "{\"town\":1}"),
     ])
   let assert [CallModel(2, request, _)] = effects
-  let assert [_, _, ToolResultMessage("g", ghost), ToolResultMessage("m", bad)] =
-    request.messages
+  let assert [
+    _,
+    _,
+    ToolResultMessage("g", ghost, []),
+    ToolResultMessage("m", bad, []),
+  ] = request.messages
   ghost |> should.equal("{\"error\":\"unknown_tool\"}")
   string.starts_with(bad, "{\"error\":\"invalid_arguments\"") |> should.be_true
   let assert [run.UnknownTool, run.InvalidArguments(_)] = states(state)
@@ -254,7 +258,7 @@ pub fn policy_denies_and_requires_approval_test() {
   effects
   |> should.equal([Dispatch([#(ActionId(1, "w"), weather("w", "Paris"))])])
   let #(state, effects) =
-    run_tool(env, state, ActionId(1, "w"), invocation.Returned("{}"))
+    run_tool(env, state, ActionId(1, "w"), invocation.Returned("{}", []))
   // The approval blocks the next turn; nothing is in flight.
   effects |> should.equal([])
   controller.needs_runner(state) |> should.be_false
@@ -276,7 +280,7 @@ pub fn policy_denies_and_requires_approval_test() {
   let assert [
     run.Denied("recipient is blocked"),
     run.AwaitingApproval(_, 1, _),
-    run.Succeeded(_),
+    run.Succeeded(_, []),
   ] = states(state)
 }
 
@@ -311,14 +315,14 @@ pub fn foreign_and_duplicate_reports_are_rejected_test() {
   controller.step(
     env,
     state,
-    controller.ToolReported(c1, invocation.Returned("{}")),
+    controller.ToolReported(c1, invocation.Returned("{}", [])),
   )
   |> should.equal(Error(controller.ReportNotExpected(c1)))
-  let #(state, _) = run_tool(env, state, c1, invocation.Returned("{}"))
+  let #(state, _) = run_tool(env, state, c1, invocation.Returned("{}", []))
   controller.step(
     env,
     state,
-    controller.ToolReported(c1, invocation.Returned("{}")),
+    controller.ToolReported(c1, invocation.Returned("{}", [])),
   )
   |> should.equal(Error(controller.ReportNotExpected(c1)))
   // The same call id on another turn is a different action.
@@ -326,7 +330,7 @@ pub fn foreign_and_duplicate_reports_are_rejected_test() {
   controller.step(
     env,
     state,
-    controller.ToolReported(foreign, invocation.Returned("{}")),
+    controller.ToolReported(foreign, invocation.Returned("{}", [])),
   )
   |> should.equal(Error(controller.UnknownAction(foreign)))
 }
@@ -343,7 +347,7 @@ pub fn uncertain_effect_blocks_until_reconciled_test() {
   let assert #(state, []) =
     run_tool(env, state, t, invocation.EffectUncertain("gateway timed out"))
   let #(state, effects) =
-    run_tool(env, state, ActionId(1, "w"), invocation.Returned("{}"))
+    run_tool(env, state, ActionId(1, "w"), invocation.Returned("{}", []))
   effects |> should.equal([])
   controller.status(state)
   |> should.equal(
@@ -360,7 +364,7 @@ pub fn uncertain_effect_blocks_until_reconciled_test() {
   let #(state, effects) =
     step(env, state, controller.Reconcile(t, "{\"receipt\":\"checked\"}"))
   let assert [CallModel(2, request, _)] = effects
-  let assert [_, _, ToolResultMessage("t", "{\"receipt\":\"checked\"}"), _] =
+  let assert [_, _, ToolResultMessage("t", "{\"receipt\":\"checked\"}", []), _] =
     request.messages
   // Reconciliation itself does not consume a model turn.
   controller.snapshot(state).turns_used |> should.equal(2)
@@ -653,7 +657,7 @@ pub fn a_handoff_before_the_model_call_gives_the_turn_back_test() {
   let state = begin(env, limits())
   let #(state, _) = tools_requested(env, state, [weather("w", "Paris")])
   let #(state, _) =
-    run_tool(env, state, ActionId(1, "w"), invocation.Returned("\"sunny\""))
+    run_tool(env, state, ActionId(1, "w"), invocation.Returned("\"sunny\"", []))
   let assert controller.AwaitingModel(2) = state.phase
   state.turns_used |> should.equal(2)
 
@@ -704,7 +708,7 @@ pub fn thought_tokens_are_totalled_without_spending_the_budget_twice_test() {
   controller.snapshot(state).usage
   |> should.equal(run.TokenUsage(10, 8, 0, Some(5), None, None))
   let #(state, _) =
-    run_tool(env, state, ActionId(1, "w"), invocation.Returned("{}"))
+    run_tool(env, state, ActionId(1, "w"), invocation.Returned("{}", []))
   let #(state, _) =
     step(
       env,
@@ -758,7 +762,7 @@ pub fn an_unreported_thought_count_is_not_zero_test() {
   controller.snapshot(state).usage
   |> should.equal(run.TokenUsage(4, 2, 0, None, None, None))
   let #(state, _) =
-    run_tool(env, state, ActionId(1, "w"), invocation.Returned("{}"))
+    run_tool(env, state, ActionId(1, "w"), invocation.Returned("{}", []))
   let #(state, _) =
     step(
       env,
@@ -782,7 +786,7 @@ pub fn an_unreported_thought_count_is_not_zero_test() {
   controller.snapshot(state).usage
   |> should.equal(run.TokenUsage(8, 4, 0, Some(0), None, None))
   let #(state, _) =
-    run_tool(env, state, ActionId(2, "x"), invocation.Returned("{}"))
+    run_tool(env, state, ActionId(2, "x"), invocation.Returned("{}", []))
   let #(state, _) =
     step(
       env,
@@ -850,7 +854,7 @@ pub fn an_applied_reply_is_recorded_once_with_its_usage_and_duration_test() {
   |> should.equal(Error(controller.StaleEvent))
 
   let #(state, _) =
-    run_tool(env, state, ActionId(1, "w"), invocation.Returned("\"sunny\""))
+    run_tool(env, state, ActionId(1, "w"), invocation.Returned("\"sunny\"", []))
   let #(state, _) =
     step(
       env,
@@ -879,7 +883,7 @@ pub fn handoff_and_recovery_keep_the_recorded_replies_test() {
   let state = begin(env, limits())
   let #(state, _) = tools_requested(env, state, [weather("w", "Paris")])
   let #(state, _) =
-    run_tool(env, state, ActionId(1, "w"), invocation.Returned("\"sunny\""))
+    run_tool(env, state, ActionId(1, "w"), invocation.Returned("\"sunny\"", []))
   let recorded = controller.snapshot(state).replies
   let assert run.EveryReply([run.ReplyRecord(turn: 1, ..)]) = recorded
 

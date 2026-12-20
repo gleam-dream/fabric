@@ -244,7 +244,7 @@ pub fn a_typed_child_answer_is_the_delegations_output_test() {
   )
   let assert Ok(snapshot) = fabric.snapshot(handle)
   let assert [
-    run.ActionRecord(state: run.Succeeded(content), child: Some(id), ..),
+    run.ActionRecord(state: run.Succeeded(content, []), child: Some(id), ..),
   ] = snapshot.actions
   content |> should.equal("{\"city\":\"Paris\",\"sunny\":false}")
   // A child read through its parent's handle reads its stored text.

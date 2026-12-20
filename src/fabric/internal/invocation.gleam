@@ -1,12 +1,14 @@
 //// What one erased tool invocation reports, and the canonical model-visible
 //// encoding of failures.
 
+import fabric/image.{type Image}
 import gleam/json
 import json/blueprint/value
 
 pub type Outcome {
-  /// The handler succeeded; `content` is the encoded output.
-  Returned(content: String)
+  /// The handler succeeded; `content` is the encoded output and `images`
+  /// the images it returned beside it.
+  Returned(content: String, images: List(Image))
   /// A typed failure the model may see; `content` is already encoded.
   FailedVisibly(content: String)
   /// The effect may or may not have happened.

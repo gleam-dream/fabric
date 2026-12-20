@@ -6,6 +6,7 @@
 //// and still alias this type: `tool.Tool(context)` is
 //// `Tool(context, tool.Call, tool.SettleError)`.
 
+import fabric/image.{type Image}
 import fabric/internal/invocation.{type Outcome}
 import fabric/model.{type ToolCall}
 import fabric/run.{type DefinitionId, type Timeout}
@@ -231,8 +232,17 @@ fn delegated(
 
 /// `value` encoded with `output`, as a returned result.
 pub fn encode(output: Codec(output), value: output) -> Outcome {
+  encode_with_images(output, value, [])
+}
+
+/// `value` encoded with `output`, returned with `images` beside it.
+pub fn encode_with_images(
+  output: Codec(output),
+  value: output,
+  images: List(Image),
+) -> Outcome {
   case codec.encode_json(output, value) {
-    Ok(content) -> invocation.Returned(content)
+    Ok(content) -> invocation.Returned(content, images)
     Error(error) ->
       invocation.OutputUnencodable(codec.describe_encode_error(error))
   }

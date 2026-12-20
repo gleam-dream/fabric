@@ -297,8 +297,18 @@ fn wire_message(message: model.Message) -> Result(message.Message, ModelError) {
     model.UserMessage(text) -> Ok(message.User(text))
     model.AssistantMessage(turn) ->
       restore_turn(turn) |> result.map(message.Assistant)
-    model.ToolResultMessage(call_id, content) ->
+    model.ToolResultMessage(call_id, content, []) ->
       Ok(message.ToolResult(call_id, content))
+    // Images reach the model inside the call's result (ADR 0048).
+    model.ToolResultMessage(call_id, content, images) ->
+      Ok(
+        message.ToolResultParts(call_id, [
+          message.TextPart(content),
+          ..list.map(images, fn(image) {
+            message.InlineImagePart(image.mime_type, image.base64_data)
+          })
+        ]),
+      )
     // Carried-over view history reaches a model without a view as plain
     // messages; a model with a view receives its stubs from the view.
     model.ElidedResultMessage(call_id, _) ->

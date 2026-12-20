@@ -194,7 +194,7 @@ pub fn a_rested_run_reads_its_calls_replies_and_totals_test() {
       turn: 1,
       tool: "echo",
       arguments_json: "{\"text\":\"hello\"}",
-      state: run.Succeeded("\"hello\""),
+      state: run.Succeeded("\"hello\"", []),
     ),
   ])
   let usage =
@@ -246,7 +246,7 @@ pub fn a_conversation_continues_from_the_view_and_recalls_the_page_test() {
   |> should.be_true
   list.any(continued.stored, fn(message) {
     case message {
-      model.ToolResultMessage(_, content) -> content == managed_view.page()
+      model.ToolResultMessage(_, content, _) -> content == managed_view.page()
       _ -> False
     }
   })

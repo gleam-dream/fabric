@@ -2,11 +2,48 @@
 
 This guide has one part for each breaking release, newest first. An application that skips a release works through the older part first, then the newer one.
 
+- [From 0.11 to the next breaking release](#migrating-from-011-to-the-next-breaking-release)
 - [From 0.9 to 0.10](#migrating-from-09-to-010)
 - [From 0.8 to 0.9](#migrating-from-08-to-09)
 - [From 0.7 to 0.8](#migrating-from-07-to-08)
 - [From 0.6 to 0.7](#migrating-from-06-to-07)
 - [From 0.5 to 0.6](#migrating-from-05-to-06)
+
+## Migrating from 0.11 to the next breaking release
+
+This part describes changes on `main` that are not released yet.
+
+| Change                                                                                                          | Who must act                                                                               |
+| --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| [A tool result carries images](#a-tool-result-carries-images)                                                   | Code that constructs or matches `model.ToolResultMessage` or `run.Succeeded`               |
+| [Records move to version 13 and histories to version 4](#records-move-to-version-13-and-histories-to-version-4) | Applications that deploy node by node or keep `history.codec` output that older nodes read |
+
+New and not breaking: `tool.bind_with_images`, whose handler returns its typed output with a list of `image.Image` the model sees beside the result ([ADR 0048](https://github.com/gleam-dream/fabric/blob/main/docs/adr/0048-let-a-tool-return-images.md)).
+
+### A tool result carries images
+
+**What changed.** `model.ToolResultMessage` gains a third field, `images: List(Image)`, and `run.Succeeded` a second one. A tool bound with `tool.bind` or `tool.bind_settling` never has images.
+
+**Who is affected.** Code that constructs either variant, and code that matches it with every field.
+
+**What to do.** Add `[]` where a value is constructed, and `_` (or use `..`) where it is matched:
+
+```gleam
+model.ToolResultMessage(call_id, content, [])
+run.Succeeded(content, [])
+```
+
+### Records move to version 13 and histories to version 4
+
+**What changed.** Fabric writes run records as version 13 by default, and reads versions 1 through 13. Version 13 records a tool result's images; with an earlier writer the images are dropped before the result is stored, and the model receives the text alone; a start whose input holds images is refused with `fabric.HistoryUnsupported` before anything is stored. `history.codec` writes `fabric.history.v4` for a history whose tool results hold images, and the lowest format that holds any other history; it refuses an older envelope that holds images.
+
+**Who is affected.** Applications that deploy node by node or may roll back: a 0.11 node cannot read a version 13 record, or a version 4 history.
+
+**What to do.** Keep writing version 12 until every node that reads the store runs the new release, then move to 13:
+
+```gleam
+let assert Ok(store) = store.with_record_version(store, 12)
+```
 
 ## Migrating from 0.9 to 0.10
 

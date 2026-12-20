@@ -276,7 +276,7 @@ pub fn work(setup: Setup(context), context: context) -> Work {
         }
         _, _, _ -> registry.handler(setup.env.registry, call.name)
       }
-      let limit = setup.max_result_bytes
+      let limit = #(setup.max_result_bytes, keeps_images(setup.store))
       let settles = case
         registry.settles_within(setup.env.registry, call.name)
       {
@@ -357,7 +357,9 @@ fn recall_retained(
   retained: model.Retained,
 ) -> invocation.Outcome {
   let other = run_id.to_string(retained.run)
-  let text = fn(text) { invocation.Returned(json.to_string(json.string(text))) }
+  let text = fn(text) {
+    invocation.Returned(json.to_string(json.string(text)), [])
+  }
   let not_available =
     text(
       "not available: run "
@@ -480,20 +482,38 @@ fn settle_late(
   settled
 }
 
-/// A result over the agent's `max_result_bytes` is not kept: it becomes a
-/// host failure that names the limit, and the run stops.
+fn keeps_images(runs: Store) -> Bool {
+  store.supports_images(runs)
+}
+
+/// A result over the agent's `max_result_bytes`, its images' base64 bytes
+/// included, is not kept: it becomes a host failure that names the limit,
+/// and the run stops. A store whose records cannot hold images (before
+/// record version 13) keeps the result without them, so the model receives
+/// its text only (ADR 0048).
 fn bounded_outcome(
-  limit: Int,
+  limit: #(Int, Bool),
   outcome: invocation.Outcome,
 ) -> invocation.Outcome {
+  let #(limit, keeps_images) = limit
+  let outcome = case outcome, keeps_images {
+    invocation.Returned(content, [_, ..]), False ->
+      invocation.Returned(content, [])
+    _, _ -> outcome
+  }
   let content = case outcome {
-    invocation.Returned(content) | invocation.FailedVisibly(content) ->
-      Some(content)
+    invocation.Returned(content, images) ->
+      Some(
+        list.fold(images, string.byte_size(content), fn(total, image) {
+          total + string.byte_size(image.base64_data)
+        }),
+      )
+    invocation.FailedVisibly(content) -> Some(string.byte_size(content))
     _ -> None
   }
   case content {
-    Some(content) ->
-      case string.byte_size(content) {
+    Some(size) ->
+      case size {
         size if size > limit ->
           invocation.OutputUnencodable(
             "the tool's result is "
@@ -1501,7 +1521,7 @@ fn read_result(
     None -> Error(tool.Unavailable("the run moved on without the call"))
     Some(action) ->
       case action.state {
-        run.Succeeded(content) -> Ok(content)
+        run.Succeeded(content, ..) -> Ok(content)
         run.ToolFailed(content) -> Error(tool.ReadFailed(content))
         run.UnknownTool -> Error(tool.NotCallable(action.call.name))
         run.InvalidArguments(detail) -> Error(tool.InvalidArguments(detail))

@@ -27,7 +27,7 @@ fn call(id: String, name: String, arguments: String) -> model.ToolCall {
 fn exchange(calls: List(#(model.ToolCall, String))) -> List(Message) {
   [
     AssistantMessage(AssistantTurn("", list.map(calls, fn(c) { c.0 }), None)),
-    ..list.map(calls, fn(c) { ToolResultMessage({ c.0 }.id, c.1) })
+    ..list.map(calls, fn(c) { ToolResultMessage({ c.0 }.id, c.1, []) })
   ]
 }
 
@@ -61,7 +61,7 @@ fn result_of(messages: List(Message), call_id: String) -> String {
     list.reverse(messages)
     |> list.find_map(fn(message) {
       case message {
-        ToolResultMessage(id, content) if id == call_id -> Ok(content)
+        ToolResultMessage(id, content, []) if id == call_id -> Ok(content)
         _ -> Error(Nil)
       }
     })
@@ -89,7 +89,7 @@ fn paired(messages: List(Message)) -> Bool {
         })
       let ids =
         list.map(results, fn(message) {
-          let assert ToolResultMessage(id, _) = message
+          let assert ToolResultMessage(id, _, []) = message
           id
         })
       ids == list.map(turn.calls, fn(call) { call.id }) && paired(after)
@@ -205,9 +205,9 @@ pub fn a_condensation_replaces_whole_exchanges_with_a_summary_test() {
   let assert [
     UserMessage("task"),
     AssistantMessage(_),
-    ToolResultMessage("c", _),
+    ToolResultMessage("c", _, []),
     AssistantMessage(_),
-    ToolResultMessage("e", done),
+    ToolResultMessage("e", done, []),
   ] = shown
   body(done) |> should.equal("[x1–x2 condensed] read alpha and beta")
   paired(shown) |> should.be_true
@@ -233,7 +233,7 @@ pub fn a_wider_condensation_replaces_the_one_inside_it_test() {
   let assert [
     UserMessage("task"),
     AssistantMessage(_),
-    ToolResultMessage("f", done),
+    ToolResultMessage("f", done, []),
   ] = shown
   body(done) |> should.equal("[x1–x3 condensed] second")
 }
@@ -296,7 +296,7 @@ fn refusal(arguments: String, name: String) -> String {
           [call("u1", "read", "{}"), call("u2", "read", "{}")],
           None,
         )),
-        ToolResultMessage("u1", "partial"),
+        ToolResultMessage("u1", "partial", []),
       ],
       edit("e", name, arguments),
     ])
@@ -454,7 +454,7 @@ pub fn fabric_elisions_persist_until_recalled_test() {
   string.contains(result_of(shown, "b"), "elided by Fabric") |> should.be_true
   list.count(shown, fn(message) {
     case message {
-      ToolResultMessage(_, content) -> string.contains(content, large)
+      ToolResultMessage(_, content, []) -> string.contains(content, large)
       _ -> False
     }
   })
@@ -518,9 +518,9 @@ pub fn applied_edits_are_those_whose_action_succeeded_test() {
       read("r", "plain"),
     ])
   let history = [
-    action(1, "e", public.elide_tool, run.Succeeded("\"\"")),
+    action(1, "e", public.elide_tool, run.Succeeded("\"\"", [])),
     action(2, "d", public.note_tool, run.Denied("no")),
-    action(3, "r", "read", run.Succeeded("\"plain\"")),
+    action(3, "r", "read", run.Succeeded("\"plain\"", [])),
   ]
   view.applied(messages, 3, history)
   |> should.equal(set.from_list([#(2, "e")]))
@@ -607,7 +607,7 @@ pub fn a_recall_of_carried_content_shows_what_its_action_read_test() {
         #(call("r", public.recall_tool, "{\"handle\":\"x2.2\"}"), "the bytes"),
       ]),
     ])
-  let history = [action(1, "r", public.recall_tool, run.Succeeded("\"\""))]
+  let history = [action(1, "r", public.recall_tool, run.Succeeded("\"\"", []))]
   let applied = view.applied(messages, prompt, history)
   applied |> should.equal(set.from_list([#(4, "r")]))
   view.build(
@@ -688,11 +688,11 @@ pub fn a_summary_cannot_be_elided_test() {
       [AssistantMessage(AssistantTurn("answer two", [], None))],
     ])
   let history = [
-    action(1, "d", "read", run.Succeeded("\"delta\"")),
-    action(2, "e", "read", run.Succeeded("\"epsilon\"")),
-    action(3, "y", public.condense_tool, run.Succeeded("\"\"")),
-    action(4, "f", public.elide_tool, run.Succeeded("\"\"")),
-    action(5, "g", public.elide_tool, run.Succeeded("\"\"")),
+    action(1, "d", "read", run.Succeeded("\"delta\"", [])),
+    action(2, "e", "read", run.Succeeded("\"epsilon\"", [])),
+    action(3, "y", public.condense_tool, run.Succeeded("\"\"", [])),
+    action(4, "f", public.elide_tool, run.Succeeded("\"\"", [])),
+    action(5, "g", public.elide_tool, run.Succeeded("\"\"", [])),
   ]
   let applied = view.applied(messages, 7, history)
   let assert Ok(Built(messages: shown, ..)) =
@@ -764,7 +764,7 @@ pub fn a_condensation_may_span_imported_prompts_and_answers_test() {
     UserMessage("first"),
     UserMessage("third"),
     AssistantMessage(_),
-    ToolResultMessage("c", done),
+    ToolResultMessage("c", done, []),
   ] = shown
   body(done) |> should.equal("[x1–x2 condensed] s")
   // The run's own prompt stays protected.
@@ -808,10 +808,10 @@ pub fn the_final_view_names_where_its_content_is_kept_test() {
       [AssistantMessage(AssistantTurn("answer two", [], None))],
     ])
   let history = [
-    action(1, "d", "read", run.Succeeded("\"delta\"")),
-    action(2, "e", "read", run.Succeeded("\"epsilon\"")),
-    action(3, "x", public.elide_tool, run.Succeeded("\"\"")),
-    action(4, "y", public.condense_tool, run.Succeeded("\"\"")),
+    action(1, "d", "read", run.Succeeded("\"delta\"", [])),
+    action(2, "e", "read", run.Succeeded("\"epsilon\"", [])),
+    action(3, "x", public.elide_tool, run.Succeeded("\"\"", [])),
+    action(4, "y", public.condense_tool, run.Succeeded("\"\"", [])),
   ]
   let this = run.id_from_parts("run", ["this"])
   let mine = fn(exchange, result, tokens) {
@@ -829,13 +829,13 @@ pub fn the_final_view_names_where_its_content_is_kept_test() {
     // This run's own elided result names this run.
     ElidedResultMessage("d", mine(4, 1, 2)),
     AssistantMessage(AssistantTurn("", [call("e", "read", "{}")], None)),
-    ToolResultMessage("e", "epsilon"),
+    ToolResultMessage("e", "epsilon", []),
     AssistantMessage(AssistantTurn(
       "",
       [call("x", public.elide_tool, "{\"handles\":[\"x4\"]}")],
       None,
     )),
-    ToolResultMessage("x", "elided x4"),
+    ToolResultMessage("x", "elided x4", []),
     AssistantMessage(AssistantTurn(
       "",
       [call("y", public.condense_tool, condense)],
@@ -1017,7 +1017,7 @@ pub fn condensing_an_exchange_drops_its_status_line_test() {
     UserMessage("task"),
     model.StatusLine("s3"),
     AssistantMessage(_),
-    ToolResultMessage("k", _),
+    ToolResultMessage("k", _, []),
   ] = shown
 }
 
@@ -1095,7 +1095,7 @@ fn overflow_from(replay: Int, count: Int, parts: List(List(Message))) -> Int {
       ],
       None,
     )),
-    ToolResultMessage(id, string.repeat("x", 200)),
+    ToolResultMessage(id, string.repeat("x", 200), []),
   ]
   let parts = list.append(parts, [exchange])
   case

@@ -69,6 +69,7 @@ pub fn supports_family_budget(store: Store) -> Bool {
   || store.write_version == record.V10
   || store.write_version == record.V11
   || store.write_version == record.V12
+  || store.write_version == record.V13
 }
 
 pub fn supports_history(store: Store) -> Bool {
@@ -77,6 +78,7 @@ pub fn supports_history(store: Store) -> Bool {
   || store.write_version == record.V10
   || store.write_version == record.V11
   || store.write_version == record.V12
+  || store.write_version == record.V13
 }
 
 /// Whether records written through `store` can hold a handover
@@ -85,6 +87,7 @@ pub fn supports_handover(store: Store) -> Bool {
   store.write_version == record.V10
   || store.write_version == record.V11
   || store.write_version == record.V12
+  || store.write_version == record.V13
 }
 
 /// Whether records written through `store` can hold original input that
@@ -93,25 +96,34 @@ pub fn supports_continuation(store: Store) -> Bool {
   store.write_version == record.V10
   || store.write_version == record.V11
   || store.write_version == record.V12
+  || store.write_version == record.V13
 }
 
 /// Whether records written through `store` can hold original input with
 /// the stubs and condensations of an earlier run's view: from version 11.
 pub fn supports_view_history(store: Store) -> Bool {
-  store.write_version == record.V11 || store.write_version == record.V12
+  store.write_version == record.V11
+  || store.write_version == record.V12
+  || store.write_version == record.V13
 }
 
 /// Whether records written through `store` can hold recorded status lines
 /// (`model.StatusLine`): from version 12.
 pub fn supports_status_lines(store: Store) -> Bool {
-  store.write_version == record.V12
+  store.write_version == record.V12 || store.write_version == record.V13
+}
+
+/// Whether records written through `store` can hold the images a tool
+/// returned beside its output: from version 13.
+pub fn supports_images(store: Store) -> Bool {
+  store.write_version == record.V13
 }
 
 /// How delegations name their child runs in records written through
 /// `store`: derived ids from version 9, numbered ids before.
 pub fn child_ids(store: Store) -> controller.ChildIds {
   case store.write_version {
-    record.V9 | record.V10 | record.V11 | record.V12 ->
+    record.V9 | record.V10 | record.V11 | record.V12 | record.V13 ->
       controller.DerivedChildIds
     _ -> controller.NumberedChildIds
   }
@@ -203,7 +215,7 @@ pub fn new(
     None,
     default_drain,
     None,
-    record.V12,
+    record.V13,
   )
 }
 
@@ -214,7 +226,7 @@ pub fn in_memory(name: Name(Message)) -> Store {
     None,
     default_drain,
     None,
-    record.V12,
+    record.V13,
   )
 }
 
@@ -236,7 +248,7 @@ pub fn directory(name: Name(Message), path: String) -> Store {
     None,
     default_drain,
     None,
-    record.V12,
+    record.V13,
   )
 }
 
@@ -252,7 +264,7 @@ pub fn leased(
     None,
     default_drain,
     Some(Leasing(node, ttl)),
-    record.V12,
+    record.V13,
   )
 }
 

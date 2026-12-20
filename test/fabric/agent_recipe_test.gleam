@@ -286,7 +286,7 @@ pub fn a_batch_receipt_loses_the_individual_success_that_the_agent_retains_test(
     fabric.await(recovered, within: duration.milliseconds(5000))
   let assert Ok(saved) = fabric.snapshot(recovered)
   let assert [first, second] = saved.actions
-  first.state |> should.equal(run.Succeeded("\"first\""))
+  first.state |> should.equal(run.Succeeded("\"first\"", []))
   let assert run.Uncertain(_) = second.state
 
   let graph_dir = restart.temp_dir()

@@ -102,6 +102,7 @@ import gleam/list
 import json/blueprint/value
 import llm_wire/tool as wire_tool
 
+import fabric/image.{type Image}
 import fabric/internal/invocation.{type Outcome}
 import fabric/internal/stored_json
 import fabric/internal/tool as core
@@ -295,6 +296,44 @@ pub fn bind(
         Ok(value) ->
           case handler(context, call, value) {
             Ok(value) -> core.encode(output, value)
+            Error(error) -> failure(classify(error))
+          }
+      }
+    },
+    None,
+  )
+}
+
+/// Binds a typed handler that returns images beside its typed output, such
+/// as a screenshot after a click. The output is encoded and sent as for
+/// `bind`; each image reaches the model as an image inside the same tool
+/// result, not as text (ADR 0048). `classify` is as for `bind`.
+///
+/// The images are kept with the action and the transcript, so a recovered
+/// run sends them again: they need a store that writes record version 13
+/// (the default). With an older writer (`store.with_record_version`) the
+/// result is kept without them and the model receives the output alone.
+/// Their base64 bytes count toward the agent's result bound
+/// (`agent.with_max_result_bytes`), and each request carries every image
+/// still in the conversation, so an agent that takes many screenshots
+/// elides old results (`agent.with_view`), which drops their images.
+pub fn bind_with_images(
+  definition: Definition(input, output),
+  handler: fn(context, Call, input) -> Result(#(output, List(Image)), error),
+  classify: fn(error) -> Failure,
+) -> Tool(context) {
+  let input = core.definition_input(definition)
+  let output = core.definition_output(definition)
+  core.handler(
+    definition,
+    fn(context, call, arguments, _late) {
+      case codec.decode_json(input, arguments) {
+        Error(error) ->
+          invocation.ArgumentsRejected(codec.describe_decode_error(error))
+        Ok(value) ->
+          case handler(context, call, value) {
+            Ok(#(value, images)) ->
+              core.encode_with_images(output, value, images)
             Error(error) -> failure(classify(error))
           }
       }

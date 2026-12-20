@@ -158,7 +158,7 @@ fn agent_metadata(state: agent.State) -> Metadata {
         | run.Delegated
         | run.AwaitingApproval(..)
         | run.Uncertain(_) -> False
-        run.Succeeded(_)
+        run.Succeeded(..)
         | run.ToolFailed(_)
         | run.Denied(_)
         | run.Rejected(_)
