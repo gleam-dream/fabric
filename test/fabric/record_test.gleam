@@ -1,10 +1,10 @@
 //// The versioned run record codec.
 
-import fabric/image
 import fabric/internal/controller.{type State}
 import fabric/internal/graph/attachment
 import fabric/internal/record
 import fabric/internal/registry
+import fabric/media
 import fabric/model
 import fabric/run.{ActionId, Requirement}
 import fabric/support
@@ -1185,14 +1185,15 @@ pub fn a_caller_that_is_no_call_of_the_model_in_its_turn_is_corrupt_test() {
   let assert Error(record.Corrupt(_)) = record.decode(record.encode(twice))
 }
 
-fn with_images(state: State) -> State {
-  let screen = image.Image("image/png", "iVBORw0KGgo=")
+fn with_media(state: State) -> State {
+  let screen = media.png(<<137, 80, 78, 71, 13, 10, 26, 10>>)
+  let report = media.pdf("q3.pdf", <<"%PDF-1.7":utf8>>)
   controller.State(
     ..state,
     transcript: list.map(state.transcript, fn(message) {
       case message {
         model.ToolResultMessage(id, content, _) ->
-          model.ToolResultMessage(id, content, [screen])
+          model.ToolResultMessage(id, content, [screen, report])
         other -> other
       }
     }),
@@ -1206,29 +1207,40 @@ fn with_images(state: State) -> State {
   )
 }
 
-/// Version 13 keeps a tool result's images in its action and its
+/// Version 13 keeps a tool result's media in its action and its
 /// transcript message (ADR 0048).
-pub fn images_round_trip_in_version_13_test() {
-  let state = with_images(base())
+pub fn media_round_trip_in_version_13_test() {
+  let state = with_media(base())
   let encoded = record.encode(state)
-  string.contains(encoded, "\"images\":[{\"mime_type\":\"image/png\"")
+  string.contains(encoded, "\"media\":[{\"mime_type\":\"image/png\"")
   |> should.be_true
   record.decode(encoded) |> should.equal(Ok(state))
 }
 
-/// A result without images writes no key, so it reads as before.
-pub fn a_result_without_images_writes_no_key_test() {
-  string.contains(record.encode(base()), "\"images\"") |> should.be_false
+/// A result without media writes no key, so it reads as before.
+pub fn a_result_without_media_writes_no_key_test() {
+  string.contains(record.encode(base()), "\"media\"") |> should.be_false
 }
 
-pub fn an_older_writer_refuses_images_test() {
+pub fn an_older_writer_refuses_media_test() {
   let assert Ok(writer) = record.writer(12)
   let assert Error(record.Unrepresentable(12, _)) =
-    record.encode_as(with_images(base()), writer)
+    record.encode_as(with_media(base()), writer)
 }
 
-pub fn an_older_record_with_images_is_refused_test() {
-  let encoded = record.encode(with_images(base()))
+pub fn an_older_record_with_media_is_refused_test() {
+  let encoded = record.encode(with_media(base()))
   let assert Error(_) =
     record.decode(string.replace(encoded, "\"version\":13", "\"version\":12"))
+}
+
+/// Stored media no constructor could have built make the record corrupt.
+pub fn malformed_stored_media_is_corrupt_test() {
+  let encoded = record.encode(with_media(base()))
+  let assert Error(_) =
+    record.decode(string.replace(
+      encoded,
+      "\"data\":\"iVBORw0KGgo=\"",
+      "\"data\":\"%%\"",
+    ))
 }

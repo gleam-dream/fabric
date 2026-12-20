@@ -2,9 +2,9 @@
 //// run is exactly its stored `Snapshot`, with no process behind it.
 
 import fabric/budget
-import fabric/image.{type Image}
 import fabric/internal/ids
 import fabric/internal/run_id
+import fabric/media.{type Media}
 import fabric/model.{type Message, type ModelError, type ToolCall}
 import fabric/reviewer.{type Reviewer}
 import gleam/int
@@ -429,9 +429,9 @@ pub type ActionState {
     revision: Int,
     expires: Option(Timestamp),
   )
-  /// The tool's encoded output, and the images it returned beside it
-  /// (`tool.bind_with_images`).
-  Succeeded(content: String, images: List(Image))
+  /// The tool's encoded output, and the media it returned beside it
+  /// (`tool.bind_with_media`).
+  Succeeded(content: String, media: List(Media))
   /// A typed failure; `content` is what the model sees.
   ToolFailed(content: String)
   Denied(reason: String)

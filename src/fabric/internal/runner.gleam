@@ -50,6 +50,7 @@ import fabric/internal/run_id
 import fabric/internal/runner_host
 import fabric/internal/store.{type Store}
 import fabric/internal/view as view_core
+import fabric/media
 import fabric/model.{type Model}
 import fabric/policy
 import fabric/run.{type ActionId}
@@ -276,7 +277,7 @@ pub fn work(setup: Setup(context), context: context) -> Work {
         }
         _, _, _ -> registry.handler(setup.env.registry, call.name)
       }
-      let limit = #(setup.max_result_bytes, keeps_images(setup.store))
+      let limit = setup.max_result_bytes
       let settles = case
         registry.settles_within(setup.env.registry, call.name)
       {
@@ -482,30 +483,18 @@ fn settle_late(
   settled
 }
 
-fn keeps_images(runs: Store) -> Bool {
-  store.supports_images(runs)
-}
-
-/// A result over the agent's `max_result_bytes`, its images' base64 bytes
+/// A result over the agent's `max_result_bytes`, its media's base64 bytes
 /// included, is not kept: it becomes a host failure that names the limit,
-/// and the run stops. A store whose records cannot hold images (before
-/// record version 13) keeps the result without them, so the model receives
-/// its text only (ADR 0048).
+/// and the run stops (ADR 0048).
 fn bounded_outcome(
-  limit: #(Int, Bool),
+  limit: Int,
   outcome: invocation.Outcome,
 ) -> invocation.Outcome {
-  let #(limit, keeps_images) = limit
-  let outcome = case outcome, keeps_images {
-    invocation.Returned(content, [_, ..]), False ->
-      invocation.Returned(content, [])
-    _, _ -> outcome
-  }
   let content = case outcome {
-    invocation.Returned(content, images) ->
+    invocation.Returned(content, media) ->
       Some(
-        list.fold(images, string.byte_size(content), fn(total, image) {
-          total + string.byte_size(image.base64_data)
+        list.fold(media, string.byte_size(content), fn(total, item) {
+          total + string.byte_size(media.base64(item))
         }),
       )
     invocation.FailedVisibly(content) -> Some(string.byte_size(content))

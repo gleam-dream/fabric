@@ -13,33 +13,35 @@ This guide has one part for each breaking release, newest first. An application 
 
 This part describes changes on `main` that are not released yet.
 
-| Change                                                                                                          | Who must act                                                                               |
-| --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| [A tool result carries images](#a-tool-result-carries-images)                                                   | Code that constructs or matches `model.ToolResultMessage` or `run.Succeeded`               |
-| [Records move to version 13 and histories to version 4](#records-move-to-version-13-and-histories-to-version-4) | Applications that deploy node by node or keep `history.codec` output that older nodes read |
+| Change                                                                                                          | Who must act                                                                                                                    |
+| --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| [A tool result carries media](#a-tool-result-carries-media)                                                     | Code that constructs or matches `model.ToolResultMessage` or `run.Succeeded`, and code that matches `fabric.Error` exhaustively |
+| [Records move to version 13 and histories to version 4](#records-move-to-version-13-and-histories-to-version-4) | Applications that deploy node by node or keep `history.codec` output that older nodes read                                      |
 
-New and not breaking: `tool.bind_with_images`, whose handler returns its typed output with a list of `image.Image` the model sees beside the result ([ADR 0048](https://github.com/gleam-dream/fabric/blob/main/docs/adr/0048-let-a-tool-return-images.md)).
+New and not breaking: `tool.bind_with_media`, whose handler returns its typed output with a list of `fabric/media` values, such as `media.png(bytes)` or `media.pdf(name, bytes)`, which the model receives inside the tool's result ([ADR 0048](https://github.com/gleam-dream/fabric/blob/main/docs/adr/0048-let-a-tool-return-media.md)).
 
-### A tool result carries images
+### A tool result carries media
 
-**What changed.** `model.ToolResultMessage` gains a third field, `images: List(Image)`, and `run.Succeeded` a second one. A tool bound with `tool.bind` or `tool.bind_settling` never has images.
+**What changed.** `model.ToolResultMessage` gains a third field, `media: List(Media)`, and `run.Succeeded` a second one. A tool bound with `tool.bind`, `tool.read` or `tool.bind_settling` never has media. `fabric.Error` gains `MediaUnsupported`.
 
-**Who is affected.** Code that constructs either variant, and code that matches it with every field.
+**Who is affected.** Code that constructs either variant, code that matches it with every field, and code that matches `fabric.Error` without a catch-all.
 
-**What to do.** Add `[]` where a value is constructed, and `_` (or use `..`) where it is matched:
+**What to do.** Add `[]` where a value is constructed, and `_` or `..` where it is matched:
 
 ```gleam
 model.ToolResultMessage(call_id, content, [])
 run.Succeeded(content, [])
 ```
 
+A model you write yourself (`model.new`) that sends results to a provider must send a result's media or fail the turn, for example with `model.InvalidRequest`. It must not match them away with `_`; only a test double may ignore them. `fabric/llm` already sends them.
+
 ### Records move to version 13 and histories to version 4
 
-**What changed.** Fabric writes run records as version 13 by default, and reads versions 1 through 13. Version 13 records a tool result's images; with an earlier writer the images are dropped before the result is stored, and the model receives the text alone; a start whose input holds images is refused with `fabric.HistoryUnsupported` before anything is stored. `history.codec` writes `fabric.history.v4` for a history whose tool results hold images, and the lowest format that holds any other history; it refuses an older envelope that holds images.
+**What changed.** Fabric writes run records as version 13 by default, and reads versions 1 through 13. Version 13 records a tool result's media. With an earlier writer, a start of an agent that has a tool bound with `tool.bind_with_media` is refused with `fabric.MediaUnsupported`, and so is a start whose input holds media, before anything is stored. Once a media tool has run, keep writing 13: a run with media recovered under an older writer fails its next commit. `history.codec` writes `fabric.history.v4` for a history whose tool results hold media, and the lowest format that holds any other history; it refuses an older envelope that holds media.
 
 **Who is affected.** Applications that deploy node by node or may roll back: a 0.11 node cannot read a version 13 record, or a version 4 history.
 
-**What to do.** Keep writing version 12 until every node that reads the store runs the new release, then move to 13:
+**What to do.** Keep writing version 12 until every node that reads the store runs the new release, then move to 13 before deploying a tool that returns media:
 
 ```gleam
 let assert Ok(store) = store.with_record_version(store, 12)

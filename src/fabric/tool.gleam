@@ -102,10 +102,10 @@ import gleam/list
 import json/blueprint/value
 import llm_wire/tool as wire_tool
 
-import fabric/image.{type Image}
 import fabric/internal/invocation.{type Outcome}
 import fabric/internal/stored_json
 import fabric/internal/tool as core
+import fabric/media.{type Media}
 import fabric/policy
 import fabric/run.{type Timeout}
 import gleam/option.{type Option, None, Some}
@@ -304,22 +304,41 @@ pub fn bind(
   )
 }
 
-/// Binds a typed handler that returns images beside its typed output, such
-/// as a screenshot after a click. The output is encoded and sent as for
-/// `bind`; each image reaches the model as an image inside the same tool
-/// result, not as text (ADR 0048). `classify` is as for `bind`.
+/// Binds a typed handler that returns media beside its typed output, such
+/// as a screenshot or a rendered PDF (`fabric/media`). The output is
+/// encoded and shown as for `bind`; the media reach the model after it,
+/// inside the same tool result, never as text (ADR 0048):
 ///
-/// The images are kept with the action and the transcript, so a recovered
-/// run sends them again: they need a store that writes record version 13
-/// (the default). With an older writer (`store.with_record_version`) the
-/// result is kept without them and the model receives the output alone.
-/// Their base64 bytes count toward the agent's result bound
-/// (`agent.with_max_result_bytes`), and each request carries every image
-/// still in the conversation, so an agent that takes many screenshots
-/// elides old results (`agent.with_view`), which drops their images.
-pub fn bind_with_images(
+/// ```gleam
+/// tool.bind_with_media(click_definition(), fn(screen, _call, input) {
+///   use Nil <- result.try(screen.click(input.x, input.y))
+///   // The click happened: a screenshot that fails is reported, not an
+///   // error, so the model does not click again.
+///   case screen.settled_png() {
+///     Ok(png) -> Ok(#(Clicked(input.x, input.y, None), [media.png(png)]))
+///     Error(reason) -> Ok(#(Clicked(input.x, input.y, Some(reason)), []))
+///   }
+/// }, classify)
+/// ```
+///
+/// An empty list is a plain result. The action and the transcript keep the
+/// media, so a recovered or follow-on run sends them again; this needs
+/// record version 13, and a run of an agent with such a tool is refused
+/// under an earlier writer (`fabric.MediaUnsupported`). Their base64 bytes
+/// count toward the agent's result bound (`agent.with_max_result_bytes`,
+/// 1 MiB by default), and every request carries every media item still in
+/// the conversation: shrink screenshots before returning them, raise the
+/// model's request bound (`llm_wire.with_limit(limit.RequestBytes, ..)` on
+/// the configuration given to `fabric/llm`), and let a view elide old
+/// results (`agent.with_view`), which drops their media. A provider that
+/// does not take a media type in a tool result refuses the next request,
+/// and the run ends with that model failure.
+///
+/// A read (`read`), a settling tool (`bind_settling`) and a reconciliation
+/// carry no media: a read's recalled result would replay stale media.
+pub fn bind_with_media(
   definition: Definition(input, output),
-  handler: fn(context, Call, input) -> Result(#(output, List(Image)), error),
+  handler: fn(context, Call, input) -> Result(#(output, List(Media)), error),
   classify: fn(error) -> Failure,
 ) -> Tool(context) {
   let input = core.definition_input(definition)
@@ -332,14 +351,14 @@ pub fn bind_with_images(
           invocation.ArgumentsRejected(codec.describe_decode_error(error))
         Ok(value) ->
           case handler(context, call, value) {
-            Ok(#(value, images)) ->
-              core.encode_with_images(output, value, images)
+            Ok(#(value, media)) -> core.encode_with_media(output, value, media)
             Error(error) -> failure(classify(error))
           }
       }
     },
     None,
   )
+  |> core.returning_media
 }
 
 /// How many times in all a read's body may start (`read`) unless

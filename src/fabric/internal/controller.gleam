@@ -67,7 +67,6 @@
 //// the child run drives itself.
 
 import fabric/budget as quota
-import fabric/image.{type Image}
 import fabric/input
 import fabric/internal/budget/model as budget
 import fabric/internal/clock
@@ -76,6 +75,7 @@ import fabric/internal/invocation
 import fabric/internal/registry.{type Registry}
 import fabric/internal/run_id
 import fabric/internal/view as view_core
+import fabric/media.{type Media}
 import fabric/model.{
   type Message, type ModelError, type Reply, type Request, type ToolCall,
 }
@@ -868,8 +868,8 @@ type SettledState {
 
 fn settled_state(outcome: invocation.Outcome) -> SettledState {
   case outcome {
-    invocation.Returned(content, images) ->
-      Definite(run.Succeeded(content, images))
+    invocation.Returned(content, media) ->
+      Definite(run.Succeeded(content, media))
     invocation.FailedVisibly(content) -> Definite(run.ToolFailed(content))
     invocation.EffectUncertain(evidence) -> Indefinite(run.Uncertain(evidence))
     invocation.OutputUnencodable(detail)
@@ -1049,8 +1049,8 @@ fn child_ended(
     )
     ChildFinished(outcome, False) ->
       case settle(action.call.name, outcome) {
-        Ok(invocation.Returned(content, images)) -> #(
-          run.Succeeded(content, images),
+        Ok(invocation.Returned(content, media)) -> #(
+          run.Succeeded(content, media),
           None,
         )
         Ok(invocation.FailedVisibly(content)) -> #(
@@ -2071,16 +2071,16 @@ fn read_admitted(
       case
         list.find_map(others, fn(other) {
           case other.state, identical(env, other, queued, read) {
-            run.Succeeded(content, images), True ->
-              Ok(#(origin(other), #(content, images)))
+            run.Succeeded(content, media), True ->
+              Ok(#(origin(other), #(content, media)))
             _, _ -> Error(Nil)
           }
         })
       {
-        Ok(#(from, #(content, images))) ->
+        Ok(#(from, #(content, media))) ->
           ActionRecord(
             ..queued,
-            state: run.Succeeded(content, images),
+            state: run.Succeeded(content, media),
             recalled_from: Some(from),
           )
         Error(Nil) -> queued
@@ -2200,7 +2200,7 @@ fn accept_report(
     case action_state {
       run.Running ->
         Ok(case outcome {
-          invocation.Returned(content, images) -> run.Succeeded(content, images)
+          invocation.Returned(content, media) -> run.Succeeded(content, media)
           invocation.FailedVisibly(content) -> run.ToolFailed(content)
           invocation.EffectUncertain(evidence) -> run.Uncertain(evidence)
           invocation.ArgumentsRejected(detail)
@@ -2386,7 +2386,7 @@ fn settle(env: Env(context), state: State) -> #(State, List(Effect)) {
               model.ToolResultMessage(
                 action.call.id,
                 content,
-                model_images(action.state),
+                model_media(action.state),
               )
             })
           State(
@@ -2761,11 +2761,11 @@ fn tokens_used(usage: TokenUsage) -> Int {
   usage.input_tokens + usage.output_tokens
 }
 
-/// The images the model sees beside a settled action's content: those its
+/// The media the model sees beside a settled action's content: those its
 /// tool returned (ADR 0048). Every other state has none.
-pub fn model_images(action_state: ActionState) -> List(Image) {
+pub fn model_media(action_state: ActionState) -> List(Media) {
   case action_state {
-    run.Succeeded(images:, ..) -> images
+    run.Succeeded(media:, ..) -> media
     _ -> []
   }
 }

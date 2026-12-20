@@ -13,6 +13,7 @@ import fabric/policy.{type Policy}
 import fabric/run.{type DefinitionId, type RunId}
 import gleam/dict.{type Dict}
 import gleam/int
+import gleam/list
 import gleam/option.{type Option}
 import json/blueprint/codec
 
@@ -192,4 +193,11 @@ pub type Admitted(context) {
     /// (`agent.with_prompt_cache`); `None`: no cache marks.
     prompt_cache: Option(model.CacheTtl),
   )
+}
+
+/// Whether `admitted` or any sub-agent below it has a tool that returns
+/// media beside its output.
+pub fn returns_media(admitted: Admitted(context)) -> Bool {
+  registry.returns_media(admitted.registry)
+  || dict.values(admitted.children) |> list.any(returns_media)
 }

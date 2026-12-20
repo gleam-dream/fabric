@@ -113,9 +113,9 @@ pub fn supports_status_lines(store: Store) -> Bool {
   store.write_version == record.V12 || store.write_version == record.V13
 }
 
-/// Whether records written through `store` can hold the images a tool
+/// Whether records written through `store` can hold the media a tool
 /// returned beside its output: from version 13.
-pub fn supports_images(store: Store) -> Bool {
+pub fn supports_media(store: Store) -> Bool {
   store.write_version == record.V13
 }
 

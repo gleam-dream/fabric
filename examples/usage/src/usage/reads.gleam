@@ -65,7 +65,7 @@ pub fn read_twice() -> Reads {
   Reads(
     results: list.filter_map(snapshot.actions, fn(action) {
       case action.state {
-        run.Succeeded(content, []) -> Ok(content)
+        run.Succeeded(content, _) -> Ok(content)
         _ -> Error(Nil)
       }
     }),

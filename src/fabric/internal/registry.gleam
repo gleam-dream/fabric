@@ -354,3 +354,8 @@ pub fn settle(
     Error(Nil) -> Error(Nil)
   }
 }
+
+/// Whether any tool in `registry` returns media beside its output.
+pub fn returns_media(registry: Registry(context)) -> Bool {
+  dict.values(registry.tools) |> list.any(tool.returns_media)
+}

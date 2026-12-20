@@ -157,6 +157,11 @@ pub type Error {
   /// or condensations of an earlier run's view, or that names its source
   /// run (`input.with_source`), version 11. Nothing was stored.
   HistoryUnsupported
+  /// The store writes agent records older than version 13, which cannot
+  /// hold media, and the agent or a sub-agent below it has a tool that
+  /// returns media (`tool.bind_with_media`), or the input's history holds
+  /// a tool result with media. Nothing was stored.
+  MediaUnsupported
   RunNotFound
   /// The store failed. A write it reported unavailable has an unknown
   /// outcome: the backend may still perform it later.
@@ -273,6 +278,7 @@ pub fn error_kind(error: Error) -> ErrorKind {
     | IncompatibleAgent(_)
     | FamilyBudgetUnsupported
     | HistoryUnsupported
+    | MediaUnsupported
     | AgentUnbuildable(_) -> Incompatible
   }
 }
@@ -297,6 +303,8 @@ pub fn describe_error(error: Error) -> String {
       "a family budget needs a store that writes agent records of version 7 or later"
     HistoryUnsupported ->
       "imported history needs a store that writes agent records of version 8 or later, and a continuation version 10 or later"
+    MediaUnsupported ->
+      "media in a tool result, from a tool or in the input, need a store that writes agent records of version 13 or later"
     RunNotFound -> "the run does not exist"
     StoreUnavailable(reason) -> "the store is unavailable: " <> reason
     UnsupportedVersion(found) ->
@@ -397,7 +405,7 @@ pub fn start_with_input(
         | model.StatusLine(_) -> False
       }
     })
-  let of_images =
+  let of_media =
     list.any(messages, fn(message) {
       case message {
         model.ToolResultMessage(_, _, [_, ..]) -> True
@@ -409,15 +417,26 @@ pub fn start_with_input(
       list.length(messages) > 1 && !store_core.supports_history(store),
       continues && !store_core.supports_continuation(store),
       { of_view || input.source(input) != None }
-      && !store_core.supports_view_history(store),
-      of_images && !store_core.supports_images(store)
+      && !store_core.supports_view_history(store)
     {
-      False, False, False, False -> Ok(Nil)
-      _, _, _, _ -> Error(HistoryUnsupported)
+      False, False, False -> Ok(Nil)
+      _, _, _ -> Error(HistoryUnsupported)
     },
   )
+  use Nil <- result.try(case of_media && !store_core.supports_media(store) {
+    True -> Error(MediaUnsupported)
+    False -> Ok(Nil)
+  })
   use agent <- result.try(built(agent))
   let admitted = checked_agent.admitted(agent)
+  use Nil <- result.try(
+    case
+      checked_agent.returns_media(admitted) && !store_core.supports_media(store)
+    {
+      True -> Error(MediaUnsupported)
+      False -> Ok(Nil)
+    },
+  )
   use declaration <- result.try(case admitted.family_budget {
     None -> Ok(None)
     Some(limits) ->
@@ -595,7 +614,7 @@ pub fn handover_history(
       |> result.map(model.ToolResultMessage(
         action.call.id,
         _,
-        controller.model_images(action.state),
+        controller.model_media(action.state),
       ))
     }),
   )

@@ -179,7 +179,6 @@
 //// confirmed, which refuses late settlements until recovery completes the
 //// stop.
 
-import fabric/image.{type Image}
 import fabric/input
 import fabric/internal/budget/config as budget_config
 import fabric/internal/clock
@@ -189,6 +188,7 @@ import fabric/internal/ids
 import fabric/internal/registry.{type Registry}
 import fabric/internal/reviewer as stored_reviewer
 import fabric/internal/run_id
+import fabric/media.{type Media}
 import fabric/model.{type Message, type ToolCall}
 import fabric/reviewer
 import fabric/run.{
@@ -257,11 +257,11 @@ pub fn encode_as(
     validate_initial(state, writer_number(target))
     |> result.map_error(Unrepresentable(writer_number(target), _)),
   )
-  use Nil <- result.try(case target != V13 && has_images(state) {
+  use Nil <- result.try(case target != V13 && has_media(state) {
     True ->
       Error(Unrepresentable(
         writer_number(target),
-        "a tool result's images require version 13",
+        "a tool result's media require version 13",
       ))
     False -> Ok(Nil)
   })
@@ -686,18 +686,19 @@ fn write_token() -> String {
   ids.random()
 }
 
-/// A tool result's images, under `"images"` from version 13; a result
-/// without images writes no key, so it reads as it did before.
-fn images_fields(images: List(Image)) -> List(#(String, Json)) {
-  case images {
+/// A tool result's media, under `"media"` from version 13; a result
+/// without media writes no key, so it reads as it did before.
+fn media_fields(items: List(Media)) -> List(#(String, Json)) {
+  case items {
     [] -> []
     _ -> [
       #(
-        "images",
-        json.array(images, fn(image) {
+        "media",
+        json.array(items, fn(item) {
           json.object([
-            #("mime_type", json.string(image.mime_type)),
-            #("data", json.string(image.base64_data)),
+            #("mime_type", json.string(media.mime_type(item))),
+            #("file_name", json.nullable(media.file_name(item), json.string)),
+            #("data", json.string(media.base64(item))),
           ])
         }),
       ),
@@ -705,18 +706,23 @@ fn images_fields(images: List(Image)) -> List(#(String, Json)) {
   }
 }
 
-/// The images a version 13 tool result holds; none before version 13,
-/// where the key is refused.
-fn images_decoder(version: Int) -> Decoder(List(Image)) {
-  let image = {
+/// The media a version 13 tool result holds. A record of an earlier
+/// version that holds media is refused, and so is media no constructor
+/// could have built.
+fn media_decoder(version: Int) -> Decoder(List(Media)) {
+  let item = {
     use mime_type <- decode.field("mime_type", decode.string)
+    use file_name <- decode.field("file_name", decode.optional(decode.string))
     use data <- decode.field("data", decode.string)
-    decode.success(image.Image(mime_type:, base64_data: data))
+    case media.restore(mime_type, file_name, data) {
+      Ok(item) -> decode.success(item)
+      Error(Nil) -> decode.failure(media.png(<<>>), "media")
+    }
   }
-  use images <- decode.optional_field("images", [], decode.list(image))
-  case version < 13, images {
-    True, [_, ..] -> decode.failure([], "images require record version 13")
-    _, _ -> decode.success(images)
+  use items <- decode.optional_field("media", [], decode.list(item))
+  case version < 13, items {
+    True, [_, ..] -> decode.failure([], "media require record version 13")
+    _, _ -> decode.success(items)
   }
 }
 
@@ -753,11 +759,11 @@ fn message(message: Message, version: Int) -> Json {
           False -> []
         }
       ])
-    model.ToolResultMessage(call_id, content, images) ->
+    model.ToolResultMessage(call_id, content, media) ->
       tag("tool_result", [
         #("call_id", json.string(call_id)),
         #("content", json.string(content)),
-        ..images_fields(images)
+        ..media_fields(media)
       ])
     model.ElidedResultMessage(call_id, retained) ->
       tag("elided_result", [
@@ -797,18 +803,18 @@ fn has_view_history(state: State) -> Bool {
   })
 }
 
-/// Whether an action or the transcript holds a tool result's images, which
+/// Whether an action or the transcript holds a tool result's media, which
 /// version 13 introduced.
-fn has_images(state: State) -> Bool {
+fn has_media(state: State) -> Bool {
   list.any(state.transcript, fn(message) {
     case message {
-      model.ToolResultMessage(images: [_, ..], ..) -> True
+      model.ToolResultMessage(media: [_, ..], ..) -> True
       _ -> False
     }
   })
   || list.any(state_actions(state), fn(action) {
     case action.state {
-      run.Succeeded(images: [_, ..], ..) -> True
+      run.Succeeded(media: [_, ..], ..) -> True
       _ -> False
     }
   })
@@ -941,10 +947,10 @@ fn action_state(state: ActionState) -> Json {
           },
         ),
       )
-    run.Succeeded(content, images) ->
+    run.Succeeded(content, media) ->
       tag("succeeded", [
         #("content", json.string(content)),
-        ..images_fields(images)
+        ..media_fields(media)
       ])
     run.ToolFailed(content) ->
       tag("tool_failed", [#("content", json.string(content))])
@@ -1838,8 +1844,8 @@ fn message_decoder(version: Int) -> Decoder(Message) {
       Ok({
         use call_id <- decode.field("call_id", decode.string)
         use content <- decode.field("content", decode.string)
-        use images <- decode.then(images_decoder(version))
-        decode.success(model.ToolResultMessage(call_id, content, images))
+        use media <- decode.then(media_decoder(version))
+        decode.success(model.ToolResultMessage(call_id, content, media))
       })
     "elided_result" if version >= 11 ->
       Ok({
@@ -2000,8 +2006,8 @@ fn action_state_decoder(version: Int) -> Decoder(ActionState) {
     "succeeded" ->
       Ok({
         use content <- decode.field("content", decode.string)
-        use images <- decode.then(images_decoder(version))
-        decode.success(run.Succeeded(content, images))
+        use media <- decode.then(media_decoder(version))
+        decode.success(run.Succeeded(content, media))
       })
     "tool_failed" -> Ok(string_field("content", run.ToolFailed))
     "denied" -> Ok(string_field("reason", run.Denied))

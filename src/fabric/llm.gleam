@@ -60,6 +60,7 @@
 //// status the provider will answer again), `InvalidRequest` (nothing was
 //// sent), `InvalidReply` or `Other`, and stops the run.
 
+import fabric/media.{type Media}
 import fabric/model.{type Model, type ModelError, type Reply, type Request}
 import gleam/int
 import gleam/json
@@ -299,14 +300,13 @@ fn wire_message(message: model.Message) -> Result(message.Message, ModelError) {
       restore_turn(turn) |> result.map(message.Assistant)
     model.ToolResultMessage(call_id, content, []) ->
       Ok(message.ToolResult(call_id, content))
-    // Images reach the model inside the call's result (ADR 0048).
-    model.ToolResultMessage(call_id, content, images) ->
+    // Media reach the model inside the call's result, after its text
+    // (ADR 0048).
+    model.ToolResultMessage(call_id, content, items) ->
       Ok(
         message.ToolResultParts(call_id, [
           message.TextPart(content),
-          ..list.map(images, fn(image) {
-            message.InlineImagePart(image.mime_type, image.base64_data)
-          })
+          ..list.map(items, media_part)
         ]),
       )
     // Carried-over view history reaches a model without a view as plain
@@ -436,5 +436,18 @@ fn restore_turn(
         model.InvalidRequest,
         "Unsupported assistant provider data format",
       ))
+  }
+}
+
+/// An image as an inline image; a document as an inline file with its name.
+fn media_part(item: Media) -> message.Content {
+  case media.file_name(item) {
+    Some(file_name) ->
+      message.InlineFilePart(
+        media.mime_type(item),
+        file_name,
+        media.base64(item),
+      )
+    None -> message.InlineImagePart(media.mime_type(item), media.base64(item))
   }
 }

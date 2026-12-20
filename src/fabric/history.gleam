@@ -5,20 +5,21 @@
 //// remain with the application. This format is independent of Fabric's
 //// execution records.
 
-import fabric/image
 import fabric/internal/run_id
 import fabric/internal/tool_call
+import fabric/media
 import fabric/model
 import fabric/run
 import gleam/list
+import gleam/option.{type Option}
 import gleam/result
 import json/blueprint/codec
 
 /// The envelope's format: `fabric.history.v2` adds the stubs and
 /// condensations of a view (`model.ElidedResultMessage`,
 /// `model.CondensedMessage`), `fabric.history.v3` status lines
-/// (`model.StatusLine`), and `fabric.history.v4` the images of a tool
-/// result (`model.ToolResultMessage` with images).
+/// (`model.StatusLine`), and `fabric.history.v4` the media of a tool
+/// result (`model.ToolResultMessage` with media).
 type Format {
   V1
   V2
@@ -28,7 +29,7 @@ type Format {
 
 /// Encodes any ordered message list, including empty lists and partial
 /// generated suffixes, in the lowest format that holds it: a
-/// `fabric.history.v4` envelope when a tool result holds images, a
+/// `fabric.history.v4` envelope when a tool result holds media, a
 /// `fabric.history.v3` envelope when it holds a status line, a
 /// `fabric.history.v2` envelope when it holds the stubs or condensations
 /// of a view, and otherwise the `fabric.history.v1` envelope that Fabric
@@ -40,9 +41,10 @@ type Format {
 /// 1) and its size in tokens (at least 0). A `fabric.history.v1` envelope
 /// that holds a stub or a condensation is refused, and a `fabric.history.v1`
 /// or `fabric.history.v2` envelope that holds a status line, and an envelope
-/// before `fabric.history.v4` that holds a tool result with images. A tool
-/// result with images is the `tool_result_with_images` message, whose
-/// images each hold a `mime_type` and base64 `data`; one without images
+/// before `fabric.history.v4` that holds a tool result with media. A tool
+/// result with media is the `tool_result_with_media` message, whose
+/// media each hold a `mime_type`, a `file_name` (null for an image) and
+/// base64 `data`; one without media
 /// stays a `tool_result`.
 ///
 /// Objects are closed and all fields are required; absent replay metadata is
@@ -61,7 +63,7 @@ pub fn codec() -> codec.Codec(List(model.Message)) {
     ]),
     get: fn(messages) {
       case
-        list.any(messages, has_images),
+        list.any(messages, has_media),
         list.any(messages, is_status),
         list.any(messages, of_view)
       {
@@ -90,9 +92,9 @@ fn of_view(message: model.Message) -> Bool {
   }
 }
 
-fn has_images(message: model.Message) -> Bool {
+fn has_media(message: model.Message) -> Bool {
   case message {
-    model.ToolResultMessage(images: [_, ..], ..) -> True
+    model.ToolResultMessage(media: [_, ..], ..) -> True
     _ -> False
   }
 }
@@ -110,7 +112,7 @@ fn messages_codec(format: Format) -> codec.Codec(List(model.Message)) {
       format,
       list.any(messages, of_view),
       list.any(messages, is_status),
-      list.any(messages, has_images)
+      list.any(messages, has_media)
     {
       V1, True, _, _ ->
         Error(
@@ -119,7 +121,7 @@ fn messages_codec(format: Format) -> codec.Codec(List(model.Message)) {
       V1, _, True, _ | V2, _, True, _ ->
         Error("a status line requires format fabric.history.v3")
       V1, _, _, True | V2, _, _, True | V3, _, _, True ->
-        Error("a tool result's images require format fabric.history.v4")
+        Error("a tool result's media require format fabric.history.v4")
       _, _, _, _ -> Ok(messages)
     }
   }
@@ -138,9 +140,9 @@ fn message_codec() -> codec.Codec(model.Message) {
     use tool_result <- codec.variant("tool_result", result_codec(), fn(r) {
       model.ToolResultMessage(r.0, r.1, [])
     })
-    use with_images <- codec.variant(
-      "tool_result_with_images",
-      images_result_codec(),
+    use with_media <- codec.variant(
+      "tool_result_with_media",
+      media_result_codec(),
       fn(r) { model.ToolResultMessage(r.0, r.1, r.2) },
     )
     use elided <- codec.variant("elided_result", elided_codec(), fn(e) {
@@ -159,8 +161,8 @@ fn message_codec() -> codec.Codec(model.Message) {
         model.UserMessage(text) -> user(text)
         model.AssistantMessage(turn) -> assistant(turn)
         model.ToolResultMessage(id, content, []) -> tool_result(#(id, content))
-        model.ToolResultMessage(id, content, images) ->
-          with_images(#(id, content, images))
+        model.ToolResultMessage(id, content, media) ->
+          with_media(#(id, content, media))
         model.ElidedResultMessage(id, retained) -> elided(#(id, retained))
         model.CondensedMessage(id, summary, results) ->
           condensed(#(id, summary, results))
@@ -273,23 +275,43 @@ fn result_codec() -> codec.Codec(#(String, String)) {
   codec.success(#(id, content))
 }
 
-fn images_result_codec() -> codec.Codec(#(String, String, List(image.Image))) {
+fn media_result_codec() -> codec.Codec(#(String, String, List(media.Media))) {
   use id <- codec.field("call_id", codec.string(), get: fn(r) { r.0 })
   use content <- codec.field("content", codec.string(), get: fn(r) { r.1 })
-  use images <- codec.field("images", codec.list(image_codec()), get: fn(r) {
+  use media <- codec.field("media", codec.list(media_codec()), get: fn(r) {
     r.2
   })
-  codec.success(#(id, content, images))
+  codec.success(#(id, content, media))
 }
 
-fn image_codec() -> codec.Codec(image.Image) {
-  use mime_type <- codec.field(
-    "mime_type",
-    codec.string(),
-    get: fn(i: image.Image) { i.mime_type },
+fn media_codec() -> codec.Codec(media.Media) {
+  let fields = {
+    use mime_type <- codec.field(
+      "mime_type",
+      codec.string(),
+      get: fn(m: #(String, Option(String), String)) { m.0 },
+    )
+    use file_name <- codec.field(
+      "file_name",
+      codec.nullable(codec.string()),
+      get: fn(m: #(String, Option(String), String)) { m.1 },
+    )
+    use data <- codec.field(
+      "data",
+      codec.string(),
+      get: fn(m: #(String, Option(String), String)) { m.2 },
+    )
+    codec.success(#(mime_type, file_name, data))
+  }
+  codec.try_map(
+    fields,
+    decode: fn(m) {
+      media.restore(m.0, m.1, m.2)
+      |> result.replace_error("malformed media")
+    },
+    encode: fn(item) {
+      Ok(#(media.mime_type(item), media.file_name(item), media.base64(item)))
+    },
+    placeholder: media.png(<<>>),
   )
-  use data <- codec.field("data", codec.string(), get: fn(i: image.Image) {
-    i.base64_data
-  })
-  codec.success(image.Image(mime_type:, base64_data: data))
 }

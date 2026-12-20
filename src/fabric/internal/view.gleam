@@ -33,8 +33,8 @@
 //// inside a condensed range; this run's own prompt and the messages it
 //// generated may not.
 
-import fabric/image.{type Image}
 import fabric/internal/run_id
+import fabric/media.{type Media}
 import fabric/model.{
   type AssistantTurn, type Message, type Retained, type ToolCall,
   AssistantMessage, CondensedMessage, ElidedResultMessage, Retained, StatusLine,
@@ -157,7 +157,7 @@ pub fn final(
                     ToolResultMessage(
                       entry.call_id,
                       content(state, number, entry),
-                      entry.images,
+                      entry.media,
                     )
                 }
               })
@@ -424,14 +424,14 @@ type Entry {
     call_id: String,
     call: Option(ToolCall),
     recorded: String,
-    images: List(Image),
+    media: List(Media),
     stub: Option(Retained),
     folds: Option(#(String, List(Retained))),
   )
 }
 
 fn parse(messages: List(Message), editable: Int) -> List(Item) {
-  let attach = fn(items, call_id, recorded, images, stub, folds) {
+  let attach = fn(items, call_id, recorded, media, stub, folds) {
     case items {
       [Exchange(number, turn, results), ..rest] -> {
         let call =
@@ -443,7 +443,7 @@ fn parse(messages: List(Message), editable: Int) -> List(Item) {
             call_id,
             call,
             recorded,
-            images,
+            media,
             stub,
             folds,
           )
@@ -460,8 +460,8 @@ fn parse(messages: List(Message), editable: Int) -> List(Item) {
           Exchange(0, turn, []),
           ..items
         ]
-        ToolResultMessage(call_id, content, images) ->
-          attach(items, call_id, content, images, None, None)
+        ToolResultMessage(call_id, content, media) ->
+          attach(items, call_id, content, media, None, None)
           |> result.lazy_unwrap(loose)
         ElidedResultMessage(call_id, retained) ->
           attach(items, call_id, "", [], Some(retained), None)
@@ -718,7 +718,7 @@ fn apply_edits(items: List(Item), applied: Set(#(Int, String))) -> State {
                   list.key_find(contents, handle)
                   |> result.unwrap(entry.recorded),
                 )
-                + images_tokens(entry.images)
+                + media_tokens(entry.media)
             }
             dict.insert(sizes, handle, size)
           })
@@ -1060,15 +1060,15 @@ fn render(
                 ..list.map(results, fn(entry) {
                   let handle = result_handle(number, entry.index)
                   let shown = shown(state, forced, handle)
-                  // An elided result's images leave the view with its text.
-                  let images = case shown {
-                    Whole -> entry.images
+                  // An elided result's media leave the view with its text.
+                  let media = case shown {
+                    Whole -> entry.media
                     ElidedByModel | ElidedForWindow -> []
                   }
                   ToolResultMessage(
                     entry.call_id,
                     show(state, number, turn, entry, shown, window),
-                    images,
+                    media,
                   )
                 })
               ]
@@ -1154,7 +1154,8 @@ fn show(
 
 /// Applies Fabric's earlier elisions (`by_fabric`), then elides the newest
 /// results not yet elided, one at a time, until the view fits the window.
-/// A result whose stub is no smaller than it is never elided. Each
+/// A result whose stub is no smaller than its text and media together is
+/// never elided. Each
 /// result's size is computed once: eliding one changes only its own
 /// message, so the view is rendered twice, before and after.
 fn fit(
@@ -1186,7 +1187,9 @@ fn fit(
                     let size = fn(shown) {
                       tokens_of(show(state, number, turn, entry, shown, window))
                     }
-                    case size(Whole) - size(ElidedForWindow) {
+                    // An elided result's media leave the view with it.
+                    let whole = size(Whole) + media_tokens(entry.media)
+                    case whole - size(ElidedForWindow) {
                       saved if saved > 0 -> Ok(#(handle, saved))
                       _ -> Error(Nil)
                     }
@@ -1325,12 +1328,19 @@ fn replay_tokens(bytes: Int) -> Int {
   { bytes * 2 + 4 } / 5
 }
 
-/// The approximate size of `images` in tokens: a fixed estimate per image,
-/// that of a screenshot of about a megapixel on the providers that publish
-/// a rate (ADR 0048). The view cannot read an image's dimensions without
-/// decoding it.
-fn images_tokens(images: List(Image)) -> Int {
-  list.length(images) * image_tokens
+/// The approximate size of `items` in tokens (ADR 0048). An image counts a
+/// fixed estimate, that of a screenshot of about a megapixel at Anthropic's
+/// published rate, since the view cannot read its dimensions without
+/// decoding it. A document counts as text of its size, a quarter token a
+/// byte, which overstates most PDFs, so the view errs toward eliding.
+fn media_tokens(items: List(Media)) -> Int {
+  list.fold(items, 0, fn(total, item) {
+    case media.is_image(item) {
+      True -> total + image_tokens
+      // Three bytes for every four base64 characters.
+      False -> total + string.byte_size(media.base64(item)) * 3 / 4 / 4
+    }
+  })
 }
 
 const image_tokens = 1600
@@ -1338,8 +1348,8 @@ const image_tokens = 1600
 fn message_tokens(message: Message) -> Int {
   case message {
     UserMessage(text) -> tokens_of(text)
-    ToolResultMessage(_, content, images) ->
-      tokens_of(content) + images_tokens(images)
+    ToolResultMessage(_, content, media) ->
+      tokens_of(content) + media_tokens(media)
     AssistantMessage(turn) -> turn_tokens(turn)
     ElidedResultMessage(_, retained) -> retained.tokens
     CondensedMessage(_, summary, _) -> tokens_of(summary)

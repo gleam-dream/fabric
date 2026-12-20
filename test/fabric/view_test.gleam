@@ -2,6 +2,7 @@
 //// messages the model receives out.
 
 import fabric/internal/view.{Built}
+import fabric/media
 import fabric/model.{
   type Message, AssistantMessage, AssistantTurn, CondensedMessage,
   ElidedResultMessage, Retained, ToolResultMessage, UserMessage,
@@ -89,7 +90,7 @@ fn paired(messages: List(Message)) -> Bool {
         })
       let ids =
         list.map(results, fn(message) {
-          let assert ToolResultMessage(id, _, []) = message
+          let assert ToolResultMessage(id, _, _) = message
           id
         })
       ids == list.map(turn.calls, fn(call) { call.id }) && paired(after)
@@ -410,6 +411,40 @@ pub fn the_newest_results_are_elided_when_the_view_overflows_test() {
   paired(shown) |> should.be_true
   // The record is unchanged: with room, the content is back.
   view(messages, []) |> result_of("c") |> body |> should.equal(large)
+}
+
+/// Screenshots fill the window though their text is short: the newest are
+/// elided, and their media leave the view with them (ADR 0048).
+pub fn results_with_media_are_elided_when_the_view_overflows_test() {
+  let screenshot = fn(id) {
+    [
+      AssistantMessage(AssistantTurn("", [call(id, "click", "{}")], None)),
+      ToolResultMessage(id, "{}", [media.png(<<1, 2, 3>>)]),
+    ]
+  }
+  let messages = transcript([screenshot("a"), screenshot("b"), screenshot("c")])
+  let assert Ok(Built(messages: shown, tokens:, elided:, ..)) =
+    view.build(
+      messages,
+      set.new(),
+      editable: 0,
+      by_fabric: [],
+      reserved: 0,
+      window: 3500,
+    )
+  elided |> should.equal(["x3.1"])
+  { tokens <= 3500 } |> should.be_true
+  let media_of = fn(id) {
+    list.flat_map(shown, fn(message) {
+      case message {
+        ToolResultMessage(call_id, _, items) if call_id == id -> items
+        _ -> []
+      }
+    })
+  }
+  media_of("c") |> should.equal([])
+  media_of("b") |> should.equal([media.png(<<1, 2, 3>>)])
+  paired(shown) |> should.be_true
 }
 
 /// A result Fabric elided stays elided in every later view, even once the
