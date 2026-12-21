@@ -6,6 +6,7 @@ import fabric/graph/agent as node
 import fabric/graph/child
 import fabric/graph/definition
 import fabric/internal/graph/attachment
+import fabric/internal/run_id
 import fabric/internal/store as store_core
 import fabric/media
 import fabric/model
@@ -13,6 +14,7 @@ import fabric/policy
 import fabric/run
 import fabric/store
 import fabric/store/backend
+import fabric/store/retention
 import fabric/support
 import fabric/support/codecs
 import fabric/support/flaky
@@ -875,7 +877,8 @@ fn screenshot_tool() -> tool.Tool(Nil) {
 /// A graph's agent whose tool returns media needs record version 13: under
 /// an older writer the child run is never stored and no model or tool runs.
 /// With no child that could have acted, the node fails definitely, naming
-/// the reason, rather than waiting on the child as uncertain.
+/// the reason, rather than waiting on the child as uncertain, and a
+/// never-started record keeps the finished family prunable.
 pub fn an_older_writer_refuses_a_graph_agent_with_a_media_tool_test() {
   let assert Ok(runs) =
     store.in_memory(process.new_name("graph-media-v12"))
@@ -911,8 +914,22 @@ pub fn an_older_writer_refuses_a_graph_agent_with_a_media_tool_test() {
       )),
     ),
   )
-  store_core.get(runs, attachment.reserved_id("media-v12", 1))
-  |> should.equal(Error(backend.NotFound))
+  // The reserved id holds a never-started record, as a cancelled reservation
+  // does, so the graph's retention link names a settled child.
+  let child_id = attachment.reserved_id("media-v12", 1)
+  let assert Ok(root) = store_core.get(runs, "media-v12")
+  let assert Ok(root) = retention.inspect(root.record)
+  let assert Ok(stored) = store_core.get(runs, child_id)
+  let assert Ok(tombstone) = retention.inspect(stored.record)
+  root.settled |> should.be_true
+  let assert [link] = root.children
+  link.run |> should.equal(run_id.from_string(child_id))
+  tombstone.parent
+  |> should.equal(
+    Some(retention.Link(run_id.from_string("media-v12"), link.key)),
+  )
+  tombstone.children |> should.equal([])
+  tombstone.settled |> should.be_true
   probe.entries(calls) |> should.equal([])
   let assert Ok(Nil) = store.stop(runs)
 }

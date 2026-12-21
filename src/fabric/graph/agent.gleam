@@ -258,57 +258,76 @@ fn cancel(
           |> result.map_error(string.inspect)
       }
     }
-    Error(runner.NotFound) -> {
-      let agent = checked_agent.facts(runtime.definition.agent)
-      let #(correlation, root, root_exact) =
-        graph_runner.lineage(runtime.store, parent.run)
-      let tombstone =
-        controller.State(
-          run: id,
-          agent: agent.identity,
-          incarnation: 1,
-          parent: Some(attachment.parent(parent)),
-          depth: 0,
-          limits: controller.Limits(
-            agent.max_turns,
-            agent.token_budget,
-            agent.max_children,
-            agent.max_depth,
-          ),
-          turns_used: 0,
-          usage: run.no_tokens(),
-          replies: run.EveryReply([]),
-          transcript: [],
-          initial_message_count: 0,
-          history: [],
-          approvals_issued: 0,
-          phase: controller.NeverStarted,
-          family_budget: None,
-          correlation:,
-          root:,
-          root_exact:,
-          view_elided: [],
-          source: None,
-        )
-      use encoded <- result.try(
-        store_core.encode(runtime.store, tombstone)
-        |> result.map_error(string.inspect),
-      )
-      case
-        store_core.insert(
-          runtime.store,
-          id,
-          encoded,
-          store_core.Detached(False, False),
-        )
-      {
-        Ok(_) -> Ok(Nil)
-        Error(backend.AlreadyExists) if tries > 1 ->
-          cancel(runtime, parent, id, tries - 1)
-        Error(error) -> Error(string.inspect(error))
+    Error(runner.NotFound) ->
+      case tombstone(runtime, parent, id) {
+        Ok(Nil) -> Ok(Nil)
+        Error(Occupied) if tries > 1 -> cancel(runtime, parent, id, tries - 1)
+        Error(Occupied) -> Error(string.inspect(backend.AlreadyExists))
+        Error(Unwritten(reason)) -> Error(reason)
       }
-    }
     Error(error) -> Error(string.inspect(error))
+  }
+}
+
+type TombstoneError {
+  /// A record already holds the reserved id.
+  Occupied
+  Unwritten(String)
+}
+
+/// Store a terminal never-started record under the reserved `id`, so the
+/// parent's link to its child names a settled run.
+fn tombstone(
+  runtime: Runtime(context, input, output),
+  parent: child.Parent,
+  id: String,
+) -> Result(Nil, TombstoneError) {
+  let agent = checked_agent.facts(runtime.definition.agent)
+  let #(correlation, root, root_exact) =
+    graph_runner.lineage(runtime.store, parent.run)
+  let tombstone =
+    controller.State(
+      run: id,
+      agent: agent.identity,
+      incarnation: 1,
+      parent: Some(attachment.parent(parent)),
+      depth: 0,
+      limits: controller.Limits(
+        agent.max_turns,
+        agent.token_budget,
+        agent.max_children,
+        agent.max_depth,
+      ),
+      turns_used: 0,
+      usage: run.no_tokens(),
+      replies: run.EveryReply([]),
+      transcript: [],
+      initial_message_count: 0,
+      history: [],
+      approvals_issued: 0,
+      phase: controller.NeverStarted,
+      family_budget: None,
+      correlation:,
+      root:,
+      root_exact:,
+      view_elided: [],
+      source: None,
+    )
+  use encoded <- result.try(
+    store_core.encode(runtime.store, tombstone)
+    |> result.map_error(fn(error) { Unwritten(string.inspect(error)) }),
+  )
+  case
+    store_core.insert(
+      runtime.store,
+      id,
+      encoded,
+      store_core.Detached(False, False),
+    )
+  {
+    Ok(_) -> Ok(Nil)
+    Error(backend.AlreadyExists) -> Error(Occupied)
+    Error(error) -> Error(Unwritten(string.inspect(error)))
   }
 }
 
@@ -339,9 +358,16 @@ fn start(
     None ->
       start_admitted(runtime, agent, parent, id, encoded, tries)
       |> result.map_error(child_driver.Unavailable)
+    // Leave a never-started record, as cancellation does, so the parent's
+    // link names a settled child. Only that record makes the refusal
+    // definite: any other record under the id may be a child that ran.
     Some(reason) ->
       case runner.load(runtime.store, id) {
-        Error(runner.NotFound) -> Error(child_driver.Refused(reason))
+        Error(runner.NotFound) ->
+          case tombstone(runtime, parent, id) {
+            Ok(Nil) -> Error(child_driver.Refused(reason))
+            Error(_) -> Error(child_driver.Unavailable(reason))
+          }
         _ -> Error(child_driver.Unavailable(reason))
       }
   }
