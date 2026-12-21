@@ -858,7 +858,9 @@ fn subgraph_driver(
     store: fn() { store_core.pid(runs) },
     reserve: fn(parent, id, input, reservation) {
       reserved_child(runtime, parent, id, input, reservation, 3)
-      |> result.map_error(describe_error)
+      |> result.map_error(fn(error) {
+        child_driver.Unavailable(describe_error(error))
+      })
     },
     read: fn(parent, id, _) {
       child_progress(runs, parent, id, 64) |> result.map_error(describe_error)

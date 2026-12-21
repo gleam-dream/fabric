@@ -218,13 +218,18 @@ fn reserve(
   encoded: String,
   reservation: child_driver.Reservation,
   tries: Int,
-) -> Result(Nil, String) {
+) -> Result(Nil, child_driver.ReserveError) {
   case reservation {
-    child_driver.Cancel -> cancel(runtime, parent, id, tries)
+    child_driver.Cancel ->
+      cancel(runtime, parent, id, tries)
+      |> result.map_error(child_driver.Unavailable)
     child_driver.Start -> start(runtime, parent, id, encoded, tries)
     child_driver.Discover -> {
       use _ <- result.try(
-        runner.load(runtime.store, id) |> result.map_error(string.inspect),
+        runner.load(runtime.store, id)
+        |> result.map_error(fn(error) {
+          child_driver.Unavailable(string.inspect(error))
+        }),
       )
       start(runtime, parent, id, encoded, tries)
     }
@@ -253,57 +258,76 @@ fn cancel(
           |> result.map_error(string.inspect)
       }
     }
-    Error(runner.NotFound) -> {
-      let agent = checked_agent.facts(runtime.definition.agent)
-      let #(correlation, root, root_exact) =
-        graph_runner.lineage(runtime.store, parent.run)
-      let tombstone =
-        controller.State(
-          run: id,
-          agent: agent.identity,
-          incarnation: 1,
-          parent: Some(attachment.parent(parent)),
-          depth: 0,
-          limits: controller.Limits(
-            agent.max_turns,
-            agent.token_budget,
-            agent.max_children,
-            agent.max_depth,
-          ),
-          turns_used: 0,
-          usage: run.no_tokens(),
-          replies: run.EveryReply([]),
-          transcript: [],
-          initial_message_count: 0,
-          history: [],
-          approvals_issued: 0,
-          phase: controller.NeverStarted,
-          family_budget: None,
-          correlation:,
-          root:,
-          root_exact:,
-          view_elided: [],
-          source: None,
-        )
-      use encoded <- result.try(
-        store_core.encode(runtime.store, tombstone)
-        |> result.map_error(string.inspect),
-      )
-      case
-        store_core.insert(
-          runtime.store,
-          id,
-          encoded,
-          store_core.Detached(False, False),
-        )
-      {
-        Ok(_) -> Ok(Nil)
-        Error(backend.AlreadyExists) if tries > 1 ->
-          cancel(runtime, parent, id, tries - 1)
-        Error(error) -> Error(string.inspect(error))
+    Error(runner.NotFound) ->
+      case tombstone(runtime, parent, id) {
+        Ok(Nil) -> Ok(Nil)
+        Error(Occupied) if tries > 1 -> cancel(runtime, parent, id, tries - 1)
+        Error(Occupied) -> Error(string.inspect(backend.AlreadyExists))
+        Error(Unwritten(reason)) -> Error(reason)
       }
-    }
     Error(error) -> Error(string.inspect(error))
+  }
+}
+
+type TombstoneError {
+  /// A record already holds the reserved id.
+  Occupied
+  Unwritten(String)
+}
+
+/// Store a terminal never-started record under the reserved `id`, so the
+/// parent's link to its child names a settled run.
+fn tombstone(
+  runtime: Runtime(context, input, output),
+  parent: child.Parent,
+  id: String,
+) -> Result(Nil, TombstoneError) {
+  let agent = checked_agent.facts(runtime.definition.agent)
+  let #(correlation, root, root_exact) =
+    graph_runner.lineage(runtime.store, parent.run)
+  let tombstone =
+    controller.State(
+      run: id,
+      agent: agent.identity,
+      incarnation: 1,
+      parent: Some(attachment.parent(parent)),
+      depth: 0,
+      limits: controller.Limits(
+        agent.max_turns,
+        agent.token_budget,
+        agent.max_children,
+        agent.max_depth,
+      ),
+      turns_used: 0,
+      usage: run.no_tokens(),
+      replies: run.EveryReply([]),
+      transcript: [],
+      initial_message_count: 0,
+      history: [],
+      approvals_issued: 0,
+      phase: controller.NeverStarted,
+      family_budget: None,
+      correlation:,
+      root:,
+      root_exact:,
+      view_elided: [],
+      source: None,
+    )
+  use encoded <- result.try(
+    store_core.encode(runtime.store, tombstone)
+    |> result.map_error(fn(error) { Unwritten(string.inspect(error)) }),
+  )
+  case
+    store_core.insert(
+      runtime.store,
+      id,
+      encoded,
+      store_core.Detached(False, False),
+    )
+  {
+    Ok(_) -> Ok(Nil)
+    Error(backend.AlreadyExists) -> Error(Occupied)
+    Error(error) -> Error(Unwritten(string.inspect(error)))
   }
 }
 
@@ -313,19 +337,51 @@ fn start(
   id: String,
   encoded: String,
   tries: Int,
+) -> Result(Nil, child_driver.ReserveError) {
+  let definition = runtime.definition
+  use agent <- result.try(
+    checked_agent.try_built(definition.agent)
+    |> result.map_error(child_driver.Unavailable),
+  )
+  // A store that cannot write this agent's media refuses it. With no record
+  // under the reserved id, nothing has run, so the refusal is definite; a
+  // record already there is a child this store cannot carry on.
+  let media_refused = case
+    checked_agent.returns_media(checked_agent.admitted(agent))
+    && !store_core.supports_media(runtime.store)
+  {
+    True ->
+      Some("an agent whose tools return media needs agent record version 13")
+    False -> None
+  }
+  case media_refused {
+    None ->
+      start_admitted(runtime, agent, parent, id, encoded, tries)
+      |> result.map_error(child_driver.Unavailable)
+    // Leave a never-started record, as cancellation does, so the parent's
+    // link names a settled child. Only that record makes the refusal
+    // definite: any other record under the id may be a child that ran.
+    Some(reason) ->
+      case runner.load(runtime.store, id) {
+        Error(runner.NotFound) ->
+          case tombstone(runtime, parent, id) {
+            Ok(Nil) -> Error(child_driver.Refused(reason))
+            Error(_) -> Error(child_driver.Unavailable(reason))
+          }
+        _ -> Error(child_driver.Unavailable(reason))
+      }
+  }
+}
+
+fn start_admitted(
+  runtime: Runtime(context, input, output),
+  agent: checked_agent.Agent(context, output),
+  parent: child.Parent,
+  id: String,
+  encoded: String,
+  tries: Int,
 ) -> Result(Nil, String) {
   let definition = runtime.definition
-  use agent <- result.try(checked_agent.try_built(definition.agent))
-  use Nil <- result.try(
-    case
-      checked_agent.returns_media(checked_agent.admitted(agent))
-      && !store_core.supports_media(runtime.store)
-    {
-      True ->
-        Error("an agent whose tools return media needs agent record version 13")
-      False -> Ok(Nil)
-    },
-  )
   let setup =
     runner.agent_setup(
       runtime.store,
@@ -372,7 +428,7 @@ fn start(
       case runner.launch_new(setup, initial, effects) {
         Ok(_) -> Ok(Nil)
         Error(runner.WriteFailed(backend.AlreadyExists)) if tries > 1 ->
-          start(runtime, parent, id, encoded, tries - 1)
+          start_admitted(runtime, agent, parent, id, encoded, tries - 1)
         Error(runner.Unbuildable(reason)) -> Error(reason)
         Error(runner.WriteFailed(error)) -> Error(string.inspect(error))
       }

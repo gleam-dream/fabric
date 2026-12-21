@@ -42,7 +42,7 @@ As base64 text, the model cannot see either. LLM Wire can carry content parts in
   - Rejected: a text note in place of a part a provider refuses. Fabric would have to copy LLM Wire's per-provider rules, and the model would act on a result that silently lacks what the tool returned.
 - **Record version 13 holds media.** A `succeeded` action state and a `tool_result` transcript message write a `media` list when they have media, and no key otherwise. Version 13 is the default writer. A record of an earlier version that holds media is refused.
 - **An earlier writer refuses media before anything runs.**
-  - A start of an agent that has a media tool, its own or a sub-agent's, is refused with `fabric.MediaUnsupported`. The same check refuses a graph's agent node.
+  - A start of an agent that has a media tool, its own or a sub-agent's, is refused with `fabric.MediaUnsupported`. The same check refuses a graph's agent node, which then fails with `graph.OperationFailed`, since no child ran. A never-started record takes the child's id, as for a cancelled reservation, so the finished family can be pruned. A record already under the child's id leaves the node uncertain instead.
   - A start whose input holds media is refused with the same error.
   - Nothing has run yet, so no effect is stranded.
   - The check runs at start only. A run that holds media and is recovered or continued under a writer below 13 runs its tool, and then its commit is refused. A deployment therefore never moves its writer below 13 while runs with media can still be recovered.

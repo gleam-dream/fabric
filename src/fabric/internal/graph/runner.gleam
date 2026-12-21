@@ -845,16 +845,21 @@ fn poll_child(runner: Runner) -> Result(Runner, Error) {
   let checked =
     bounded.call(runner.options.callback_timeout, fn() {
       use driver <- result.try(checked_child(runner.runs, runner.work, a))
-      use _ <- result.try(
+      case
         driver.reserve(parent, id, a.prepared.input, case stopping {
           True -> child_driver.Cancel
           False -> child_driver.Start
-        }),
-      )
-      driver.read(parent, id, case stopping {
-        True -> child_driver.Settle
-        False -> child_driver.Observe
-      })
+        })
+      {
+        // Nothing was stored under the reserved id and nothing ran.
+        Error(child_driver.Refused(reason)) -> Ok(child.Failed(reason))
+        Error(child_driver.Unavailable(reason)) -> Error(reason)
+        Ok(Nil) ->
+          driver.read(parent, id, case stopping {
+            True -> child_driver.Settle
+            False -> child_driver.Observe
+          })
+      }
     })
     |> result.map_error(bounded.describe)
     |> result.flatten
@@ -1161,7 +1166,8 @@ fn observe_fork_member(
         child_driver.reserve(parent, id, member.request.input, case stopping {
           True -> child_driver.Cancel
           False -> child_driver.Start
-        }),
+        })
+        |> result.map_error(child_driver.describe),
       )
       use _ <- result.try(
         store.get(runner.runs, id) |> result.map_error(string.inspect),
@@ -1455,12 +1461,15 @@ pub fn discover(
                 g.StoppingChild(..) -> child_driver.Cancel
                 _ -> child_driver.Discover
               }
-              use _ <- result.try(driver.reserve(
-                child.Parent(state.run, a.id),
-                child,
-                a.prepared.input,
-                mode,
-              ))
+              use _ <- result.try(
+                driver.reserve(
+                  child.Parent(state.run, a.id),
+                  child,
+                  a.prepared.input,
+                  mode,
+                )
+                |> result.map_error(child_driver.describe),
+              )
               driver.read(
                 child.Parent(state.run, a.id),
                 child,
@@ -1549,6 +1558,7 @@ fn discover_fork(
                     member.request.input,
                     child_driver.Cancel,
                   )
+                  |> result.map_error(child_driver.describe)
               })
               binding.reserve(
                 parent,
@@ -1556,6 +1566,7 @@ fn discover_fork(
                 member.request.input,
                 child_driver.Discover,
               )
+              |> result.map_error(child_driver.describe)
             }
           }
         }),
@@ -2011,6 +2022,7 @@ fn recover_driven_child(
                 a.prepared.input,
                 mode,
               )
+              |> result.map_error(child_driver.describe)
             })
             |> result.map_error(bounded.describe)
             |> result.flatten
@@ -2103,6 +2115,7 @@ fn recover_abandoned(
                 a.prepared.input,
                 child_driver.Start,
               )
+              |> result.map_error(child_driver.describe)
             })
             |> result.map_error(bounded.describe)
             |> result.flatten
@@ -2294,6 +2307,7 @@ fn settle_child(
             activation.prepared.input,
             child_driver.Discover,
           )
+          |> result.map_error(child_driver.describe)
         }
       })
       driver.read(
