@@ -47,6 +47,8 @@ A model you write yourself (`model.new`) that sends results to a provider must s
 let assert Ok(store) = store.with_record_version(store, 12)
 ```
 
+The record version does not govern `history.codec`: store a version 4 history only where every node that reads it runs the new release. Stored records and histories need no migration.
+
 ## Migrating from 0.9 to 0.10
 
 Fabric 0.10.0 is a breaking release. Change the dependency to `fabric >= 0.10.0 and < 0.11.0` in `gleam.toml`, then work through the sections below. `fabric_postgres-v0.9.0` is the PostgreSQL adapter for 0.10 and `fabric_sandbox-v0.2.0` the sandbox for it, as [the last section](#the-integrations-move-with-fabric-010) describes.
