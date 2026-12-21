@@ -13,14 +13,14 @@ Add Fabric and Pog from Hex and the PostgreSQL adapter from its Git subdirectory
 
 ```toml
 [dependencies]
-fabric = ">= 0.11.0 and < 0.12.0"
+fabric = ">= 0.12.0 and < 0.13.0"
 pog = ">= 4.1.0 and < 4.2.0"
-fabric_postgres = { git = "https://github.com/gleam-dream/fabric.git", ref = "fabric_postgres-v0.10.0", path = "integrations/fabric_postgres" }
+fabric_postgres = { git = "https://github.com/gleam-dream/fabric.git", ref = "fabric_postgres-v0.11.0", path = "integrations/fabric_postgres" }
 ```
 
 Commit `gleam.toml` and `manifest.toml` to retain the resolved versions and Git commit.
 
-Release `fabric_postgres-v0.10.0` requires `fabric >= 0.11.0 and < 0.12.0` and json_blueprint 4. It changes no adapter API and no table, and Fabric 0.11 writes the same record versions as 0.10, so stored runs need no migration. `fabric_postgres-v0.9.0` remains the adapter for Fabric 0.10, `fabric_postgres-v0.8.0` the adapter for Fabric 0.9, and `fabric_postgres-v0.7.0` the adapter for Fabric 0.8. Move Fabric and the adapter together as the [Fabric migration guide](https://github.com/gleam-dream/fabric/blob/main/docs/MIGRATION.md#the-integrations-move-with-fabric-010) describes.
+Release `fabric_postgres-v0.11.0` requires `fabric >= 0.12.0 and < 0.13.0`. It changes no adapter API and no table. Fabric 0.12 writes record version 13, which can hold a tool result's media; the adapter stores each record as Fabric encoded it, so stored runs need no migration. `fabric_postgres-v0.10.0` remains the adapter for Fabric 0.11, `fabric_postgres-v0.9.0` the adapter for Fabric 0.10, `fabric_postgres-v0.8.0` the adapter for Fabric 0.9, and `fabric_postgres-v0.7.0` the adapter for Fabric 0.8. Move Fabric and the adapter together as the [Fabric migration guide](https://github.com/gleam-dream/fabric/blob/main/docs/MIGRATION.md#the-integrations-move-with-fabric-012) describes.
 
 The package targets Erlang, requires Gleam 1.18 or later, and is tested against
 PostgreSQL 16. Its pog 4.1 and pgo 0.20 ranges match Grind's shared-pool requirements.

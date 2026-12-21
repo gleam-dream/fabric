@@ -53,7 +53,7 @@ pub fn scripted_turns(
     let seen =
       list.filter_map(request.messages, fn(message) {
         case message {
-          ToolResultMessage(_, content) -> Ok(content)
+          ToolResultMessage(_, content, _) -> Ok(content)
           _ -> Error(Nil)
         }
       })
@@ -145,7 +145,7 @@ pub fn run_with(
   let assert Ok(snapshot) = fabric.snapshot(handle)
   list.map(snapshot.actions, fn(action) {
     case action.state {
-      run.Succeeded(content) -> text(content)
+      run.Succeeded(content, _) -> text(content)
       run.ToolFailed(content) -> "failed: " <> text(content)
       other -> "unexpected: " <> run.describe_action_state(other)
     }

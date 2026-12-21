@@ -57,7 +57,7 @@ fn historical() {
       [call],
       Some(model.ProviderData("fixture.v1", "opaque assistant data")),
     )),
-    model.ToolResultMessage("old-call", "old result"),
+    model.ToolResultMessage("old-call", "old result", []),
     assistant("{\"text\":\"first\"}"),
     model.UserMessage("revise"),
     assistant("{\"text\":\"second\"}"),

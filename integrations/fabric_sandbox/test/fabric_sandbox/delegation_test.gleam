@@ -38,7 +38,7 @@ fn lua(id: String, code: String) -> model.ToolCall {
 fn results(request: model.Request) -> List(String) {
   list.filter_map(request.messages, fn(message) {
     case message {
-      ToolResultMessage(_, content) -> Ok(support.text(content))
+      ToolResultMessage(_, content, _) -> Ok(support.text(content))
       _ -> Error(Nil)
     }
   })
@@ -341,7 +341,7 @@ pub fn a_run_comes_back_to_its_own_copy_not_its_origins_test() {
   let assert Ok(snapshot) = fabric.snapshot(handle)
   let assert [first, second] =
     list.map(snapshot.actions, fn(action) {
-      let assert run.Succeeded(content) = action.state
+      let assert run.Succeeded(content, _) = action.state
       support.text(content)
     })
   assert string.contains(first, "v1")
@@ -810,7 +810,7 @@ fn continue_from(
   let assert Ok(snapshot) = fabric.snapshot(handle)
   list.map(snapshot.actions, fn(action) {
     case action.state {
-      run.Succeeded(content) -> support.text(content)
+      run.Succeeded(content, _) -> support.text(content)
       run.ToolFailed(content) -> "failed: " <> support.text(content)
       other -> "unexpected: " <> run.describe_action_state(other)
     }
@@ -954,7 +954,7 @@ pub fn a_released_graph_child_leaves_nothing_test() {
   let assert Ok(child) = node.child(handle, 1, runtime)
   let assert Ok(snapshot) = fabric.snapshot(child)
   let assert [action] = snapshot.actions
-  let assert run.Succeeded(content) = action.state
+  let assert run.Succeeded(content, _) = action.state
   assert string.starts_with(support.text(content), "0\n")
   fabric_sandbox.release(sandbox, snapshot.run)
   assert fabric_sandbox.held(sandbox) == []
