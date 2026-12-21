@@ -22,6 +22,7 @@ import usage/reads
 import usage/reconcile
 import usage/recovery
 import usage/run_record
+import usage/screen
 import usage/summarize
 import usage/support
 import usage/waiting
@@ -194,7 +195,7 @@ pub fn a_rested_run_reads_its_calls_replies_and_totals_test() {
       turn: 1,
       tool: "echo",
       arguments_json: "{\"text\":\"hello\"}",
-      state: run.Succeeded("\"hello\""),
+      state: run.Succeeded("\"hello\"", []),
     ),
   ])
   let usage =
@@ -246,7 +247,7 @@ pub fn a_conversation_continues_from_the_view_and_recalls_the_page_test() {
   |> should.be_true
   list.any(continued.stored, fn(message) {
     case message {
-      model.ToolResultMessage(_, content) -> content == managed_view.page()
+      model.ToolResultMessage(_, content, _) -> content == managed_view.page()
       _ -> False
     }
   })
@@ -264,4 +265,24 @@ pub fn a_model_with_a_view_sees_its_edits_while_the_record_keeps_all_test() {
   |> should.be_true
   string.ends_with(note, "\nThe page repeats itself.") |> should.be_true
   string.ends_with(elided, "\nelided x1") |> should.be_true
+}
+
+pub fn a_click_returns_its_screenshot_beside_its_output_test() {
+  screen.click_and_look(screen.working_screen())
+  |> should.equal(screen.Seen(
+    results: [
+      #("{\"x\":412,\"y\":230,\"screenshot_error\":null}", ["image/png"]),
+    ],
+    answer: "I see the screen",
+  ))
+}
+
+pub fn a_failed_screenshot_is_reported_not_retried_test() {
+  screen.click_and_look(screen.blank_screen())
+  |> should.equal(screen.Seen(
+    results: [
+      #("{\"x\":412,\"y\":230,\"screenshot_error\":\"no frame\"}", []),
+    ],
+    answer: "I clicked blind",
+  ))
 }

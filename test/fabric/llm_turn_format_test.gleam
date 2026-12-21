@@ -341,7 +341,7 @@ pub fn imported_signed_google_history_replays_after_invocation_recovery_test() {
       google.calls,
       Some(model.ProviderData("llm_wire.turn.v1", google.data)),
     )),
-    model.ToolResultMessage("same-id", "14"),
+    model.ToolResultMessage("same-id", "14", []),
     model.AssistantMessage(model.AssistantTurn("earlier answer", [], None)),
   ]
   let original = input.new(imported, "follow up") |> should.be_ok

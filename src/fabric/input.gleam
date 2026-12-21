@@ -136,7 +136,7 @@ fn validate(
     [model.StatusLine(_), ..rest], pending -> validate(rest, pending)
     [], [] -> Ok(Nil)
     [], remaining -> Error(UnresolvedCalls(remaining))
-    [model.ToolResultMessage(id, _), ..rest], pending
+    [model.ToolResultMessage(id, ..), ..rest], pending
     | [model.ElidedResultMessage(id, _), ..rest], pending
     | [model.CondensedMessage(id, ..), ..rest], pending
     ->

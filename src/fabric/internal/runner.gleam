@@ -50,6 +50,7 @@ import fabric/internal/run_id
 import fabric/internal/runner_host
 import fabric/internal/store.{type Store}
 import fabric/internal/view as view_core
+import fabric/media
 import fabric/model.{type Model}
 import fabric/policy
 import fabric/run.{type ActionId}
@@ -357,7 +358,9 @@ fn recall_retained(
   retained: model.Retained,
 ) -> invocation.Outcome {
   let other = run_id.to_string(retained.run)
-  let text = fn(text) { invocation.Returned(json.to_string(json.string(text))) }
+  let text = fn(text) {
+    invocation.Returned(json.to_string(json.string(text)), [])
+  }
   let not_available =
     text(
       "not available: run "
@@ -480,20 +483,26 @@ fn settle_late(
   settled
 }
 
-/// A result over the agent's `max_result_bytes` is not kept: it becomes a
-/// host failure that names the limit, and the run stops.
+/// A result over the agent's `max_result_bytes`, its media's base64 bytes
+/// included, is not kept: it becomes a host failure that names the limit,
+/// and the run stops (ADR 0048).
 fn bounded_outcome(
   limit: Int,
   outcome: invocation.Outcome,
 ) -> invocation.Outcome {
   let content = case outcome {
-    invocation.Returned(content) | invocation.FailedVisibly(content) ->
-      Some(content)
+    invocation.Returned(content, media) ->
+      Some(
+        list.fold(media, string.byte_size(content), fn(total, item) {
+          total + string.byte_size(media.base64(item))
+        }),
+      )
+    invocation.FailedVisibly(content) -> Some(string.byte_size(content))
     _ -> None
   }
   case content {
-    Some(content) ->
-      case string.byte_size(content) {
+    Some(size) ->
+      case size {
         size if size > limit ->
           invocation.OutputUnencodable(
             "the tool's result is "
@@ -1501,7 +1510,7 @@ fn read_result(
     None -> Error(tool.Unavailable("the run moved on without the call"))
     Some(action) ->
       case action.state {
-        run.Succeeded(content) -> Ok(content)
+        run.Succeeded(content, ..) -> Ok(content)
         run.ToolFailed(content) -> Error(tool.ReadFailed(content))
         run.UnknownTool -> Error(tool.NotCallable(action.call.name))
         run.InvalidArguments(detail) -> Error(tool.InvalidArguments(detail))

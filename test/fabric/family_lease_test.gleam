@@ -129,7 +129,7 @@ fn child_completed(root: fabric.Run(Nil, String), tries: Int) -> Nil {
   let assert Ok(snapshot) = fabric.snapshot(root)
   case
     list.any(snapshot.actions, fn(action) {
-      action.state == run.Succeeded("\"found\"")
+      action.state == run.Succeeded("\"found\"", [])
     })
   {
     True -> Nil

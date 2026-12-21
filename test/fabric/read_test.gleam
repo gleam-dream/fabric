@@ -151,7 +151,7 @@ fn outcomes(
 }
 
 fn content(text: String) -> run.ActionState {
-  run.Succeeded("\"" <> text <> "\"")
+  run.Succeeded("\"" <> text <> "\"", [])
 }
 
 // --- recall --------------------------------------------------------------------

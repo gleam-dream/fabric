@@ -239,8 +239,8 @@ fn recalls(first: String, second: String) -> Bool {
     fabric.await(handle, within: duration.seconds(5))
   let assert Ok(snapshot) = fabric.snapshot(handle)
   let assert [asked, again] = snapshot.actions
-  let assert run.Succeeded(_) = asked.state
-  let assert run.Succeeded(_) = again.state
+  let assert run.Succeeded(_, []) = asked.state
+  let assert run.Succeeded(_, []) = again.state
   again.recalled_from == Some(asked.id)
 }
 

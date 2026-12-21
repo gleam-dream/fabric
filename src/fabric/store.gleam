@@ -119,7 +119,12 @@ pub type UnwritableVersion {
 /// with a view ended with (`agent.with_status_line`); an earlier writer
 /// sends the line unrecorded, so the next request does not repeat it and
 /// its cached prefix ends before it. Keep writing 11 until every node
-/// reads 12. Upgrade all readers before selecting a newer writer.
+/// reads 12. Version 13 records the media a tool returned beside its
+/// output (`tool.bind_with_media`); an earlier writer refuses to start an
+/// agent with such a tool (`fabric.MediaUnsupported`). Keep writing 12
+/// until every node reads 13, and 13 once a media tool has run: a run with
+/// media recovered under an older writer fails its next commit. Upgrade all readers before selecting a newer
+/// writer.
 /// Records are changed only by ordinary writes, never by this setting.
 pub fn with_record_version(
   store: Store,

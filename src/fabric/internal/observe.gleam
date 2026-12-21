@@ -397,7 +397,7 @@ fn child_changed(
 
 fn disposition(state: run.ActionState) -> Option(o.Disposition) {
   case state {
-    run.Succeeded(_) | run.ToolFailed(_) -> Some(o.ModelVisible)
+    run.Succeeded(..) | run.ToolFailed(_) -> Some(o.ModelVisible)
     run.Uncertain(_) -> Some(o.EffectUncertain)
     run.Faulted(_) -> Some(o.HostFailure)
     run.NotStarted -> Some(o.Withdrawn)
@@ -486,7 +486,7 @@ pub fn settlement_refused(
   error: fabric_tool.SettleError,
 ) -> Nil {
   let offered = case outcome {
-    invocation.Returned(_) | invocation.FailedVisibly(_) -> o.ModelVisible
+    invocation.Returned(..) | invocation.FailedVisibly(_) -> o.ModelVisible
     invocation.EffectUncertain(_) -> o.EffectUncertain
     invocation.OutputUnencodable(_) | invocation.ArgumentsRejected(_) ->
       o.HostFailure

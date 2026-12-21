@@ -124,7 +124,7 @@ fn suspended() -> #(State, run.PendingApproval) {
       state,
       controller.ToolReported(
         ActionId(1, "w"),
-        invocation.Returned("{\"summary\":\"sunny\"}"),
+        invocation.Returned("{\"summary\":\"sunny\"}", []),
       ),
     )
   let assert run.Suspended([pending], []) = controller.status(state)
@@ -197,8 +197,12 @@ pub fn a_rejection_is_visible_to_the_model_and_nothing_runs_test() {
   let assert Ok(#(state, [CallModel(2, request, _)])) =
     answer(env(desk()), state, pending.reference, run.Reject("too risky"))
   transfer_record(state).state |> should.equal(run.Rejected("too risky"))
-  let assert [_, _, ToolResultMessage("t", rejected), ToolResultMessage("w", _)] =
-    request.messages
+  let assert [
+    _,
+    _,
+    ToolResultMessage("t", rejected, []),
+    ToolResultMessage("w", _, []),
+  ] = request.messages
   rejected |> should.equal("{\"error\":\"rejected\",\"detail\":\"too risky\"}")
 }
 
@@ -324,7 +328,7 @@ pub fn repeated_and_late_answers_are_refused_test() {
     step(
       env,
       later,
-      controller.ToolReported(ActionId(1, "t"), invocation.Returned("{}")),
+      controller.ToolReported(ActionId(1, "t"), invocation.Returned("{}", [])),
     )
   answer(env, later, pending.reference, run.Reject("late"))
   |> should.equal(Error(controller.AlreadyAnswered))
@@ -388,14 +392,14 @@ pub fn recovery_marks_running_tools_uncertain_and_redispatches_queued_ones_test(
     step(
       env,
       state,
-      controller.ToolReported(ActionId(1, "a"), invocation.Returned("{}")),
+      controller.ToolReported(ActionId(1, "a"), invocation.Returned("{}", [])),
     )
   let #(state, _) = step(env, state, controller.ToolStarting(ActionId(1, "b")))
   let #(state, effects) = controller.recover(env, state)
   effects |> should.equal([Dispatch([#(ActionId(1, "c"), lookup("c"))])])
   let snapshot = controller.snapshot(state)
   snapshot.incarnation |> should.equal(2)
-  let assert [run.Succeeded(_), run.Uncertain(_), run.Queued] =
+  let assert [run.Succeeded(_, []), run.Uncertain(_), run.Queued] =
     list.map(snapshot.actions, fn(action) { action.state })
 }
 

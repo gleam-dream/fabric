@@ -914,7 +914,7 @@ fn poll_child(runner: Runner) -> Result(Runner, Error) {
     Ok(child.Fork(_)), True -> apply(runner, g.ChildStopped(ref, id, True))
     Ok(child.InvalidOutput(..)), True ->
       apply(runner, g.ChildStopped(ref, id, False))
-    Ok(child.Succeeded(_)), True | Ok(child.Failed(_)), True ->
+    Ok(child.Succeeded(..)), True | Ok(child.Failed(_)), True ->
       apply(runner, g.ChildStopped(ref, id, False))
     _, _ -> {
       let _ = process.send_after(runner.self, 100, live.PollChild)
@@ -2307,7 +2307,7 @@ fn settle_child(
     |> result.map_error(CallbackFailed),
   )
   case progress {
-    child.Succeeded(_)
+    child.Succeeded(..)
     | child.Failed(_)
     | child.InvalidOutput(..)
     | child.Cancelled(False) -> {

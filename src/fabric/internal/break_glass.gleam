@@ -260,8 +260,9 @@ fn message(erasure: Erasure, message: Message) -> #(Message, Int) {
         in_text + in_calls,
       )
     }
-    model.ToolResultMessage(call_id, text) ->
-      map(content(erasure, text), model.ToolResultMessage(call_id, _))
+    // Erasure works on text; a result's media are kept as they are.
+    model.ToolResultMessage(call_id, text, media) ->
+      map(content(erasure, text), model.ToolResultMessage(call_id, _, media))
     model.CondensedMessage(call_id, summary, results) ->
       map(content(erasure, summary), model.CondensedMessage(call_id, _, results))
     model.StatusLine(text) -> map(content(erasure, text), model.StatusLine)
@@ -294,7 +295,7 @@ fn action_state(
 ) -> #(run.ActionState, Int) {
   let erase = content(erasure, _)
   case state {
-    run.Succeeded(text) -> map(erase(text), run.Succeeded)
+    run.Succeeded(text, media) -> map(erase(text), run.Succeeded(_, media))
     run.ToolFailed(text) -> map(erase(text), run.ToolFailed)
     run.Denied(text) -> map(erase(text), run.Denied)
     run.Rejected(text) -> map(erase(text), run.Rejected)

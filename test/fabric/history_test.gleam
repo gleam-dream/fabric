@@ -26,9 +26,9 @@ pub fn stored_history_restores_exact_message_values_test() {
       ],
       Some(model.ProviderData("adapter.v9", "opaque\n\\ not JSON 雪")),
     )),
-    model.ToolResultMessage("b", "second result"),
-    model.ToolResultMessage("a", "first result"),
-    model.ToolResultMessage("c", "third result"),
+    model.ToolResultMessage("b", "second result", []),
+    model.ToolResultMessage("a", "first result", []),
+    model.ToolResultMessage("c", "third result", []),
     model.AssistantMessage(model.AssistantTurn("answer", [], None)),
     model.AssistantMessage(model.AssistantTurn(
       "",
@@ -42,7 +42,7 @@ pub fn stored_history_restores_exact_message_values_test() {
 
 pub fn empty_and_partial_history_restore_without_admission_test() {
   let partial = [
-    model.ToolResultMessage("unmatched", "retained suffix"),
+    model.ToolResultMessage("unmatched", "retained suffix", []),
     model.AssistantMessage(model.AssistantTurn(
       "pending",
       [model.tool_call("pending", "lookup", "{}")],
@@ -85,7 +85,7 @@ pub fn unreadable_history_refuses_restoration_test() {
       "null",
       "[]",
       "{}",
-      "{\"format\":\"fabric.history.v4\",\"messages\":[]}",
+      "{\"format\":\"fabric.history.v5\",\"messages\":[]}",
       "{\"format\":1,\"messages\":[]}",
       "{\"messages\":[]}",
       "{\"format\":\"fabric.history.v1\"}",
@@ -335,7 +335,7 @@ pub fn input_leaves_status_lines_out_test() {
       [model.tool_call("a", "lookup", "{}")],
       None,
     )),
-    model.ToolResultMessage("a", "r"),
+    model.ToolResultMessage("a", "r", []),
   ]
   let assert Ok(continued) = input.continuation(calling)
   list.any(input.messages(continued), fn(message) {

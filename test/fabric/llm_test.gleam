@@ -247,7 +247,7 @@ pub fn invalid_calls_through_llm_wire_get_per_call_feedback_test() {
     run.ActionRecord(state: run.InvalidArguments(_), ..),
     run.ActionRecord(state: run.UnknownTool, ..),
   ] = snapshot.actions
-  let assert [_, _, model.ToolResultMessage("call_a", invalid), ..] =
+  let assert [_, _, model.ToolResultMessage("call_a", invalid, []), ..] =
     snapshot.transcript
   invalid
   |> string.starts_with("{\"error\":\"invalid_arguments\"")

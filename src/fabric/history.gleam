@@ -7,35 +7,45 @@
 
 import fabric/internal/run_id
 import fabric/internal/tool_call
+import fabric/media
 import fabric/model
 import fabric/run
 import gleam/list
+import gleam/option.{type Option}
 import gleam/result
 import json/blueprint/codec
 
 /// The envelope's format: `fabric.history.v2` adds the stubs and
 /// condensations of a view (`model.ElidedResultMessage`,
-/// `model.CondensedMessage`), and `fabric.history.v3` status lines
-/// (`model.StatusLine`).
+/// `model.CondensedMessage`), `fabric.history.v3` status lines
+/// (`model.StatusLine`), and `fabric.history.v4` the media of a tool
+/// result (`model.ToolResultMessage` with media).
 type Format {
   V1
   V2
   V3
+  V4
 }
 
 /// Encodes any ordered message list, including empty lists and partial
 /// generated suffixes, in the lowest format that holds it: a
+/// `fabric.history.v4` envelope when a tool result holds media, a
 /// `fabric.history.v3` envelope when it holds a status line, a
 /// `fabric.history.v2` envelope when it holds the stubs or condensations
 /// of a view, and otherwise the `fabric.history.v1` envelope that Fabric
-/// wrote before views, which every earlier release reads. All three are
+/// wrote before views, which every earlier release reads. All four are
 /// read. Decoding restores every field
 /// without interpreting opaque strings or normalizing arguments. `None` and
 /// `Some("")` remain distinct; a stub or condensation names its run, the
 /// result's handle in that run's view (exchange and result, each at least
 /// 1) and its size in tokens (at least 0). A `fabric.history.v1` envelope
 /// that holds a stub or a condensation is refused, and a `fabric.history.v1`
-/// or `fabric.history.v2` envelope that holds a status line.
+/// or `fabric.history.v2` envelope that holds a status line, and an envelope
+/// before `fabric.history.v4` that holds a tool result with media. A tool
+/// result with media is the `tool_result_with_media` message, whose
+/// media each hold a `mime_type`, a `file_name` (null for an image) and
+/// base64 `data`; one without media
+/// stays a `tool_result`.
 ///
 /// Objects are closed and all fields are required; absent replay metadata is
 /// explicit `null`. Unknown fields, unsupported formats and malformed values
@@ -49,12 +59,18 @@ pub fn codec() -> codec.Codec(List(model.Message)) {
       #("fabric.history.v1", V1),
       #("fabric.history.v2", V2),
       #("fabric.history.v3", V3),
+      #("fabric.history.v4", V4),
     ]),
     get: fn(messages) {
-      case list.any(messages, is_status), list.any(messages, of_view) {
-        True, _ -> V3
-        False, True -> V2
-        False, False -> V1
+      case
+        list.any(messages, has_media),
+        list.any(messages, is_status),
+        list.any(messages, of_view)
+      {
+        True, _, _ -> V4
+        False, True, _ -> V3
+        False, False, True -> V2
+        False, False, False -> V1
       }
     },
   )
@@ -76,6 +92,13 @@ fn of_view(message: model.Message) -> Bool {
   }
 }
 
+fn has_media(message: model.Message) -> Bool {
+  case message {
+    model.ToolResultMessage(media: [_, ..], ..) -> True
+    _ -> False
+  }
+}
+
 fn is_status(message: model.Message) -> Bool {
   case message {
     model.StatusLine(_) -> True
@@ -85,14 +108,21 @@ fn is_status(message: model.Message) -> Bool {
 
 fn messages_codec(format: Format) -> codec.Codec(List(model.Message)) {
   let check = fn(messages) {
-    case format, list.any(messages, of_view), list.any(messages, is_status) {
-      V1, True, _ ->
+    case
+      format,
+      list.any(messages, of_view),
+      list.any(messages, is_status),
+      list.any(messages, has_media)
+    {
+      V1, True, _, _ ->
         Error(
           "a view's stubs and condensations require format fabric.history.v2",
         )
-      V1, _, True | V2, _, True ->
+      V1, _, True, _ | V2, _, True, _ ->
         Error("a status line requires format fabric.history.v3")
-      _, _, _ -> Ok(messages)
+      V1, _, _, True | V2, _, _, True | V3, _, _, True ->
+        Error("a tool result's media require format fabric.history.v4")
+      _, _, _, _ -> Ok(messages)
     }
   }
   codec.list(message_codec())
@@ -108,8 +138,13 @@ fn message_codec() -> codec.Codec(model.Message) {
       model.AssistantMessage,
     )
     use tool_result <- codec.variant("tool_result", result_codec(), fn(r) {
-      model.ToolResultMessage(r.0, r.1)
+      model.ToolResultMessage(r.0, r.1, [])
     })
+    use with_media <- codec.variant(
+      "tool_result_with_media",
+      media_result_codec(),
+      fn(r) { model.ToolResultMessage(r.0, r.1, r.2) },
+    )
     use elided <- codec.variant("elided_result", elided_codec(), fn(e) {
       model.ElidedResultMessage(e.0, e.1)
     })
@@ -125,7 +160,9 @@ fn message_codec() -> codec.Codec(model.Message) {
       case message {
         model.UserMessage(text) -> user(text)
         model.AssistantMessage(turn) -> assistant(turn)
-        model.ToolResultMessage(id, content) -> tool_result(#(id, content))
+        model.ToolResultMessage(id, content, []) -> tool_result(#(id, content))
+        model.ToolResultMessage(id, content, media) ->
+          with_media(#(id, content, media))
         model.ElidedResultMessage(id, retained) -> elided(#(id, retained))
         model.CondensedMessage(id, summary, results) ->
           condensed(#(id, summary, results))
@@ -236,4 +273,45 @@ fn result_codec() -> codec.Codec(#(String, String)) {
   use id <- codec.field("call_id", codec.string(), get: fn(r) { r.0 })
   use content <- codec.field("content", codec.string(), get: fn(r) { r.1 })
   codec.success(#(id, content))
+}
+
+fn media_result_codec() -> codec.Codec(#(String, String, List(media.Media))) {
+  use id <- codec.field("call_id", codec.string(), get: fn(r) { r.0 })
+  use content <- codec.field("content", codec.string(), get: fn(r) { r.1 })
+  use media <- codec.field("media", codec.list(media_codec()), get: fn(r) {
+    r.2
+  })
+  codec.success(#(id, content, media))
+}
+
+fn media_codec() -> codec.Codec(media.Media) {
+  let fields = {
+    use mime_type <- codec.field(
+      "mime_type",
+      codec.string(),
+      get: fn(m: #(String, Option(String), String)) { m.0 },
+    )
+    use file_name <- codec.field(
+      "file_name",
+      codec.nullable(codec.string()),
+      get: fn(m: #(String, Option(String), String)) { m.1 },
+    )
+    use data <- codec.field(
+      "data",
+      codec.string(),
+      get: fn(m: #(String, Option(String), String)) { m.2 },
+    )
+    codec.success(#(mime_type, file_name, data))
+  }
+  codec.try_map(
+    fields,
+    decode: fn(m) {
+      media.restore(m.0, m.1, m.2)
+      |> result.replace_error("malformed media")
+    },
+    encode: fn(item) {
+      Ok(#(media.mime_type(item), media.file_name(item), media.base64(item)))
+    },
+    placeholder: media.png(<<>>),
+  )
 }

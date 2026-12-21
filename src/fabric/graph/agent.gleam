@@ -316,6 +316,16 @@ fn start(
 ) -> Result(Nil, String) {
   let definition = runtime.definition
   use agent <- result.try(checked_agent.try_built(definition.agent))
+  use Nil <- result.try(
+    case
+      checked_agent.returns_media(checked_agent.admitted(agent))
+      && !store_core.supports_media(runtime.store)
+    {
+      True ->
+        Error("an agent whose tools return media needs agent record version 13")
+      False -> Ok(Nil)
+    },
+  )
   let setup =
     runner.agent_setup(
       runtime.store,

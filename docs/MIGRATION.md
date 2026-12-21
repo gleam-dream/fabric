@@ -2,11 +2,69 @@
 
 This guide has one part for each breaking release, newest first. An application that skips a release works through the older part first, then the newer one.
 
+- [From 0.11 to the next breaking release](#migrating-from-011-to-the-next-breaking-release)
 - [From 0.9 to 0.10](#migrating-from-09-to-010)
 - [From 0.8 to 0.9](#migrating-from-08-to-09)
 - [From 0.7 to 0.8](#migrating-from-07-to-08)
 - [From 0.6 to 0.7](#migrating-from-06-to-07)
 - [From 0.5 to 0.6](#migrating-from-05-to-06)
+
+## Migrating from 0.11 to the next breaking release
+
+This part describes changes on `main` that are not released yet.
+
+| Change                                                                                                          | Who must act                                                                                                                    |
+| --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| [A tool result carries media](#a-tool-result-carries-media)                                                     | Code that constructs or matches `model.ToolResultMessage` or `run.Succeeded`, and code that matches `fabric.Error` exhaustively |
+| [Records move to version 13 and histories to version 4](#records-move-to-version-13-and-histories-to-version-4) | Applications that deploy node by node or keep `history.codec` output that older nodes read                                      |
+| [Fabric moves to llm_wire 0.7](#fabric-moves-to-llm_wire-07)                                                    | Applications that name llm_wire in their own `gleam.toml`, and code that matches llm_wire's `message.Message` exhaustively      |
+
+New and not breaking: `tool.bind_with_media`, whose handler returns its typed output with a list of `fabric/media` values, such as `media.png(bytes)` or `media.pdf(name, bytes)`, which the model receives inside the tool's result ([ADR 0048](https://github.com/gleam-dream/fabric/blob/main/docs/adr/0048-let-a-tool-return-media.md)).
+
+### A tool result carries media
+
+**What changed.** `model.ToolResultMessage` gains a third field, `media: List(Media)`, and `run.Succeeded` a second one. A tool bound with `tool.bind`, `tool.read` or `tool.bind_settling` never has media. `fabric.Error` gains `MediaUnsupported`.
+
+**Who is affected.** Code that constructs either variant, code that matches it with every field, and code that matches `fabric.Error` without a catch-all.
+
+**What to do.** Add `[]` where a value is constructed, and `_` or `..` where it is matched:
+
+```gleam
+model.ToolResultMessage(call_id, content, [])
+run.Succeeded(content, [])
+```
+
+A model you write yourself (`model.new`) that sends results to a provider must send a result's media or fail the turn, for example with `model.InvalidRequest`. It must not match them away with `_`; only a test double may ignore them. `fabric/llm` already sends them.
+
+### Records move to version 13 and histories to version 4
+
+**What changed.** Fabric writes run records as version 13 by default, and reads versions 1 through 13. Version 13 records a tool result's media. With an earlier writer, a start of an agent that has a tool bound with `tool.bind_with_media` is refused with `fabric.MediaUnsupported`, and so is a start whose input holds media, before anything is stored. Once a media tool has run, keep writing 13: a run with media recovered under an older writer fails its next commit. `history.codec` writes `fabric.history.v4` for a history whose tool results hold media, and the lowest format that holds any other history; it refuses an older envelope that holds media.
+
+**Who is affected.** Applications that deploy node by node or may roll back: a 0.11 node cannot read a version 13 record, or a version 4 history.
+
+**What to do.** Keep writing version 12 until every node that reads the store runs the new release, then move to 13 before deploying a tool that returns media:
+
+```gleam
+let assert Ok(store) = store.with_record_version(store, 12)
+```
+
+The record version does not govern `history.codec`: store a version 4 history only where every node that reads it runs the new release. Stored records and histories need no migration.
+
+### Fabric moves to llm_wire 0.7
+
+**What changed.** Fabric requires `llm_wire >= 0.7.0 and < 0.8.0`. llm_wire 0.7.0 lets a tool result carry content parts: `message.Message` gains `ToolResultParts(call_id, parts)`, which Fabric sends for a tool result with media. A result of text alone is still `ToolResult`, sent as before. See llm_wire's [ADR 0033](https://github.com/gleam-dream/llm_wire/blob/main/docs/adr/0033-carry-content-parts-in-a-tool-result.md).
+
+**Who is affected.** Applications that name llm_wire in their own `gleam.toml`, and code that matches `message.Message` without a catch-all, such as a custom llm_wire adapter.
+
+**What to do.** Raise the requirement and update, then handle `ToolResultParts` where you match `message.Message`:
+
+```toml
+# Before
+llm_wire = ">= 0.6.0 and < 0.7.0"
+
+# After
+llm_wire = ">= 0.7.0 and < 0.8.0"
+```
 
 ## Migrating from 0.9 to 0.10
 

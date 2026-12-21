@@ -138,9 +138,9 @@ pub fn restart_keeps_results_and_takes_over_running_and_queued_tools_test() {
   )
   states(run)
   |> should.equal([
-    run.Succeeded("\"c\""),
+    run.Succeeded("\"c\"", []),
     run.Uncertain(lost),
-    run.Succeeded("\"b\""),
+    run.Succeeded("\"b\"", []),
   ])
   incarnation(run) |> should.equal(2)
 
@@ -748,7 +748,7 @@ pub fn opening_a_live_run_through_another_store_leaves_it_running_test() {
   probe.release(running)
   fabric.await(run_a, within: duration.milliseconds(5000))
   |> should.equal(Ok(run.Finished(run.Completed("final: a"))))
-  states(run_b) |> should.equal([run.Succeeded("\"a\"")])
+  states(run_b) |> should.equal([run.Succeeded("\"a\"", [])])
   probe.count(probe, "start:a") |> should.equal(1)
   restart.remove_dir(dir)
 }

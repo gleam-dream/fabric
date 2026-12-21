@@ -164,7 +164,7 @@ fn observe_snapshot(snapshot: run.Snapshot(String), probe: Probe) -> Observed {
   let statuses =
     list.map(snapshot.actions, fn(action) {
       #(action.call.id, case action.state {
-        run.Succeeded(_) | run.Reconciled(_) -> "success"
+        run.Succeeded(..) | run.Reconciled(_) -> "success"
         _ -> "error"
       })
     })
@@ -178,7 +178,7 @@ fn observe_snapshot(snapshot: run.Snapshot(String), probe: Probe) -> Observed {
         model.AssistantMessage(model.AssistantTurn(_, calls, _)) -> [
           Calls(list.map(calls, fn(call) { #(call.name, call.id) })),
         ]
-        model.ToolResultMessage(id, content) -> {
+        model.ToolResultMessage(id, content, _) -> {
           let assert Ok(status) = list.key_find(statuses, id)
           [
             ToolResult(id, status, case status {

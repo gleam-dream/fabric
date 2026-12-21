@@ -75,6 +75,7 @@ import fabric/internal/invocation
 import fabric/internal/registry.{type Registry}
 import fabric/internal/run_id
 import fabric/internal/view as view_core
+import fabric/media.{type Media}
 import fabric/model.{
   type Message, type ModelError, type Reply, type Request, type ToolCall,
 }
@@ -867,7 +868,8 @@ type SettledState {
 
 fn settled_state(outcome: invocation.Outcome) -> SettledState {
   case outcome {
-    invocation.Returned(content) -> Definite(run.Succeeded(content))
+    invocation.Returned(content, media) ->
+      Definite(run.Succeeded(content, media))
     invocation.FailedVisibly(content) -> Definite(run.ToolFailed(content))
     invocation.EffectUncertain(evidence) -> Indefinite(run.Uncertain(evidence))
     invocation.OutputUnencodable(detail)
@@ -1047,7 +1049,10 @@ fn child_ended(
     )
     ChildFinished(outcome, False) ->
       case settle(action.call.name, outcome) {
-        Ok(invocation.Returned(content)) -> #(run.Succeeded(content), None)
+        Ok(invocation.Returned(content, media)) -> #(
+          run.Succeeded(content, media),
+          None,
+        )
         Ok(invocation.FailedVisibly(content)) -> #(
           run.ToolFailed(content),
           None,
@@ -1906,7 +1911,7 @@ fn unstarted(actions: List(ActionRecord)) -> List(ActionRecord) {
       run.Queued, _
       | run.AwaitingApproval(..), _
       | run.Running, _
-      | run.Succeeded(_), Some(_)
+      | run.Succeeded(..), Some(_)
       ->
         ActionRecord(
           ..action,
@@ -2020,7 +2025,7 @@ fn admitted(
         // keeps reads that record, so it runs as a task (ADR 0034).
         False if env.view != None ->
           case view.is_view_tool(call.name), recalls_elsewhere(state, call) {
-            True, False -> record(run.Succeeded(view_edit_output))
+            True, False -> record(run.Succeeded(view_edit_output, []))
             _, _ -> read_admitted(env, record(run.Queued), others)
           }
         False -> read_admitted(env, record(run.Queued), others)
@@ -2066,15 +2071,16 @@ fn read_admitted(
       case
         list.find_map(others, fn(other) {
           case other.state, identical(env, other, queued, read) {
-            run.Succeeded(content), True -> Ok(#(origin(other), content))
+            run.Succeeded(content, media), True ->
+              Ok(#(origin(other), #(content, media)))
             _, _ -> Error(Nil)
           }
         })
       {
-        Ok(#(from, content)) ->
+        Ok(#(from, #(content, media))) ->
           ActionRecord(
             ..queued,
-            state: run.Succeeded(content),
+            state: run.Succeeded(content, media),
             recalled_from: Some(from),
           )
         Error(Nil) -> queued
@@ -2150,7 +2156,7 @@ fn follow(env: Env(context), batch: List(ActionRecord)) -> List(ActionRecord) {
         case
           list.find(batch, fn(other) {
             case other.state {
-              run.Succeeded(_) | run.ToolFailed(_) ->
+              run.Succeeded(..) | run.ToolFailed(_) ->
                 identical(env, other, action, read)
               _ -> False
             }
@@ -2194,7 +2200,7 @@ fn accept_report(
     case action_state {
       run.Running ->
         Ok(case outcome {
-          invocation.Returned(content) -> run.Succeeded(content)
+          invocation.Returned(content, media) -> run.Succeeded(content, media)
           invocation.FailedVisibly(content) -> run.ToolFailed(content)
           invocation.EffectUncertain(evidence) -> run.Uncertain(evidence)
           invocation.ArgumentsRejected(detail)
@@ -2313,7 +2319,7 @@ fn host_fault(
     invocation.OutputUnencodable(detail) ->
       Some(run.OutputEncodingFailed(id, detail))
     invocation.ArgumentsRejected(detail) -> Some(run.ToolChanged(id, detail))
-    invocation.Returned(_)
+    invocation.Returned(..)
     | invocation.FailedVisibly(_)
     | invocation.EffectUncertain(_) -> None
   }
@@ -2377,7 +2383,11 @@ fn settle(env: Env(context), state: State) -> #(State, List(Effect)) {
         False, Ok(contents) -> {
           let results =
             list.map2(called, contents, fn(action, content) {
-              model.ToolResultMessage(action.call.id, content)
+              model.ToolResultMessage(
+                action.call.id,
+                content,
+                model_media(action.state),
+              )
             })
           State(
             ..state,
@@ -2751,10 +2761,19 @@ fn tokens_used(usage: TokenUsage) -> Int {
   usage.input_tokens + usage.output_tokens
 }
 
+/// The media the model sees beside a settled action's content: those its
+/// tool returned (ADR 0048). Every other state has none.
+pub fn model_media(action_state: ActionState) -> List(Media) {
+  case action_state {
+    run.Succeeded(media:, ..) -> media
+    _ -> []
+  }
+}
+
 /// The content the model sees for a settled action.
 pub fn model_content(action_state: ActionState) -> Result(String, Nil) {
   case action_state {
-    run.Succeeded(content) | run.Reconciled(content) -> Ok(as_text(content))
+    run.Succeeded(content, ..) | run.Reconciled(content) -> Ok(as_text(content))
     run.ToolFailed(content) -> Ok(content)
     run.Denied(reason) -> Ok(invocation.error_detail_content("denied", reason))
     run.Rejected(reason) ->

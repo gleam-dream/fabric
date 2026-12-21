@@ -128,7 +128,7 @@ fn calls(step: Step, text: String, calls: List(model.ToolCall)) {
 fn results(messages: List(Message)) -> List(String) {
   list.filter_map(messages, fn(message) {
     case message {
-      ToolResultMessage(_, content) -> Ok(content)
+      ToolResultMessage(_, content, _) -> Ok(content)
       _ -> Error(Nil)
     }
   })
@@ -324,7 +324,7 @@ fn reader(step: Step, reader: Reader) {
     })
   let page_ids = list.map(page_calls, fn(call) { call.id })
   case list.last(messages) {
-    Ok(ToolResultMessage(id, content)) ->
+    Ok(ToolResultMessage(id, content, [])) ->
       case list.contains(page_ids, id) {
         True -> {
           let found = reader.findings(plain(content))
@@ -537,7 +537,7 @@ fn refunds_by_hand(step: Step) -> Result(Reply, model.ModelError) {
         })
       // The file just read, if the last message is its content.
       let just_read = case list.last(messages) {
-        Ok(ToolResultMessage(id, content)) ->
+        Ok(ToolResultMessage(id, content, [])) ->
           list.key_find(reads, id)
           |> result.map(fn(path) { #(path, content) })
         _ -> Error(Nil)
@@ -717,7 +717,7 @@ fn assistant_calls(messages: List(Message)) -> List(model.ToolCall) {
 fn result_of(messages: List(Message), id: String) -> Result(String, Nil) {
   list.find_map(messages, fn(message) {
     case message {
-      ToolResultMessage(result_id, content) if result_id == id -> Ok(content)
+      ToolResultMessage(result_id, content, []) if result_id == id -> Ok(content)
       _ -> Error(Nil)
     }
   })

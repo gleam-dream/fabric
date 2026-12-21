@@ -175,7 +175,7 @@ fn validate_stop(scope: Scope) -> Result(Nil, Rejection) {
             | Pending
             | Admitted(Active)
             | Admitted(Uncertain(_))
-            | Admitted(Succeeded(_)) -> False
+            | Admitted(Succeeded(..)) -> False
           }
         })
       {
@@ -214,7 +214,7 @@ fn validate_stop(scope: Scope) -> Result(Nil, Rejection) {
             | Withdrawn
             | Admitted(Active)
             | Admitted(Uncertain(_))
-            | Admitted(Succeeded(_)) ->
+            | Admitted(Succeeded(..)) ->
               Error(InvalidSnapshot(
                 "failure cause does not name a failed member",
               ))
@@ -305,7 +305,7 @@ pub fn observe(
       let updated = replace(scope, reference, Admitted(progress))
       case progress {
         Failed(_) | Cancelled -> Ok(close(updated, MemberFailed(reference)))
-        Active | Uncertain(_) | Succeeded(_) -> Ok(updated)
+        Active | Uncertain(_) | Succeeded(..) -> Ok(updated)
       }
     }
   }
@@ -373,7 +373,7 @@ fn uncertain(scope: Scope) -> List(Reference) {
       | Withdrawn
       | Rejected(_)
       | Admitted(Active)
-      | Admitted(Succeeded(_))
+      | Admitted(Succeeded(..))
       | Admitted(Failed(_))
       | Admitted(Cancelled) -> False
     }
@@ -459,7 +459,7 @@ fn select(scope: Scope, predicate: fn(Status) -> Bool) -> List(Reference) {
 fn terminal(progress: Progress) -> Bool {
   case progress {
     Active | Uncertain(_) -> False
-    Succeeded(_) | Failed(_) | Cancelled -> True
+    Succeeded(..) | Failed(_) | Cancelled -> True
   }
 }
 

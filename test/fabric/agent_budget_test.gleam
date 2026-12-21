@@ -149,7 +149,7 @@ pub fn tool_bodies_are_reserved_before_start_and_unstarted_calls_are_withdrawn_t
   fabric.await(handle, within: duration.milliseconds(5000))
   |> should.equal(Ok(exhausted(3)))
   let assert Ok(snapshot) = fabric.snapshot(handle)
-  let assert [run.Succeeded(_), run.Succeeded(_), run.NotStarted] =
+  let assert [run.Succeeded(_, []), run.Succeeded(_, []), run.NotStarted] =
     list.map(snapshot.actions, fn(action) { action.state })
   probe.entries(calls)
   |> should.equal(["start:one", "end:one", "start:two", "end:two"])

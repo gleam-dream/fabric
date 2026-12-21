@@ -38,7 +38,7 @@ fn seen(give: tool.Tool(Nil)) -> #(String, run.ActionState) {
       let results =
         list.filter_map(request.messages, fn(message) {
           case message {
-            model.ToolResultMessage(_, content) -> Ok(content)
+            model.ToolResultMessage(_, content, _) -> Ok(content)
             _ -> Error(Nil)
           }
         })
@@ -88,7 +88,7 @@ pub fn a_string_output_reaches_the_model_as_text_test() {
   let text = "line one\n\"quoted\" line two"
   let #(content, state) = seen(returning(codec.string(), text))
   assert content == text
-  assert state == run.Succeeded("\"line one\\n\\\"quoted\\\" line two\"")
+  assert state == run.Succeeded("\"line one\\n\\\"quoted\\\" line two\"", [])
 }
 
 pub fn a_string_that_spells_json_still_reaches_the_model_as_text_test() {
@@ -101,13 +101,13 @@ pub fn other_outputs_reach_the_model_as_json_test() {
   assert number == "42"
   let #(object, state) = seen(returning(text_field(), "x"))
   assert object == "{\"text\":\"x\"}"
-  assert state == run.Succeeded("{\"text\":\"x\"}")
+  assert state == run.Succeeded("{\"text\":\"x\"}", [])
 }
 
 pub fn an_empty_string_output_reaches_the_model_as_a_placeholder_test() {
   let #(content, state) = seen(returning(codec.string(), ""))
   assert content == "(empty)"
-  assert state == run.Succeeded("\"\"")
+  assert state == run.Succeeded("\"\"", [])
 }
 
 /// A model that calls `give` once and answers with the first result it
@@ -117,7 +117,7 @@ fn echoing() -> model.Model {
     let results =
       list.filter_map(request.messages, fn(message) {
         case message {
-          model.ToolResultMessage(_, content) -> Ok(content)
+          model.ToolResultMessage(_, content, _) -> Ok(content)
           _ -> Error(Nil)
         }
       })
@@ -229,8 +229,8 @@ pub fn a_record_written_before_keeps_its_transcript_test() {
   }
   let assert Ok(snapshot) = fabric.snapshot(handle)
   assert result(snapshot.transcript)
-    == Ok(model.ToolResultMessage("c1", "\"plain\""))
+    == Ok(model.ToolResultMessage("c1", "\"plain\"", []))
   let assert Ok(generated) = fabric.generated_messages(handle)
-  assert result(generated) == Ok(model.ToolResultMessage("c1", "\"plain\""))
+  assert result(generated) == Ok(model.ToolResultMessage("c1", "\"plain\"", []))
   restart.remove_dir(dir)
 }

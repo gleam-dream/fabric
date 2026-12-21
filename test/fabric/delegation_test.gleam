@@ -306,7 +306,8 @@ pub fn a_sub_agent_starts_only_after_approval_even_across_a_restart_test() {
   )
 
   let action = only_action(run)
-  action.state |> should.equal(run.Succeeded("{\"summary\":\"found gleam\"}"))
+  action.state
+  |> should.equal(run.Succeeded("{\"summary\":\"found gleam\"}", []))
   let assert Some(child_id) = action.child
   let assert Ok(child) = fabric.child(run, child_id)
   let assert Ok(snapshot) = fabric.snapshot(child)
@@ -828,8 +829,8 @@ pub fn delegations_beyond_the_child_limit_are_refused_test() {
   let assert Ok(snapshot) = fabric.snapshot(run)
   list.map(snapshot.actions, fn(action) { action.state })
   |> should.equal([
-    run.Succeeded("{\"summary\":\"found one\"}"),
-    run.Succeeded("{\"summary\":\"found two\"}"),
+    run.Succeeded("{\"summary\":\"found one\"}", []),
+    run.Succeeded("{\"summary\":\"found two\"}", []),
     run.LimitReached(run.ChildLimit(2)),
   ])
   probe.count(probe, "child:model") |> should.equal(2)
@@ -891,7 +892,7 @@ pub fn nested_delegation_is_bounded_by_the_root_depth_test() {
     fabric.await(deep, within: duration.milliseconds(5000))
   let assert Ok(snapshot) = fabric.snapshot(child_of(deep))
   list.map(snapshot.actions, fn(action) { action.state })
-  |> should.equal([run.Succeeded("{\"summary\":\"found deeper\"}")])
+  |> should.equal([run.Succeeded("{\"summary\":\"found deeper\"}", [])])
 }
 
 // --- configuration --------------------------------------------------------------

@@ -7,6 +7,7 @@
 //// `Tool(context, tool.Call, tool.SettleError)`.
 
 import fabric/internal/invocation.{type Outcome}
+import fabric/media.{type Media}
 import fabric/model.{type ToolCall}
 import fabric/run.{type DefinitionId, type Timeout}
 import gleam/int
@@ -89,6 +90,9 @@ pub opaque type Tool(context, call, refusal) {
     /// Names the code this tool runs keeps for itself beside the reads it
     /// may call (`fabric/tool.reserving_read_names`).
     reserved: List(String),
+    /// Whether its handler returns media beside its output
+    /// (`fabric/tool.bind_with_media`).
+    media: Bool,
   )
 }
 
@@ -139,6 +143,7 @@ pub fn handler(
     from_code: True,
     describe: None,
     reserved: [],
+    media: False,
   )
 }
 
@@ -168,6 +173,7 @@ pub fn delegation(
     from_code: True,
     describe: None,
     reserved: [],
+    media: False,
     invoke: fn(_, _, _, _) {
       invocation.ArgumentsRejected(
         "a delegation starts a run; it is not invoked",
@@ -231,8 +237,17 @@ fn delegated(
 
 /// `value` encoded with `output`, as a returned result.
 pub fn encode(output: Codec(output), value: output) -> Outcome {
+  encode_with_media(output, value, [])
+}
+
+/// `value` encoded with `output`, returned with `media` beside it.
+pub fn encode_with_media(
+  output: Codec(output),
+  value: output,
+  media: List(Media),
+) -> Outcome {
   case codec.encode_json(output, value) {
-    Ok(content) -> invocation.Returned(content)
+    Ok(content) -> invocation.Returned(content, media)
     Error(error) ->
       invocation.OutputUnencodable(codec.describe_encode_error(error))
   }
@@ -445,4 +460,16 @@ pub fn invoke(
   late: Late(refusal),
 ) -> Outcome {
   tool.invoke(context, call, arguments, late)
+}
+
+/// `tool`, marked as returning media beside its output.
+pub fn returning_media(
+  tool: Tool(context, call, refusal),
+) -> Tool(context, call, refusal) {
+  Tool(..tool, media: True)
+}
+
+/// Whether `tool`'s handler returns media beside its output.
+pub fn returns_media(tool: Tool(context, call, refusal)) -> Bool {
+  tool.media
 }

@@ -67,7 +67,8 @@ pub fn keyed_history_compares_the_complete_original_input_test() {
 
 pub fn malformed_history_is_refused_at_construction_test() {
   let call = model.tool_call("c", "lookup", "{}")
-  input.new([model.ToolResultMessage("c", "orphan")], "next") |> should.be_error
+  input.new([model.ToolResultMessage("c", "orphan", [])], "next")
+  |> should.be_error
   input.new(
     [model.AssistantMessage(model.AssistantTurn("answer", [], None))],
     "next",
@@ -85,7 +86,7 @@ pub fn malformed_history_is_refused_at_construction_test() {
     [
       model.UserMessage("first"),
       model.AssistantMessage(model.AssistantTurn("", [call, call], None)),
-      model.ToolResultMessage("c", "result"),
+      model.ToolResultMessage("c", "result", []),
     ],
     "next",
   )
@@ -94,7 +95,7 @@ pub fn malformed_history_is_refused_at_construction_test() {
     [
       model.UserMessage("first"),
       model.AssistantMessage(model.AssistantTurn("", [call], None)),
-      model.ToolResultMessage("other", "result"),
+      model.ToolResultMessage("other", "result", []),
     ],
     "next",
   )
@@ -120,12 +121,12 @@ pub fn closed_batches_preserve_roles_order_and_opaque_metadata_test() {
       [call, other],
       Some(model.ProviderData("unknown.v9", "opaque data")),
     )),
-    model.ToolResultMessage("b", "second first"),
-    model.ToolResultMessage("a", "first second"),
+    model.ToolResultMessage("b", "second first", []),
+    model.ToolResultMessage("a", "first second", []),
     model.AssistantMessage(model.AssistantTurn("answer", [], None)),
     model.UserMessage("another"),
     model.AssistantMessage(model.AssistantTurn("", [call], None)),
-    model.ToolResultMessage("a", "reused in different turn"),
+    model.ToolResultMessage("a", "reused in different turn", []),
   ]
   input.new(exchange, "current")
   |> should.be_ok
@@ -141,8 +142,8 @@ pub fn closed_batches_preserve_roles_order_and_opaque_metadata_test() {
     [
       model.UserMessage("first"),
       assistant,
-      model.ToolResultMessage("a", "result"),
-      model.ToolResultMessage("a", "duplicate"),
+      model.ToolResultMessage("a", "result", []),
+      model.ToolResultMessage("a", "duplicate", []),
     ],
     "current",
   )
@@ -157,7 +158,7 @@ pub fn closed_batches_preserve_roles_order_and_opaque_metadata_test() {
     [
       model.UserMessage("first"),
       model.AssistantMessage(model.AssistantTurn("", [empty], None)),
-      model.ToolResultMessage("", "result"),
+      model.ToolResultMessage("", "result", []),
     ],
     "current",
   )
@@ -236,7 +237,7 @@ pub fn boundary_and_original_history_are_validated_on_record_reads_and_writes_te
   })
   let malformed =
     controller.State(..state, transcript: [
-      model.ToolResultMessage("orphan", "result"),
+      model.ToolResultMessage("orphan", "result", []),
       model.AssistantMessage(model.AssistantTurn("old", [], None)),
       model.UserMessage("next"),
     ])
@@ -246,7 +247,7 @@ pub fn boundary_and_original_history_are_validated_on_record_reads_and_writes_te
     |> string.replace("\"initial_message_count\":3", "\"other_field\":3")
   record.decode(missing) |> should.be_error
   let old_tag =
-    record.encode(state) |> string.replace("\"version\":12", "\"version\":7")
+    record.encode(state) |> string.replace("\"version\":13", "\"version\":7")
   record.decode(old_tag) |> should.be_error
   fabric.start_with_input(
     runs,

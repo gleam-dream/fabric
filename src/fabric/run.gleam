@@ -4,6 +4,7 @@
 import fabric/budget
 import fabric/internal/ids
 import fabric/internal/run_id
+import fabric/media.{type Media}
 import fabric/model.{type Message, type ModelError, type ToolCall}
 import fabric/reviewer.{type Reviewer}
 import gleam/int
@@ -428,7 +429,9 @@ pub type ActionState {
     revision: Int,
     expires: Option(Timestamp),
   )
-  Succeeded(content: String)
+  /// The tool's encoded output, and the media it returned beside it
+  /// (`tool.bind_with_media`).
+  Succeeded(content: String, media: List(Media))
   /// A typed failure; `content` is what the model sees.
   ToolFailed(content: String)
   Denied(reason: String)
@@ -485,7 +488,7 @@ pub fn action_state_kind(state: ActionState) -> ActionStateKind {
     Queued | Running | Delegated -> Active
     AwaitingApproval(..) -> NeedsApproval
     Uncertain(_) -> NeedsReconciliation
-    Succeeded(_)
+    Succeeded(..)
     | ToolFailed(_)
     | Denied(_)
     | Rejected(_)
@@ -520,7 +523,7 @@ pub fn describe_action_state(state: ActionState) -> String {
           ", expires at " <> timestamp.to_rfc3339(at, calendar.utc_offset)
         option.None -> ""
       }
-    Succeeded(_) -> "succeeded"
+    Succeeded(..) -> "succeeded"
     ToolFailed(_) -> "the tool failed; the model sees its failure"
     Denied(reason) -> "denied by the policy: " <> reason
     Rejected(reason) -> "rejected by a reviewer: " <> reason

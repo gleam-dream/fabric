@@ -9,6 +9,7 @@
 import fabric/internal/model_port
 import fabric/internal/run_id.{type RunId}
 import fabric/internal/tool_call
+import fabric/media.{type Media}
 import gleam/int
 import gleam/option.{type Option, None, Some}
 import gleam/time/duration.{type Duration}
@@ -74,7 +75,10 @@ pub type Message {
   UserMessage(text: String)
   /// `turn.calls` is empty for a plain answer.
   AssistantMessage(turn: AssistantTurn)
-  ToolResultMessage(call_id: String, content: String)
+  /// The result of the call `call_id`: `content` is the text the model
+  /// sees, and `media` the media a tool returned beside it
+  /// (`tool.bind_with_media`), which the model sees as media.
+  ToolResultMessage(call_id: String, content: String, media: List(Media))
   /// The result of the call `call_id`, elided by an earlier run's view: it
   /// answers the call as a result does, and `retained` names the record
   /// that keeps its content. A model with a view sees a stub it can recall

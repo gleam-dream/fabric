@@ -25,7 +25,7 @@ pub fn call(id: String, name: String, arguments: String) -> ToolCall {
 pub fn results(messages: List(Message)) -> List(String) {
   list.filter_map(messages, fn(message) {
     case message {
-      ToolResultMessage(_, content) -> Ok(content)
+      ToolResultMessage(_, content, []) -> Ok(content)
       _ -> Error(Nil)
     }
   })

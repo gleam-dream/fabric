@@ -166,7 +166,7 @@ fn recall_the_page() -> model.Model {
           ),
           None,
         ))
-      _, Ok(ToolResultMessage(_, labelled)) -> {
+      _, Ok(ToolResultMessage(_, labelled, [])) -> {
         // The recalled content follows the result's handle line.
         let assert Ok(#(_, page)) = string.split_once(labelled, "\n")
         Ok(model.FinalAnswer(page, None))

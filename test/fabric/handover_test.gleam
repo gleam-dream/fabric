@@ -218,7 +218,7 @@ pub fn a_handed_over_call_ends_the_run_with_no_further_turn_test() {
   snapshot.status |> should.equal(handed_over("handed-over"))
   states(snapshot)
   |> should.equal([
-    #(ActionId(1, "c1"), run.Succeeded("\"late fee 80.00 charged to ana\"")),
+    #(ActionId(1, "c1"), run.Succeeded("\"late fee 80.00 charged to ana\"", [])),
     #(ActionId(2, "c2"), run.Handover(reason)),
   ])
   let assert Ok(last) = list.last(snapshot.actions)
@@ -708,7 +708,7 @@ pub fn a_run_parked_by_the_published_format_reads_and_cancels_test() {
   let assert Ok(snapshot) = fabric.snapshot(handle)
   states(snapshot)
   |> should.equal([
-    #(ActionId(1, "c1"), run.Succeeded("\"late fee 80.00 for ana\"")),
+    #(ActionId(1, "c1"), run.Succeeded("\"late fee 80.00 for ana\"", [])),
     #(ActionId(2, "c2"), run.NotStarted),
   ])
   fabric.approve(
@@ -791,7 +791,7 @@ pub fn a_follow_on_run_continues_from_the_handover_history_test() {
   let assert Ok(decided) =
     tool.reconciliation(refund_definition(), Ok("refunded 60.00"))
   let assert Ok(history) = fabric.handover_history(snapshot, result: decided)
-  let assert Ok(model.ToolResultMessage("c2", content)) = list.last(history)
+  let assert Ok(model.ToolResultMessage("c2", content, [])) = list.last(history)
   content |> should.equal("refunded 60.00")
   let assert Ok(follow) = input.new(history, "Tell Ana what was decided.")
   let assert Ok(next) =
@@ -967,7 +967,8 @@ pub fn a_directory_store_reads_a_handover_back_after_a_restart_test() {
   let assert Ok(read) = fabric.snapshot(opened)
   read |> should.equal(written)
   let assert Ok(history) = fabric.handover_history(read, result: "\"decided\"")
-  let assert Ok(model.ToolResultMessage("c2", "decided")) = list.last(history)
+  let assert Ok(model.ToolResultMessage("c2", "decided", [])) =
+    list.last(history)
   probe.count(calls, "model") |> should.equal(2)
   let assert Ok(Nil) = store.stop(second)
   restart.remove_dir(dir)
@@ -1105,10 +1106,10 @@ pub fn the_handover_history_answers_every_call_of_the_reply_test() {
     "{\"error\":\"not_started\",\"detail\":\"the run was handed over before this call started\"}"
   list.drop(history, list.length(snapshot.transcript))
   |> should.equal([
-    model.ToolResultMessage("u", "{\"error\":\"unknown_tool\"}"),
-    model.ToolResultMessage("a", not_started),
-    model.ToolResultMessage("c", "60"),
-    model.ToolResultMessage("d", not_started),
+    model.ToolResultMessage("u", "{\"error\":\"unknown_tool\"}", []),
+    model.ToolResultMessage("a", not_started, []),
+    model.ToolResultMessage("c", "60", []),
+    model.ToolResultMessage("d", not_started, []),
   ])
   let assert Ok(_) = input.new(history, "Finance decided.")
   probe.entries(effects) |> should.equal([])
@@ -1127,7 +1128,7 @@ pub fn a_continuation_needs_a_history_ending_in_results_test() {
       None,
     ))
   }
-  let result = fn(id) { model.ToolResultMessage(id, "\"done\"") }
+  let result = fn(id) { model.ToolResultMessage(id, "\"done\"", []) }
   input.continuation([]) |> should.equal(Error(input.HistoryMustStartWithUser))
   input.continuation([user])
   |> should.equal(Error(input.NotEndingInToolResults))
@@ -1198,7 +1199,7 @@ pub fn a_follow_on_continues_from_the_decision_without_a_prompt_test() {
   )
   let assert Ok(messages) = process.receive(seen, 1000)
   messages |> should.equal(history)
-  let assert Ok(model.ToolResultMessage("c2", last)) = list.last(messages)
+  let assert Ok(model.ToolResultMessage("c2", last, [])) = list.last(messages)
   last |> should.equal("refunded 60.00")
 
   // The record: the history is the original input, the answer the only
@@ -1268,7 +1269,7 @@ pub fn an_older_writer_refuses_a_continuation_test() {
         [scripted.call("c2", "refund_fee", refund_arguments)],
         None,
       )),
-      model.ToolResultMessage("c2", "\"refunded\""),
+      model.ToolResultMessage("c2", "\"refunded\"", []),
     ])
   fabric.start_with_input(
     runs,

@@ -188,6 +188,7 @@ import fabric/internal/ids
 import fabric/internal/registry.{type Registry}
 import fabric/internal/reviewer as stored_reviewer
 import fabric/internal/run_id
+import fabric/media.{type Media}
 import fabric/model.{type Message, type ToolCall}
 import fabric/reviewer
 import fabric/run.{
@@ -206,7 +207,7 @@ import sinal/correlation.{type Correlation}
 
 pub const format = "fabric.run"
 
-pub const version = 12
+pub const version = 13
 
 /// The writer window is narrower than the reader's accepted versions.
 pub type WriteVersion {
@@ -221,6 +222,7 @@ pub type WriteVersion {
   V10
   V11
   V12
+  V13
 }
 
 pub fn writer(version: Int) -> Result(WriteVersion, Nil) {
@@ -236,6 +238,7 @@ pub fn writer(version: Int) -> Result(WriteVersion, Nil) {
     10 -> Ok(V10)
     11 -> Ok(V11)
     12 -> Ok(V12)
+    13 -> Ok(V13)
     _ -> Error(Nil)
   }
 }
@@ -254,16 +257,28 @@ pub fn encode_as(
     validate_initial(state, writer_number(target))
     |> result.map_error(Unrepresentable(writer_number(target), _)),
   )
-  use Nil <- result.try(case target != V12 && has_status_lines(state) {
+  use Nil <- result.try(case target != V13 && has_media(state) {
     True ->
       Error(Unrepresentable(
         writer_number(target),
-        "a recorded status line requires version 12",
+        "a tool result's media require version 13",
       ))
     False -> Ok(Nil)
   })
   use Nil <- result.try(
-    case target != V12 && target != V11 && has_view_history(state) {
+    case target != V13 && target != V12 && has_status_lines(state) {
+      True ->
+        Error(Unrepresentable(
+          writer_number(target),
+          "a recorded status line requires version 12",
+        ))
+      False -> Ok(Nil)
+    },
+  )
+  use Nil <- result.try(
+    case
+      target != V13 && target != V12 && target != V11 && has_view_history(state)
+    {
       True ->
         Error(Unrepresentable(
           writer_number(target),
@@ -274,7 +289,8 @@ pub fn encode_as(
   )
   use Nil <- result.try(
     case
-      target != V12
+      target != V13
+      && target != V12
       && target != V11
       && list.any(state_actions(state), fn(action) { action.caller != None })
     {
@@ -287,7 +303,9 @@ pub fn encode_as(
     },
   )
   use Nil <- result.try(
-    case target != V12 && target != V11 && state.source != None {
+    case
+      target != V13 && target != V12 && target != V11 && state.source != None
+    {
       True ->
         Error(Unrepresentable(
           writer_number(target),
@@ -298,7 +316,11 @@ pub fn encode_as(
   )
   use Nil <- result.try(
     case
-      target != V12 && target != V11 && target != V10 && has_handover(state)
+      target != V13
+      && target != V12
+      && target != V11
+      && target != V10
+      && has_handover(state)
     {
       True ->
         Error(Unrepresentable(
@@ -310,7 +332,8 @@ pub fn encode_as(
   )
   use Nil <- result.try(
     case
-      target != V12
+      target != V13
+      && target != V12
       && target != V11
       && target != V10
       && target != V9
@@ -326,7 +349,8 @@ pub fn encode_as(
   )
   use Nil <- result.try(
     case
-      target != V12
+      target != V13
+      && target != V12
       && target != V11
       && target != V10
       && target != V9
@@ -354,7 +378,8 @@ pub fn encode_as(
     |> result.map_error(Unrepresentable(writer_number(target), _)),
   )
   use Nil <- result.try(case target, state.family_budget {
-    V12, _ | V11, _ | V10, _ | V9, _ | V8, _ | V7, _ | _, None -> Ok(Nil)
+    V13, _ | V12, _ | V11, _ | V10, _ | V9, _ | V8, _ | V7, _ | _, None ->
+      Ok(Nil)
     _, Some(_) ->
       Error(Unrepresentable(
         writer_number(target),
@@ -363,7 +388,8 @@ pub fn encode_as(
   })
   use Nil <- result.try(
     case
-      target == V12
+      target == V13
+      || target == V12
       || target == V11
       || target == V10
       || target == V9
@@ -380,7 +406,8 @@ pub fn encode_as(
     },
   )
   use Nil <- result.try(case target, state.parent {
-    V5, _ | V6, _ | V7, _ | V8, _ | V9, _ | V10, _ | V11, _ | V12, _ -> Ok(Nil)
+    V5, _ | V6, _ | V7, _ | V8, _ | V9, _ | V10, _ | V11, _ | V12, _ | V13, _ ->
+      Ok(Nil)
     _, Some(run.GraphParent(..)) ->
       Error(Unrepresentable(
         writer_number(target),
@@ -389,7 +416,7 @@ pub fn encode_as(
     _, _ -> Ok(Nil)
   })
   use Nil <- result.try(case target {
-    V6 | V7 | V8 | V9 | V10 | V11 | V12 -> Ok(Nil)
+    V6 | V7 | V8 | V9 | V10 | V11 | V12 | V13 -> Ok(Nil)
     _ -> {
       let settled =
         list.any(state_actions(state), fn(action) {
@@ -423,7 +450,8 @@ pub fn encode_as(
     _, _ -> Ok(Nil)
   })
   case target, state.phase, state.transcript {
-    V12, _, _ -> Ok(encode(state))
+    V13, _, _ -> Ok(encode(state))
+    V12, _, _ -> Ok(encode_version(state, 12, state.phase))
     V11, _, _ -> Ok(encode_version(state, 11, state.phase))
     V10, _, _ -> Ok(encode_version(state, 10, state.phase))
     V9, _, _ -> Ok(encode_version(state, 9, state.phase))
@@ -459,6 +487,7 @@ fn writer_number(target: WriteVersion) -> Int {
     V10 -> 10
     V11 -> 11
     V12 -> 12
+    V13 -> 13
   }
 }
 
@@ -657,6 +686,46 @@ fn write_token() -> String {
   ids.random()
 }
 
+/// A tool result's media, under `"media"` from version 13; a result
+/// without media writes no key, so it reads as it did before.
+fn media_fields(items: List(Media)) -> List(#(String, Json)) {
+  case items {
+    [] -> []
+    _ -> [
+      #(
+        "media",
+        json.array(items, fn(item) {
+          json.object([
+            #("mime_type", json.string(media.mime_type(item))),
+            #("file_name", json.nullable(media.file_name(item), json.string)),
+            #("data", json.string(media.base64(item))),
+          ])
+        }),
+      ),
+    ]
+  }
+}
+
+/// The media a version 13 tool result holds. A record of an earlier
+/// version that holds media is refused, and so is media no constructor
+/// could have built.
+fn media_decoder(version: Int) -> Decoder(List(Media)) {
+  let item = {
+    use mime_type <- decode.field("mime_type", decode.string)
+    use file_name <- decode.field("file_name", decode.optional(decode.string))
+    use data <- decode.field("data", decode.string)
+    case media.restore(mime_type, file_name, data) {
+      Ok(item) -> decode.success(item)
+      Error(Nil) -> decode.failure(media.png(<<>>), "media")
+    }
+  }
+  use items <- decode.optional_field("media", [], decode.list(item))
+  case version < 13, items {
+    True, [_, ..] -> decode.failure([], "media require record version 13")
+    _, _ -> decode.success(items)
+  }
+}
+
 fn tag(name: String, fields: List(#(String, Json))) -> Json {
   json.object([#("tag", json.string(name)), ..fields])
 }
@@ -690,10 +759,11 @@ fn message(message: Message, version: Int) -> Json {
           False -> []
         }
       ])
-    model.ToolResultMessage(call_id, content) ->
+    model.ToolResultMessage(call_id, content, media) ->
       tag("tool_result", [
         #("call_id", json.string(call_id)),
         #("content", json.string(content)),
+        ..media_fields(media)
       ])
     model.ElidedResultMessage(call_id, retained) ->
       tag("elided_result", [
@@ -729,6 +799,23 @@ fn has_view_history(state: State) -> Bool {
       | model.AssistantMessage(_)
       | model.ToolResultMessage(..)
       | model.StatusLine(_) -> False
+    }
+  })
+}
+
+/// Whether an action or the transcript holds a tool result's media, which
+/// version 13 introduced.
+fn has_media(state: State) -> Bool {
+  list.any(state.transcript, fn(message) {
+    case message {
+      model.ToolResultMessage(media: [_, ..], ..) -> True
+      _ -> False
+    }
+  })
+  || list.any(state_actions(state), fn(action) {
+    case action.state {
+      run.Succeeded(media: [_, ..], ..) -> True
+      _ -> False
     }
   })
 }
@@ -860,8 +947,11 @@ fn action_state(state: ActionState) -> Json {
           },
         ),
       )
-    run.Succeeded(content) ->
-      tag("succeeded", [#("content", json.string(content))])
+    run.Succeeded(content, media) ->
+      tag("succeeded", [
+        #("content", json.string(content)),
+        ..media_fields(media)
+      ])
     run.ToolFailed(content) ->
       tag("tool_failed", [#("content", json.string(content))])
     run.Denied(reason) -> tag("denied", [#("reason", json.string(reason))])
@@ -1186,7 +1276,7 @@ fn validate_recalls(state: State) -> Result(Nil, String) {
   list.try_each(actions, fn(action) {
     case action.recalled_from, action.state {
       None, _ -> Ok(Nil)
-      Some(_), run.Succeeded(_) | Some(_), run.ToolFailed(_) -> Ok(Nil)
+      Some(_), run.Succeeded(..) | Some(_), run.ToolFailed(_) -> Ok(Nil)
       Some(_), _ ->
         Error("only a result taken from another call names that call")
     }
@@ -1754,7 +1844,8 @@ fn message_decoder(version: Int) -> Decoder(Message) {
       Ok({
         use call_id <- decode.field("call_id", decode.string)
         use content <- decode.field("content", decode.string)
-        decode.success(model.ToolResultMessage(call_id, content))
+        use media <- decode.then(media_decoder(version))
+        decode.success(model.ToolResultMessage(call_id, content, media))
       })
     "elided_result" if version >= 11 ->
       Ok({
@@ -1912,7 +2003,12 @@ fn action_state_decoder(version: Int) -> Decoder(ActionState) {
         )
         decode.success(run.AwaitingApproval(required, revision, expires))
       })
-    "succeeded" -> Ok(string_field("content", run.Succeeded))
+    "succeeded" ->
+      Ok({
+        use content <- decode.field("content", decode.string)
+        use media <- decode.then(media_decoder(version))
+        decode.success(run.Succeeded(content, media))
+      })
     "tool_failed" -> Ok(string_field("content", run.ToolFailed))
     "denied" -> Ok(string_field("reason", run.Denied))
     "rejected" -> Ok(string_field("reason", run.Rejected))

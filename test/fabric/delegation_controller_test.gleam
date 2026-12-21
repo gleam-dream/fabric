@@ -169,7 +169,7 @@ pub fn a_child_end_is_mapped_by_the_delegation_test() {
         ChildFinished(run.Completed("because"), False),
       ),
     )
-  action(state, "a").state |> should.equal(run.Succeeded("\"because\""))
+  action(state, "a").state |> should.equal(run.Succeeded("\"because\"", []))
   action(state, "a").child |> should.equal(Some(support.id(child("a"))))
   let assert [CallModel(2, _, _)] = effects
 }
@@ -249,7 +249,7 @@ pub fn a_stopping_run_waits_for_its_children_and_ends_cancelled_test() {
   let assert #(state, []) =
     step(state, ChildEnded(ActionId(1, "b"), ChildMissing))
   controller.status(state) |> should.equal(run.Finished(run.Cancelled))
-  action(state, "a").state |> should.equal(run.Succeeded("\"done\""))
+  action(state, "a").state |> should.equal(run.Succeeded("\"done\"", []))
   action(state, "b").state |> should.equal(run.NotStarted)
   action(state, "s").state
   |> should.equal(run.Uncertain("stopped while running"))

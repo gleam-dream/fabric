@@ -193,7 +193,7 @@ fn traveller(city: String) -> model.Model {
     let results =
       list.filter_map(request.messages, fn(message) {
         case message {
-          model.ToolResultMessage(_, content) -> Ok(content)
+          model.ToolResultMessage(_, content, _) -> Ok(content)
           _ -> Error(Nil)
         }
       })
