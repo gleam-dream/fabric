@@ -11,13 +11,14 @@ This guide has one part for each breaking release, newest first. An application 
 
 ## Migrating from 0.11 to 0.12
 
-Fabric 0.12.0 is a breaking release. Change the dependency to `fabric >= 0.12.0 and < 0.13.0` in `gleam.toml`, then work through the sections below.
+Fabric 0.12.0 is a breaking release. Change the dependency to `fabric >= 0.12.0 and < 0.13.0` in `gleam.toml`, then work through the sections below. `fabric_postgres-v0.11.0` is the PostgreSQL adapter for 0.12 and `fabric_sandbox-v0.4.0` the sandbox for it, as [the last section](#the-integrations-move-with-fabric-012) describes.
 
 | Change                                                                                                          | Who must act                                                                                                                    |
 | --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | [A tool result carries media](#a-tool-result-carries-media)                                                     | Code that constructs or matches `model.ToolResultMessage` or `run.Succeeded`, and code that matches `fabric.Error` exhaustively |
 | [Records move to version 13 and histories to version 4](#records-move-to-version-13-and-histories-to-version-4) | Applications that deploy node by node or keep `history.codec` output that older nodes read                                      |
 | [Fabric moves to llm_wire 0.7](#fabric-moves-to-llm_wire-07)                                                    | Applications that name llm_wire in their own `gleam.toml`, and code that matches llm_wire's `message.Message` exhaustively      |
+| [The integrations move with Fabric 0.12](#the-integrations-move-with-fabric-012)                                | Applications that use `fabric_postgres` or `fabric_sandbox`                                                                     |
 
 New and not breaking: `tool.bind_with_media`, whose handler returns its typed output with a list of `fabric/media` values, such as `media.png(bytes)` or `media.pdf(name, bytes)`, which the model receives inside the tool's result ([ADR 0048](https://github.com/gleam-dream/fabric/blob/main/docs/adr/0048-let-a-tool-return-media.md)).
 
@@ -65,6 +66,22 @@ llm_wire = ">= 0.6.0 and < 0.7.0"
 # After
 llm_wire = ">= 0.7.0 and < 0.8.0"
 ```
+
+### The integrations move with Fabric 0.12
+
+**What changed.** `fabric_postgres-v0.11.0` and `fabric_sandbox-v0.4.0` require `fabric >= 0.12.0 and < 0.13.0`, so they work only with Fabric 0.12; `fabric_postgres-v0.10.0` and `fabric_sandbox-v0.3.0` stay the releases for Fabric 0.11. Neither changes an API, and the adapter changes no table: it stores each record as Fabric encoded it, media included.
+
+**Who is affected.** Applications that use `fabric_postgres` or `fabric_sandbox`.
+
+**What to do.** Move Fabric and the integrations together:
+
+```toml
+fabric = ">= 0.12.0 and < 0.13.0"
+fabric_postgres = { git = "https://github.com/gleam-dream/fabric.git", ref = "fabric_postgres-v0.11.0", path = "integrations/fabric_postgres" }
+fabric_sandbox = { git = "https://github.com/gleam-dream/fabric.git", ref = "fabric_sandbox-v0.4.0", path = "integrations/fabric_sandbox" }
+```
+
+Name only the integrations the application uses, here and in the update command: `gleam deps update fabric fabric_postgres` for an application on PostgreSQL alone. Stored rows need no migration. Keep writing version 12 records until every node runs 0.12, as [the section above](#records-move-to-version-13-and-histories-to-version-4) describes.
 
 ## Migrating from 0.9 to 0.10
 

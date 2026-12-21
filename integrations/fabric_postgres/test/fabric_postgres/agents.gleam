@@ -81,7 +81,7 @@ pub fn agent(gate: Gate, amount: Int) -> Agent(Nil, String) {
       let results =
         list.filter_map(request.messages, fn(message) {
           case message {
-            ToolResultMessage(_, content) -> Ok(content)
+            ToolResultMessage(_, content, _) -> Ok(content)
             _ -> Error(Nil)
           }
         })
