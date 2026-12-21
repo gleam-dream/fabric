@@ -2,16 +2,16 @@
 
 This guide has one part for each breaking release, newest first. An application that skips a release works through the older part first, then the newer one.
 
-- [From 0.11 to the next breaking release](#migrating-from-011-to-the-next-breaking-release)
+- [From 0.11 to 0.12](#migrating-from-011-to-012)
 - [From 0.9 to 0.10](#migrating-from-09-to-010)
 - [From 0.8 to 0.9](#migrating-from-08-to-09)
 - [From 0.7 to 0.8](#migrating-from-07-to-08)
 - [From 0.6 to 0.7](#migrating-from-06-to-07)
 - [From 0.5 to 0.6](#migrating-from-05-to-06)
 
-## Migrating from 0.11 to the next breaking release
+## Migrating from 0.11 to 0.12
 
-This part describes changes on `main` that are not released yet.
+Fabric 0.12.0 is a breaking release. Change the dependency to `fabric >= 0.12.0 and < 0.13.0` in `gleam.toml`, then work through the sections below.
 
 | Change                                                                                                          | Who must act                                                                                                                    |
 | --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
@@ -42,13 +42,13 @@ A model you write yourself (`model.new`) that sends results to a provider must s
 
 **Who is affected.** Applications that deploy node by node or may roll back: a 0.11 node cannot read a version 13 record, or a version 4 history.
 
-**What to do.** Keep writing version 12 until every node that reads the store runs the new release, then move to 13 before deploying a tool that returns media:
+**What to do.** Keep writing version 12 until every node that reads the store runs 0.12, then move to 13 before deploying a tool that returns media:
 
 ```gleam
 let assert Ok(store) = store.with_record_version(store, 12)
 ```
 
-The record version does not govern `history.codec`: store a version 4 history only where every node that reads it runs the new release. Stored records and histories need no migration.
+The record version does not govern `history.codec`: store a version 4 history only where every node that reads it runs 0.12. Stored records and histories need no migration.
 
 ### Fabric moves to llm_wire 0.7
 
