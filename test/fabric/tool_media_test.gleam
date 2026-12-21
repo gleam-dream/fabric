@@ -126,6 +126,38 @@ pub fn the_model_sees_the_media_inside_the_result_test() {
   })
 }
 
+/// A media tool in a sub-agent is enough: the child's results would reach
+/// the record, so the root is refused under an older writer too.
+pub fn an_older_writer_refuses_a_root_whose_sub_agent_returns_media_test() {
+  let assert Ok(runs) =
+    store.in_memory(process.new_name("tool-media-child-v12"))
+    |> store.with_record_version(12)
+  let assert Ok(clicker) =
+    agent.build(fn() {
+      agent.new("clicker", clicking(), [click()], policy.always_allow())
+    })
+  let assert Ok(lead) =
+    agent.build(fn() {
+      agent.new("lead", clicking(), [], policy.always_allow())
+      |> agent.with_sub_agent(
+        tool.define("look", "Clicks and looks.", target(), codec.string()),
+        to: clicker,
+        prompt: fn(target) { "click " <> target },
+      )
+    })
+  let assert Ok(Nil) = store.start(runs)
+  let assert Error(fabric.MediaUnsupported) =
+    fabric.start(
+      runs,
+      lead,
+      id: run.new_id(),
+      context: Nil,
+      prompt: "look at ok",
+      correlation: None,
+    )
+  let assert Ok(Nil) = store.stop(runs)
+}
+
 /// A writer before record version 13 cannot hold media, so a run of an
 /// agent with a tool that returns them is refused before anything is
 /// stored, and the tool never runs.
@@ -267,14 +299,15 @@ pub fn an_image_counts_toward_the_view_size_test() {
 }
 
 /// Input whose history holds media is refused before anything is stored
-/// when the writer cannot hold them.
+/// when the writer cannot hold them, even for an agent whose own tools
+/// return none.
 pub fn an_older_writer_refuses_input_with_media_test() {
   let assert Ok(runs) =
     store.in_memory(process.new_name("tool-media-input-v12"))
     |> store.with_record_version(12)
   let assert Ok(clicker) =
     agent.build(fn() {
-      agent.new("clicker", clicking(), [click()], policy.always_allow())
+      agent.new("reader", clicking(), [], policy.always_allow())
     })
   let assert Ok(original) =
     input.new(
@@ -382,6 +415,35 @@ pub fn the_media_constructors_test() {
   assert media.bytes(avif) == <<1, 2>>
   assert media.image(mime_type: "text/csv", bytes: <<>>)
     == Error(media.NotAnImage("text/csv"))
+}
+
+pub fn a_media_type_is_two_media_type_names_test() {
+  let assert Ok(_) =
+    media.file(
+      mime_type: "application/vnd.ms-excel",
+      file_name: "a.xls",
+      bytes: <<>>,
+    )
+  let assert Ok(_) = media.image(mime_type: "image/svg+xml", bytes: <<>>)
+  list.each(
+    [
+      "image/pn\tg",
+      "image/png ",
+      "image/",
+      "/png",
+      "image/.png",
+      "Image/png",
+      "image/png/x",
+      "image/p\ng",
+      "image/p;ng",
+    ],
+    fn(mime_type) {
+      assert media.image(mime_type:, bytes: <<>>)
+        == Error(media.MalformedMimeType(mime_type))
+    },
+  )
+  assert media.file(mime_type: "text/c\tsv", file_name: "a", bytes: <<>>)
+    == Error(media.MalformedMimeType("text/c\tsv"))
 }
 
 /// Stored media that no constructor could have built is refused.

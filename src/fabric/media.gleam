@@ -14,6 +14,7 @@
 //// ```
 
 import gleam/bit_array
+import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/string
 
@@ -24,7 +25,9 @@ pub opaque type Media {
 
 /// Why `image` or `file` refused a media type.
 pub type MediaError {
-  /// The media type is not of the lowercase form `type/subtype`.
+  /// The media type is not of the lowercase form `type/subtype`, each part
+  /// a media type name: a letter or digit, then letters, digits and
+  /// `!#$&-^_.+`.
   MalformedMimeType(mime_type: String)
   /// `image` was given a type outside `image/`.
   NotAnImage(mime_type: String)
@@ -164,13 +167,27 @@ fn encode(bytes: BitArray) -> String {
   bit_array.base64_encode(bytes, True)
 }
 
+/// `type/subtype`, each a lowercase name as RFC 6838 restricts it: a letter
+/// or digit, then at most 126 letters, digits and `!#$&-^_.+`.
 fn well_formed(mime_type: String) -> Bool {
   case string.split(mime_type, "/") {
-    [kind, subtype] ->
-      kind != ""
-      && subtype != ""
-      && !string.contains(mime_type, " ")
-      && string.lowercase(mime_type) == mime_type
+    [kind, subtype] -> name(kind) && name(subtype)
     _ -> False
   }
+}
+
+fn name(part: String) -> Bool {
+  case string.to_graphemes(part) {
+    [first, ..rest] ->
+      alphanumeric(first)
+      && list.length(rest) <= 126
+      && list.all(rest, fn(c) {
+        alphanumeric(c) || string.contains("!#$&-^_.+", c)
+      })
+    [] -> False
+  }
+}
+
+fn alphanumeric(c: String) -> Bool {
+  string.contains("abcdefghijklmnopqrstuvwxyz0123456789", c)
 }

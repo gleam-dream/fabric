@@ -8,8 +8,11 @@
 //// shrink it, encode it as PNG. Fabric depends on none of that.
 ////
 //// Screenshots are large. Shrink them before returning them, and size two
-//// bounds together. The view counts each image as 1,600 tokens and elides
-//// old results, media and all, once the window fills (`agent.with_view`).
+//// bounds together. The view counts each image as 1,600 tokens. Once the
+//// window fills it elides the newest results first, media and all, so the
+//// prefix the provider cached stays the same (`agent.with_view`); the
+//// model can elide or condense older ones to make room. Recalling an
+//// elided result brings back its text, not its screenshot.
 //// LLM Wire refuses a request over its byte bound, and that ends the run. So
 //// with a real model, give `fabric/llm.model` a configuration whose
 //// request bound holds every screenshot the window can: a window of 32,000
@@ -28,6 +31,7 @@ import gleam/erlang/process
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
+import gleam/string
 import gleam/time/duration.{type Duration}
 import json/blueprint/codec.{type Codec}
 
@@ -83,19 +87,28 @@ pub fn click() -> tool.Tool(Screen) {
 /// holds them.
 const window_tokens = 32_000
 
-/// What the run left: each action's result and the media kinds it kept.
+/// What the run left: each action's output and the media kinds it kept, or
+/// why it failed; and the answer, or why there is none.
 pub type Seen {
-  Seen(results: List(#(String, List(String))), answer: String)
+  Seen(
+    actions: List(Result(#(String, List(String)), String)),
+    answer: Result(String, String),
+  )
 }
 
+/// How long `click_and_look` waits for the run. Waiting until the screen is
+/// still can take seconds, so this is well above one click.
+const run_deadline_seconds = 60
+
 /// Runs an agent that clicks once against `screen` and answers with what
-/// came back to it.
+/// came back to it. A run still working at the deadline is cancelled, and
+/// the store is stopped either way.
 pub fn click_and_look(screen: Screen) -> Seen {
   let assert Ok(operator) =
     agent.build(fn() {
       agent.new("operator", clicking(), [click()], policy.always_allow())
-      // A view lets Fabric elide old screenshots, media and all, when the
-      // window fills.
+      // With a view, Fabric elides the newest results, media and all, when
+      // the window fills; the model frees room by eliding older ones.
       |> agent.with_view(window_tokens)
     })
   let runs = store.in_memory(process.new_name("usage-screen"))
@@ -109,23 +122,41 @@ pub fn click_and_look(screen: Screen) -> Seen {
       prompt: "Press OK.",
       correlation: None,
     )
-  let assert Ok(run.Finished(run.Completed(answer))) =
-    fabric.await(handle, within: duration.seconds(5))
-  let assert Ok(snapshot) = fabric.snapshot(handle)
-  let assert Ok(Nil) = store.stop(runs)
-  Seen(
-    results: list.filter_map(snapshot.actions, fn(action) {
-      case action.state {
-        run.Succeeded(content, items) ->
-          Ok(#(content, list.map(items, media.mime_type)))
-        _ -> Error(Nil)
-      }
-    }),
-    answer:,
-  )
+  let answer = case
+    fabric.await(handle, within: duration.seconds(run_deadline_seconds))
+  {
+    Ok(run.Finished(run.Completed(answer))) -> Ok(answer)
+    Ok(run.Finished(_)) -> Error("the run ended without an answer")
+    _ -> {
+      let _ = fabric.cancel(handle)
+      Error("the run was still going at the deadline, so it was cancelled")
+    }
+  }
+  let actions = case fabric.snapshot(handle) {
+    Ok(snapshot) ->
+      list.map(snapshot.actions, fn(action) { seen(action.state) })
+    Error(_) -> []
+  }
+  let _ = store.stop(runs)
+  Seen(actions:, answer:)
 }
 
-/// A screen whose screenshot works, and one whose screenshot fails.
+fn seen(state: run.ActionState) -> Result(#(String, List(String)), String) {
+  case state {
+    run.Succeeded(content, items) ->
+      Ok(#(content, list.map(items, media.mime_type)))
+    run.Reconciled(content) -> Ok(#(content, []))
+    run.ToolFailed(reason)
+    | run.Denied(reason)
+    | run.Rejected(reason)
+    | run.InvalidArguments(reason)
+    | run.Uncertain(reason) -> Error(reason)
+    other -> Error(string.inspect(other))
+  }
+}
+
+/// A screen whose screenshot works, one whose screenshot fails, and one
+/// whose click fails.
 pub fn working_screen() -> Screen {
   Screen(
     click: fn(_, _) { Ok(Nil) },
@@ -136,6 +167,10 @@ pub fn working_screen() -> Screen {
 
 pub fn blank_screen() -> Screen {
   Screen(..working_screen(), screenshot_png: fn() { Error("no frame") })
+}
+
+pub fn gone_screen() -> Screen {
+  Screen(..working_screen(), click: fn(_, _) { Error("display gone") })
 }
 
 /// Clicks OK, then answers with how many media items the result carried.

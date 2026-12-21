@@ -21,7 +21,7 @@ As base64 text, the model cannot see either. LLM Wire can carry content parts in
   - Rejected: an untyped content list as a tool's result. A tool author keeps the typed output codec.
 - **`fabric/media` is Fabric's own value.** It is opaque and holds bytes base64-encoded once, when it is built.
   - `png`, `jpeg`, `webp` and `gif` build an image, and `pdf` builds a named document. These are the types every built-in provider takes inside a tool result.
-  - `image(mime_type:, bytes:)` builds any other image type, and `file(mime_type:, file_name:, bytes:)` any other document type. Each checks that the type is well formed and of its kind. Whether the model can read the type depends on the provider.
+  - `image(mime_type:, bytes:)` builds any other image type, and `file(mime_type:, file_name:, bytes:)` any other document type. Each checks that the type is well formed, two RFC 6838 media type names in lowercase, and of its kind. Whether the model can read the type depends on the provider.
   - The kind follows from the type: an image has no file name, since no provider sends one, and a document always has one, since OpenAI requires it. An empty name becomes `document.pdf` or `document`.
   - Its public reads are the type, the file name, the bytes and whether it is an image; the base64 form stays internal.
   - Fabric shares no type with LLM Wire beyond its adapter.
