@@ -7,9 +7,11 @@ import fabric/graph/child
 import fabric/graph/definition
 import fabric/internal/graph/attachment
 import fabric/internal/store as store_core
+import fabric/media
 import fabric/model
 import fabric/policy
 import fabric/run
+import fabric/store
 import fabric/store/backend
 import fabric/support
 import fabric/support/codecs
@@ -857,4 +859,57 @@ pub fn a_managed_agents_handover_fails_its_graph_test() {
   let assert Ok(snapshot) = fabric.snapshot(child_run)
   let assert run.Finished(run.HandedOver(tool: "refund", ..)) = snapshot.status
   probe.entries(effects) |> should.equal([])
+}
+
+/// Returns a screenshot beside its count.
+fn screenshot_tool() -> tool.Tool(Nil) {
+  tool.define("look", "Shows the screen.", codec.int(), codec.int())
+  |> tool.bind_with_media(
+    fn(_context, _call, n) {
+      Ok(#(n, [media.png(<<137, 80, 78, 71, 13, 10, 26, 10>>)]))
+    },
+    fn(_: Nil) { tool.Explain("failed") },
+  )
+}
+
+/// A graph's agent whose tool returns media needs record version 13: under
+/// an older writer the child run is never stored and no model or tool runs.
+/// The graph waits on the child as uncertain, naming the reason, as it does
+/// for any child start that fails.
+pub fn an_older_writer_refuses_a_graph_agent_with_a_media_tool_test() {
+  let assert Ok(runs) =
+    store.in_memory(process.new_name("graph-media-v12"))
+    |> store.with_record_version(12)
+  let assert Ok(Nil) = store.start(runs)
+  let calls = probe.new()
+  let worker =
+    agent.new(
+      "worker",
+      scripted.model(fn(_) {
+        probe.record(calls, "model")
+        model.FinalAnswer("42", None)
+      }),
+      [screenshot_tool()],
+      policy.always_allow(),
+    )
+    |> agent.with_answer(codec.int())
+    |> support.agent
+  let runtime = runtime(runs, worker)
+  let assert Ok(handle) =
+    graph.start(
+      parent(runs, runtime),
+      support.id("media-v12"),
+      41,
+      correlation: None,
+    )
+  let assert Ok(done) = graph.await(handle, within: duration.milliseconds(5000))
+  let assert graph.Child(_, child.Uncertain(reason)) = done
+  reason
+  |> should.equal(
+    "an agent whose tools return media needs agent record version 13",
+  )
+  store_core.get(runs, attachment.reserved_id("media-v12", 1))
+  |> should.equal(Error(backend.NotFound))
+  probe.entries(calls) |> should.equal([])
+  let assert Ok(Nil) = store.stop(runs)
 }
