@@ -17,6 +17,7 @@ This part describes changes on `main` that are not released yet.
 | --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | [A tool result carries media](#a-tool-result-carries-media)                                                     | Code that constructs or matches `model.ToolResultMessage` or `run.Succeeded`, and code that matches `fabric.Error` exhaustively |
 | [Records move to version 13 and histories to version 4](#records-move-to-version-13-and-histories-to-version-4) | Applications that deploy node by node or keep `history.codec` output that older nodes read                                      |
+| [Fabric moves to llm_wire 0.7](#fabric-moves-to-llm_wire-07)                                                    | Applications that name llm_wire in their own `gleam.toml`, and code that matches llm_wire's `message.Message` exhaustively      |
 
 New and not breaking: `tool.bind_with_media`, whose handler returns its typed output with a list of `fabric/media` values, such as `media.png(bytes)` or `media.pdf(name, bytes)`, which the model receives inside the tool's result ([ADR 0048](https://github.com/gleam-dream/fabric/blob/main/docs/adr/0048-let-a-tool-return-media.md)).
 
@@ -48,6 +49,22 @@ let assert Ok(store) = store.with_record_version(store, 12)
 ```
 
 The record version does not govern `history.codec`: store a version 4 history only where every node that reads it runs the new release. Stored records and histories need no migration.
+
+### Fabric moves to llm_wire 0.7
+
+**What changed.** Fabric requires `llm_wire >= 0.7.0 and < 0.8.0`. llm_wire 0.7.0 lets a tool result carry content parts: `message.Message` gains `ToolResultParts(call_id, parts)`, which Fabric sends for a tool result with media. A result of text alone is still `ToolResult`, sent as before. See llm_wire's [ADR 0033](https://github.com/gleam-dream/llm_wire/blob/main/docs/adr/0033-carry-content-parts-in-a-tool-result.md).
+
+**Who is affected.** Applications that name llm_wire in their own `gleam.toml`, and code that matches `message.Message` without a catch-all, such as a custom llm_wire adapter.
+
+**What to do.** Raise the requirement and update, then handle `ToolResultParts` where you match `message.Message`:
+
+```toml
+# Before
+llm_wire = ">= 0.6.0 and < 0.7.0"
+
+# After
+llm_wire = ">= 0.7.0 and < 0.8.0"
+```
 
 ## Migrating from 0.9 to 0.10
 

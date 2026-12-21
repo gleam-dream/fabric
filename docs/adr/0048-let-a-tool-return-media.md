@@ -86,7 +86,7 @@ As base64 text, the model cannot see either. LLM Wire can carry content parts in
 - `test/fabric/view_test.gleam` fills a window with screenshot results and checks that the newest is elided with its media.
 - `examples/usage/src/usage/screen.gleam` is the computer-use flow: act, wait until the screen is still, screenshot, then return the PNG beside a typed output, in an agent with a view. Its `fabric/llm` configuration is shown in its documentation, not compiled: the usage project does not depend on LLM Wire.
   - When the screenshot fails after the click, the failure goes in the output, not in an error, so the model does not act twice.
-- Until LLM Wire publishes `ToolResultParts`, `gleam.toml` pins it by git commit, which blocks a Hex release of Fabric.
+- LLM Wire 0.7.0 publishes `ToolResultParts`, and Fabric requires `llm_wire >= 0.7.0 and < 0.8.0`.
 
 ## Consequences
 

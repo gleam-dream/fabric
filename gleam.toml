@@ -22,7 +22,7 @@ gleam_crypto = ">= 1.0.0 and < 2.0.0"
 gleam_time = ">= 1.11.0 and < 2.0.0"
 http_gun = ">= 0.4.0 and < 0.6.0"
 json_blueprint = ">= 4.0.0 and < 5.0.0"
-llm_wire = { git = "https://github.com/gleam-dream/llm_wire.git", ref = "de0402f0afc036958faefb90b41949fe11cff5a8" }
+llm_wire = ">= 0.7.0 and < 0.8.0"
 sinal = ">= 0.2.0 and < 0.4.0"
 
 [dev-dependencies]
