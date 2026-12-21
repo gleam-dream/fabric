@@ -18,11 +18,26 @@ pub type Observation {
   Settle
 }
 
+/// Why a reservation did not reach its child.
+pub type ReserveError {
+  /// The child may exist or may yet be stored: the delegation is uncertain.
+  Unavailable(String)
+  /// No record holds the child and this driver will never store one, so
+  /// nothing ran: the operation fails definitely.
+  Refused(String)
+}
+
+pub fn describe(error: ReserveError) -> String {
+  case error {
+    Unavailable(reason) | Refused(reason) -> reason
+  }
+}
+
 pub type Driver {
   Driver(
     store: fn() -> Result(Pid, Nil),
     reserve: fn(child.Parent, String, String, Reservation) ->
-      Result(Nil, String),
+      Result(Nil, ReserveError),
     read: fn(child.Parent, String, Observation) ->
       Result(child.Progress, String),
   )

@@ -874,8 +874,8 @@ fn screenshot_tool() -> tool.Tool(Nil) {
 
 /// A graph's agent whose tool returns media needs record version 13: under
 /// an older writer the child run is never stored and no model or tool runs.
-/// The graph waits on the child as uncertain, naming the reason, as it does
-/// for any child start that fails.
+/// With no child that could have acted, the node fails definitely, naming
+/// the reason, rather than waiting on the child as uncertain.
 pub fn an_older_writer_refuses_a_graph_agent_with_a_media_tool_test() {
   let assert Ok(runs) =
     store.in_memory(process.new_name("graph-media-v12"))
@@ -902,11 +902,14 @@ pub fn an_older_writer_refuses_a_graph_agent_with_a_media_tool_test() {
       41,
       correlation: None,
     )
-  let assert Ok(done) = graph.await(handle, within: duration.milliseconds(5000))
-  let assert graph.Child(_, child.Uncertain(reason)) = done
-  reason
+  // Nothing was stored and nothing ran, so the node fails definitely.
+  graph.await(handle, within: duration.milliseconds(5000))
   |> should.equal(
-    "an agent whose tools return media needs agent record version 13",
+    Ok(
+      graph.Failed(graph.OperationFailed(
+        "an agent whose tools return media needs agent record version 13",
+      )),
+    ),
   )
   store_core.get(runs, attachment.reserved_id("media-v12", 1))
   |> should.equal(Error(backend.NotFound))

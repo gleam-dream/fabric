@@ -218,13 +218,18 @@ fn reserve(
   encoded: String,
   reservation: child_driver.Reservation,
   tries: Int,
-) -> Result(Nil, String) {
+) -> Result(Nil, child_driver.ReserveError) {
   case reservation {
-    child_driver.Cancel -> cancel(runtime, parent, id, tries)
+    child_driver.Cancel ->
+      cancel(runtime, parent, id, tries)
+      |> result.map_error(child_driver.Unavailable)
     child_driver.Start -> start(runtime, parent, id, encoded, tries)
     child_driver.Discover -> {
       use _ <- result.try(
-        runner.load(runtime.store, id) |> result.map_error(string.inspect),
+        runner.load(runtime.store, id)
+        |> result.map_error(fn(error) {
+          child_driver.Unavailable(string.inspect(error))
+        }),
       )
       start(runtime, parent, id, encoded, tries)
     }
@@ -313,19 +318,44 @@ fn start(
   id: String,
   encoded: String,
   tries: Int,
+) -> Result(Nil, child_driver.ReserveError) {
+  let definition = runtime.definition
+  use agent <- result.try(
+    checked_agent.try_built(definition.agent)
+    |> result.map_error(child_driver.Unavailable),
+  )
+  // A store that cannot write this agent's media refuses it. With no record
+  // under the reserved id, nothing has run, so the refusal is definite; a
+  // record already there is a child this store cannot carry on.
+  let media_refused = case
+    checked_agent.returns_media(checked_agent.admitted(agent))
+    && !store_core.supports_media(runtime.store)
+  {
+    True ->
+      Some("an agent whose tools return media needs agent record version 13")
+    False -> None
+  }
+  case media_refused {
+    None ->
+      start_admitted(runtime, agent, parent, id, encoded, tries)
+      |> result.map_error(child_driver.Unavailable)
+    Some(reason) ->
+      case runner.load(runtime.store, id) {
+        Error(runner.NotFound) -> Error(child_driver.Refused(reason))
+        _ -> Error(child_driver.Unavailable(reason))
+      }
+  }
+}
+
+fn start_admitted(
+  runtime: Runtime(context, input, output),
+  agent: checked_agent.Agent(context, output),
+  parent: child.Parent,
+  id: String,
+  encoded: String,
+  tries: Int,
 ) -> Result(Nil, String) {
   let definition = runtime.definition
-  use agent <- result.try(checked_agent.try_built(definition.agent))
-  use Nil <- result.try(
-    case
-      checked_agent.returns_media(checked_agent.admitted(agent))
-      && !store_core.supports_media(runtime.store)
-    {
-      True ->
-        Error("an agent whose tools return media needs agent record version 13")
-      False -> Ok(Nil)
-    },
-  )
   let setup =
     runner.agent_setup(
       runtime.store,
@@ -372,7 +402,7 @@ fn start(
       case runner.launch_new(setup, initial, effects) {
         Ok(_) -> Ok(Nil)
         Error(runner.WriteFailed(backend.AlreadyExists)) if tries > 1 ->
-          start(runtime, parent, id, encoded, tries - 1)
+          start_admitted(runtime, agent, parent, id, encoded, tries - 1)
         Error(runner.Unbuildable(reason)) -> Error(reason)
         Error(runner.WriteFailed(error)) -> Error(string.inspect(error))
       }
