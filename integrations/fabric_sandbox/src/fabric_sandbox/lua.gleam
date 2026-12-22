@@ -73,7 +73,10 @@ pub type Evaluation {
   /// The chunk's process passed its heap bound and was killed. Nothing it
   /// did is kept.
   HeapExceeded
-  /// The evaluator itself failed. Nothing the chunk did is kept.
+  /// The evaluator, or something the chunk reached, crashed. Nothing the
+  /// chunk did is kept. `reason` names the crash's class and kind, never its
+  /// terms, which can hold secrets; the raw crash is a debug log event in
+  /// the domain `[fabric_sandbox, crash]`.
   Failed(reason: String)
 }
 
