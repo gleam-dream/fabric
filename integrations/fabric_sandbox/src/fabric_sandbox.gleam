@@ -37,7 +37,6 @@ import fabric_sandbox/persistence.{
 }
 import fabric_sandbox/workspace.{type Limits, type TreeId, type Workspace}
 import gleam/bit_array
-import gleam/bool
 import gleam/dict.{type Dict}
 import gleam/erlang/process.{type Monitor, type Name, type Pid, type Subject}
 import gleam/int
@@ -258,6 +257,10 @@ pub fn held(sandbox: Sandbox) -> List(#(String, Int)) {
 /// one outside the reader's scope reads as one that is not held. When the
 /// sandbox or the storage did not answer what decides that, both read as a
 /// tree that could not be read.
+///
+/// A copy the reader's own family left needs no more. For any other, the
+/// families the reader carries on from are looked up once, held or not,
+/// and that one answer decides every copy.
 fn tree_workspace(
   sandbox: Sandbox,
   reader: Holder,
@@ -266,44 +269,44 @@ fn tree_workspace(
   let unreadable = fn(reason) {
     Error("the tree " <> id <> " could not be read: " <> reason)
   }
-  // Every tree the reader may not have is answered here, held or not.
-  let withheld = fn(found, scope) {
-    case found, scope {
-      Error(Nil), _ -> unreadable(unanswered)
-      Ok(_), Error(reason) -> unreadable(reason)
-      Ok(_), Ok(_) -> Error("the tree " <> id <> " is not available")
-    }
+  use tree_id <- result.try(
+    workspace.parse_tree(id)
+    |> result.replace_error("no tree has the id " <> id),
+  )
+  let own = fn(held: Holder) { held.root == reader.root }
+  let found = find(sandbox, tree_id)
+  let live = case found {
+    Ok(Some(copy)) -> [copy]
+    _ -> []
   }
-  case workspace.parse_tree(id) {
-    Error(Nil) -> Error("no tree has the id " <> id)
-    Ok(tree_id) -> {
-      let found = find(sandbox, tree_id)
-      let live = case found {
-        Ok(Some(#(held, holders))) ->
-          case readable(sandbox, reader, holders) {
-            Ok(True) -> Some(held)
-            _ -> None
-          }
-        _ -> None
-      }
-      case live {
-        Some(held) -> Ok(held)
-        None ->
-          case sandbox.persistence.load(tree_id) {
-            Ok(Stored(files:, saves:)) ->
-              case readable(sandbox, reader, list.map(saves, holder)) {
-                Ok(True) -> Ok(workspace.restore(sandbox.limits, files))
-                scope -> withheld(found, scope)
-              }
-            // No one left it, yet the scope is looked up as for a tree
-            // that is held, so that a failure there does not tell the two
-            // apart.
-            Error(NotRetained) -> withheld(found, readable(sandbox, reader, []))
-            Error(LoadUnavailable(reason)) -> unreadable(reason)
-          }
-      }
-    }
+  use _ <- result.try_recover(copy_left_by(live, own))
+  let loaded = sandbox.persistence.load(tree_id)
+  let saved = case loaded {
+    Ok(Stored(files:, saves:)) -> [
+      #(workspace.restore(sandbox.limits, files), list.map(saves, holder)),
+    ]
+    Error(_) -> []
   }
+  use _ <- result.try_recover(copy_left_by(saved, own))
+  let #(sources, known) = sources(sandbox, reader.source, [], 64)
+  use _ <- result.try_recover(
+    copy_left_by(list.append(live, saved), in_scope(sandbox, reader, sources, _)),
+  )
+  case loaded, found, known {
+    Error(LoadUnavailable(reason)), _, _ -> unreadable(reason)
+    _, Error(Nil), _ -> unreadable(unanswered)
+    _, _, Error(reason) -> unreadable(reason)
+    _, _, Ok(Nil) -> Error("the tree " <> id <> " is not available")
+  }
+}
+
+/// The first of `copies` that a holder who `may` be read left.
+fn copy_left_by(
+  copies: List(#(Workspace, List(Holder))),
+  may: fn(Holder) -> Bool,
+) -> Result(Workspace, Nil) {
+  list.find(copies, fn(copy) { list.any(copy.1, may) })
+  |> result.map(fn(copy) { copy.0 })
 }
 
 const unanswered = "the sandbox did not answer"
@@ -312,39 +315,20 @@ fn holder(saved: Saved) -> Holder {
   Holder(saved.owner, saved.root, saved.source)
 }
 
-/// Whether `reader` may read a tree that `holders` left: one of them is
-/// of its family or of a family it carries on from, or the sandbox's
-/// scope allows it. An error when none of these holds and the families it
-/// carries on from are not all known, with why.
-fn readable(
+/// Whether `reader` may read a tree that `held`, of another family, left:
+/// it is among the `sources` the reader's family carries on from, or the
+/// sandbox's scope allows it.
+fn in_scope(
   sandbox: Sandbox,
   reader: Holder,
-  holders: List(Holder),
-) -> Result(Bool, String) {
-  use <- bool.guard(
-    list.any(holders, fn(held) { held.root == reader.root }),
-    Ok(True),
-  )
-  let #(sources, known) = sources(sandbox, reader.source, [], 64)
-  let carried =
-    list.any(holders, fn(held) {
-      list.contains(sources, held.root) || list.contains(sources, held.owner)
-    })
-  let allowed =
-    carried
-    || case run.parse_id(reader.owner) {
-      Error(Nil) -> False
-      Ok(reading) ->
-        list.any(holders, fn(held) {
-          case run.parse_id(held.owner) {
-            Ok(owner) -> sandbox.tree_scope(reading, owner)
-            Error(Nil) -> False
-          }
-        })
-    }
-  case allowed {
-    True -> Ok(True)
-    False -> result.replace(known, False)
+  sources: List(String),
+  held: Holder,
+) -> Bool {
+  list.contains(sources, held.root)
+  || list.contains(sources, held.owner)
+  || case run.parse_id(reader.owner), run.parse_id(held.owner) {
+    Ok(reading), Ok(owner) -> sandbox.tree_scope(reading, owner)
+    _, _ -> False
   }
 }
 
