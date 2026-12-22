@@ -717,6 +717,76 @@ pub fn a_tree_scope_widens_reads_test() {
   assert theirs == "true\tsecret"
 }
 
+/// While the saves of the source run cannot be read, the runs beyond it are
+/// not known: a tree one of them may have left could not be read, and a tree
+/// no one holds answers the same.
+pub fn a_tree_reads_as_unreadable_while_the_source_is_unknown_test() {
+  let id = run.new_id()
+  let me = run.id_to_string(id)
+  let empty = workspace.tree(workspace.new(workspace.limits()))
+  let left_by = fn(owner) {
+    persistence.Saved(
+      owner:,
+      root: owner,
+      source: None,
+      turn: 0,
+      call: "earlier",
+      started_from: empty,
+      tree: empty,
+    )
+  }
+  let held = "00000000000000000000000000000001"
+  let stored =
+    persistence.Persistence(
+      save: fn(_, _) { Ok(Nil) },
+      saves: fn(owner) {
+        case owner == me {
+          True -> Ok([left_by(me)])
+          False -> Error("storage down")
+        }
+      },
+      load: fn(tree) {
+        case workspace.tree_to_string(tree) == held {
+          True ->
+            Ok(persistence.Stored([#("a", <<"1">>)], [left_by("earlier")]))
+          False -> Error(persistence.NotRetained)
+        }
+      },
+    )
+  let sandbox =
+    fabric_sandbox.new(process.new_name("delegation-sandbox"))
+    |> fabric_sandbox.with_persistence(stored)
+  let assert Ok(Nil) = fabric_sandbox.start(sandbox)
+  let read = fn(tree) { "print(pcall(fs.read_tree, '" <> tree <> "', 'a'))\n" }
+  let assert Ok(coder) =
+    agent.build(fn() {
+      agent.new(
+        "coder",
+        support.scripted([read(held) <> read(missing)]),
+        [fabric_sandbox.tool(sandbox)],
+        policy.always_allow(),
+      )
+    })
+  let assert Ok(start) = input.new([], "carry on")
+  let assert Ok(handle) =
+    fabric.start_with_input(
+      support.store(),
+      coder,
+      id:,
+      context: Nil,
+      input: input.with_source(start, run.new_id()),
+      correlation: None,
+    )
+  let assert Ok(run.Finished(run.Completed(answer))) =
+    fabric.await(handle, within: duration.seconds(30))
+  let assert [theirs, nobodys, ..] = string.split(answer, "\n")
+  assert string.contains(
+    theirs,
+    "the tree " <> held <> " could not be read: storage down",
+  )
+  assert string.replace(theirs, held, missing) == nobodys
+}
+
 const counter =
   "local n = fs.exists('n') and math.floor(tonumber(fs.read('n'))) or 0
 fs.write('n', tostring(n + 1))

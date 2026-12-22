@@ -1,6 +1,6 @@
 %% Test helpers that look at processes the evaluator leaves behind.
 -module(fabric_sandbox_test_ffi).
--export([evaluators/0, watched_by_a_dead_caller/0]).
+-export([evaluators/0, stall/1, watched_by_a_dead_caller/0]).
 
 %% The processes running an evaluation: each keeps its workspace in its
 %% process dictionary under this key.
@@ -10,6 +10,14 @@ evaluators() ->
               {dictionary, D} -> lists:keymember(fabric_sandbox_workspace, 1, D);
               undefined -> false
           end].
+
+%% Suspends the process registered under Name, then kills it after half a
+%% second, so that a request sent meanwhile ends with its monitor.
+stall(Name) ->
+    Pid = whereis(Name),
+    erlang:suspend_process(Pid),
+    spawn(fun() -> timer:sleep(500), exit(Pid, kill) end),
+    nil.
 
 %% Starts an evaluator-like process that sets up the watchdog for a caller
 %% already gone, and reports whether the watchdog killed it within a second.
