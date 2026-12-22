@@ -12,12 +12,6 @@ supervision.
 
 Fabric targets Erlang and requires Gleam 1.18 or later.
 
-> **Upgrading to 0.10?** It is a breaking release: prompt caching is on by
-> default, the status line of an agent with a view is recorded, and records
-> move to version 12. Read the
-> [migration guide](https://github.com/gleam-dream/fabric/blob/main/docs/MIGRATION.md),
-> which also covers every upgrade from 0.5.
-
 ## What it gives you
 
 - **Checked agents**: typed tools, typed final answers, and explicit limits on
@@ -44,7 +38,7 @@ remote agent protocols, distributed Erlang or general workflow compensation.
 
 | Package                                                                                                     | Release                       | Gives                                      |
 | ----------------------------------------------------------------------------------------------------------- | ----------------------------- | ------------------------------------------ |
-| `fabric`                                                                                                    | Hex `0.12.0`                  | the runtime                                |
+| `fabric`                                                                                                    | Hex                           | the runtime                                |
 | [`fabric_postgres`](https://github.com/gleam-dream/fabric/blob/main/integrations/fabric_postgres/README.md) | Git `fabric_postgres-v0.11.0` | a PostgreSQL store with leases             |
 | [`fabric_sandbox`](https://github.com/gleam-dream/fabric/blob/main/integrations/fabric_sandbox/README.md)   | Git `fabric_sandbox-v0.4.0`   | the virtual file system and the `lua` tool |
 
@@ -162,8 +156,9 @@ flowchart LR
   [agent](https://github.com/gleam-dream/fabric/blob/main/src/fabric/agent.gleam)
   and [graph](https://github.com/gleam-dream/fabric/blob/main/src/fabric/graph.gleam).
 - **Rolling upgrades.** Records carry a format version. Keep every node writing
-  a version every node reads, such as `store.with_record_version(store, 11)`
-  until all nodes run 0.10.
+  a version every node reads (`store.with_record_version`). The
+  [migration guide](https://github.com/gleam-dream/fabric/blob/main/docs/MIGRATION.md)
+  gives the version and the steps for each breaking release.
 
 ## Tools and codecs
 

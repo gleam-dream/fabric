@@ -185,8 +185,7 @@ longer compiles until it adds the field. Code that reads fields by label,
 matches with `..` or updates with `..` is unaffected. The type's
 documentation asks callers to read it by label because Fabric may add
 fields; that narrows who is affected and does not make the addition
-compatible. `run.ReplyRecord` and `run.Replies` are new. The release that
-carries this change is chosen by the owner.
+compatible. `run.ReplyRecord` and `run.Replies` are new.
 
 The published `fabric_postgres` 0.5.0 (`fabric >= 0.6.0 and < 0.7.0`) does
 not construct or match `run.Snapshot` and uses no internal module, so it

@@ -98,8 +98,8 @@ pub type UnwritableVersion {
 }
 
 /// Chooses the record format for writes through this Store value. The
-/// default is 12; versions 2 through 12 can be written, and 1 through 12
-/// read.
+/// default is the newest; every version from 2 can be written, and every
+/// version read.
 /// Configure before starting the store and use the returned value for
 /// every handle and sweeper. Existing values and runners are unchanged.
 ///

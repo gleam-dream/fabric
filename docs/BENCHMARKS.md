@@ -148,7 +148,7 @@ live runs below are explicit commands.
 ### Refund desk method
 
 [ADR 0046](adr/0046-benchmark-a-refund-desk-against-claude-code.md) adds a task
-whose work has effects. No results are retained yet.
+whose work has effects.
 
 - **Workspace.** `bench/src/fabric_bench/refunds/workspace.gleam` generates it
   from a seed, the same on every machine, at two sizes: `small` (60 orders,

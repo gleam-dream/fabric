@@ -20,7 +20,7 @@ fabric_postgres = { git = "https://github.com/gleam-dream/fabric.git", ref = "fa
 
 Commit `gleam.toml` and `manifest.toml` to retain the resolved versions and Git commit.
 
-Release `fabric_postgres-v0.11.0` requires `fabric >= 0.12.0 and < 0.13.0`. It changes no adapter API and no table. Fabric 0.12 writes record version 13, which can hold a tool result's media; the adapter stores each record as Fabric encoded it, so stored runs need no migration. `fabric_postgres-v0.10.0` remains the adapter for Fabric 0.11, `fabric_postgres-v0.9.0` the adapter for Fabric 0.10, `fabric_postgres-v0.8.0` the adapter for Fabric 0.9, and `fabric_postgres-v0.7.0` the adapter for Fabric 0.8. Move Fabric and the adapter together as the [Fabric migration guide](https://github.com/gleam-dream/fabric/blob/main/docs/MIGRATION.md#the-integrations-move-with-fabric-012) describes.
+Release `fabric_postgres-v0.11.0` requires `fabric >= 0.12.0 and < 0.13.0`. It changes no adapter API and no table. Fabric 0.12 writes record version 13, which can hold a tool result's media; the adapter stores each record as Fabric encoded it, so stored runs need no migration. Move Fabric and the adapter together as the [Fabric migration guide](https://github.com/gleam-dream/fabric/blob/main/docs/MIGRATION.md#the-integrations-move-with-fabric-012) describes.
 
 The package targets Erlang, requires Gleam 1.18 or later, and is tested against
 PostgreSQL 16. Its pog 4.1 and pgo 0.20 ranges match Grind's shared-pool requirements.
@@ -113,20 +113,11 @@ A live parent and an expired child retain independent leases.
 
 ## Record versions
 
-Agent readers accept versions 1–12; writers support 2–12 and default to 12.
-Imported initial history requires version 8; older writers refuse it before
-admission. Version 9 names delegations' child runs by derived ids; older writers
-keep numbered child ids, which every reader accepts. Version 10 records a
-handover (`policy.HandOver`); with an older writer a handover fails the run as a
-policy failure and the tool still never runs. Version 11 records the stubs and
-condensations of a view carried into a new run, a run's source run, reads called
-from a tool body and cached token counts; with an older writer such a start is
-refused before anything is stored, and a body's read gets `tool.Unavailable`.
-Version 12 records the status line that ended a request of an agent with a
-view, once a reply answers that request; a request that fails or times out
-records none. With an older writer the line is sent unrecorded. Graph
-readers accept 5–15 and write 15. Deploy compatible readers before enabling a
-newer writer or capability.
+The installed Fabric sets which record versions a node reads and writes;
+`store.with_record_version` documents what each version adds and what an older
+writer does instead. Deploy compatible readers before enabling a newer writer or
+capability. The [migration guide](https://github.com/gleam-dream/fabric/blob/main/docs/MIGRATION.md)
+gives the steps for each release.
 
 Configure the returned store value before starting it and use that value for
 every handle and sweeper. To select agent writer 2:

@@ -174,12 +174,13 @@ claim_take(Claim, Taker) ->
 
 %% --- the directory store ---------------------------------------------------
 %%
-%% <root>/<run>/<revision:20 digits>.json, one immutable file per revision.
+%% <root>/<run>/<revision:20 digits>.json, one file per revision.
 %% A revision is published by writing and fsyncing a temporary file in the
 %% run directory and hard-linking it under its revision name; the link fails
 %% with eexist when that revision was already published, which makes
-%% compare-and-set atomic across processes and VMs. Revisions are never
-%% deleted, so a revision name, once published, is never reused.
+%% compare-and-set atomic across processes and VMs.
+%% The name of a published revision is never removed or reused; the content
+%% of old revisions is dropped (empty_old).
 
 ensure_directory(Path) ->
     case filelib:ensure_path(Path) of
