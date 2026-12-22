@@ -15,5 +15,4 @@ json_blueprint = ">= 4.0.0 and < 5.0.0"
 sinal = ">= 0.2.0 and < 0.4.0"
 
 [dev-dependencies]
-simplifile = ">= 2.0.0 and < 3.0.0"
 gleeunit = ">= 1.0.0 and < 2.0.0"
