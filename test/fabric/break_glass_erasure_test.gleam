@@ -2,7 +2,6 @@ import fabric
 import fabric/internal/break_glass
 import fabric/internal/controller
 import fabric/internal/record
-import fabric/internal/runner
 import fabric/internal/store as store_core
 import fabric/model
 import fabric/run
@@ -266,15 +265,17 @@ pub fn a_lease_claimed_after_the_check_is_kept_test() -> Nil {
       process.new_name("erasure-race-store"),
       node: "here",
       lease: duration.milliseconds(1500),
-      backend: memory.backend,
+      // The erasure reads the run as ended with an expired lease; a
+      // recovery claims it right after that read, before the commit.
+      backend: backend.LeasedBackend(..memory.backend, get: fn(id) {
+        let read = memory.backend.get(id)
+        let assert Ok(_) =
+          memory.backend.claim_expired("recovery:2", 60_000, 10)
+        read
+      }),
     )
   let runs = support.started(runs)
-  // The erasure checks the run: it has ended and its lease has expired.
-  let assert Ok(#(entry, checked)) = runner.load(runs, "held")
-  // A recovery claims the run before the erasure commits.
-  let assert Ok(["held"]) =
-    memory.backend.claim_expired("recovery:2", 60_000, 10)
-  break_glass.erase_run(runs, entry, checked, erasure())
+  break_glass.erase(runs, "held", erasure())
   |> should.equal(Error(break_glass.NotFinished))
   let assert Ok(current) = memory.backend.get("held")
   current.revision |> should.equal(1)

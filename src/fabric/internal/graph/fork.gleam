@@ -354,16 +354,6 @@ pub fn unsettled(scope: Scope) -> List(Reference) {
   })
 }
 
-/// Includes terminal children: a join must not erase their retention links.
-pub fn owned(scope: Scope) -> List(Reference) {
-  select(scope, fn(status) {
-    case status {
-      Reserved | Admitted(_) -> True
-      Pending | Withdrawn | Rejected(_) -> False
-    }
-  })
-}
-
 fn uncertain(scope: Scope) -> List(Reference) {
   select(scope, fn(status) {
     case status {

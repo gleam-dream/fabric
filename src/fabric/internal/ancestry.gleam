@@ -189,19 +189,9 @@ pub fn resolve_root(
   id: String,
   parent: Option(run.Parent),
 ) -> Result(Root, backend.StoreError) {
-  resolve_root_within(runs, id, parent, max_links)
-}
-
-/// `resolve_root`, following at most `links` parent links.
-pub fn resolve_root_within(
-  runs: store.Store,
-  id: String,
-  parent: Option(run.Parent),
-  links: Int,
-) -> Result(Root, backend.StoreError) {
   case parent {
     None -> Ok(Exact(id))
-    Some(link) -> climb(runs, link, [id], None, links)
+    Some(link) -> climb(runs, link, [id], None, max_links)
   }
 }
 

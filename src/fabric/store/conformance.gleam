@@ -167,7 +167,7 @@ fn deadline_claims(backend: LeasedBackend) -> Result(Nil, String) {
 }
 
 fn fresh() -> String {
-  "run-" <> random_id()
+  "run-" <> ids.random()
 }
 
 fn expect(what: String, found: a, wanted: a) -> Result(Nil, String) {
@@ -868,7 +868,7 @@ fn disjoint_dependencies(backend: LeasedBackend) -> Result(Nil, String) {
 fn scheduled_claims(backend: LeasedBackend) -> Result(Nil, String) {
   use records <- result.try(
     list.try_map(list.repeat(Nil, 4), fn(_) {
-      let id = "poll-" <> random_id()
+      let id = "poll-" <> ids.random()
       let prepared =
         graph.Prepared(
           "observe",
@@ -950,8 +950,4 @@ pub type LeasedMemory {
 pub fn leased_memory() -> LeasedMemory {
   let memory = leased_memory.system()
   LeasedMemory(backend: memory.backend, advance: memory.advance)
-}
-
-fn random_id() -> String {
-  ids.random()
 }

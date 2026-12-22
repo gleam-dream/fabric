@@ -1354,10 +1354,6 @@ fn receive_next(runner: Runner(context)) -> Nil {
           Ok(runner)
         }
       }
-    live.Fence(_, reply) if runner.draining -> {
-      process.send(reply, False)
-      Ok(runner)
-    }
     live.Fence(id, reply) -> fence(runner, id, reply)
     live.Executed(executor.Reported(id, outcome)) ->
       apply(runner, controller.ToolReported(id, outcome))
@@ -2207,7 +2203,7 @@ pub type Burial {
 /// stored (`controller.never_started`), unless a record exists. A start or
 /// recovery of the child that races the cancellation then finds the run
 /// ended and never runs it; the tombstone reads as a missing child.
-pub fn bury(
+fn bury(
   store: Store,
   parent: State,
   action: ActionId,
@@ -2325,7 +2321,7 @@ pub fn cancel_unattended(
 /// place (`bury`, naming no agent), so that a start or recovery racing this
 /// cancellation never runs it; one that appears meanwhile is cancelled in
 /// turn.
-pub fn end_child(
+fn end_child(
   store: Store,
   parent: State,
   action: ActionId,
@@ -2367,7 +2363,7 @@ fn end_attached_child(
 }
 
 /// Delivers the end of a sub-agent run to its parent's delegation.
-pub fn deliver(setup: Setup(context), state: State) -> Nil {
+fn deliver(setup: Setup(context), state: State) -> Nil {
   case setup.parent, controller.child_result(state) {
     Some(_), Ok(result) -> notify_parent(setup, result)
     _, _ -> Nil
@@ -2493,7 +2489,7 @@ pub fn load_child(
   }
 }
 
-pub fn not_the_child(child: String) -> String {
+fn not_the_child(child: String) -> String {
   "the run "
   <> child
   <> " is not the child of this delegation: its record names another parent"
@@ -2897,12 +2893,12 @@ fn with_status_line(
   }
 }
 
-/// Exponential backoff: `initial` doubled per consecutive failure after the
-/// first, at most six times.
 /// The longest provider delay (`model.retry_after`) a retry waits: 10
 /// minutes.
 const max_provider_delay = 600_000
 
+/// Exponential backoff: `initial` doubled per consecutive failure after the
+/// first, at most six times.
 fn retry_delay(initial: Int, failures: Int) -> Int {
   case failures {
     0 -> 0

@@ -65,7 +65,7 @@ pub type Error {
 }
 
 /// The deadline of an approval request issued now, by the store's clock.
-pub fn approval_deadline(
+fn approval_deadline(
   runs: store.Store,
   options: Options,
 ) -> Result(Option(Int), Error) {
@@ -256,10 +256,7 @@ pub fn check_ancestry(runs: store.Store, state: g.State) -> Result(Nil, Error) {
   }
 }
 
-pub fn owner(
-  entry: store.Entry,
-  state: g.State,
-) -> Option(Subject(live.Message)) {
+fn owner(entry: store.Entry, state: g.State) -> Option(Subject(live.Message)) {
   case entry.live {
     Some(store.GraphLive(incarnation:, mailbox:, ..))
       if incarnation == state.incarnation
@@ -954,7 +951,7 @@ fn settle(
   }
 }
 
-pub fn checked_fork(
+fn checked_fork(
   runs: store.Store,
   work: live.Work,
   activation: g.Activation,
@@ -1353,7 +1350,7 @@ fn ordinary_result_event(
 }
 
 /// Callback failures keep the original output, never repeat its operation.
-pub fn completion_event(
+fn completion_event(
   work: live.Work,
   options: Options,
   state: g.State,

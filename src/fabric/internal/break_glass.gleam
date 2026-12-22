@@ -162,7 +162,7 @@ fn erasable(entry: store.Entry, state: State) -> Result(Nil, Error) {
 
 /// Erases `erasure` from one run that `erasable` admitted as `entry`, and
 /// returns how many occurrences it replaced.
-pub fn erase_run(
+fn erase_run(
   runs: store.Store,
   entry: store.Entry,
   before: State,

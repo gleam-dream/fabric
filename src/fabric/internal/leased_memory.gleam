@@ -32,14 +32,6 @@ pub fn system() -> Memory {
   new(clock.now)
 }
 
-/// The backend on a clock that stands still unless `advance` moves it: no
-/// lease expires by the passing of time, so a test that must not depend on
-/// how fast the machine runs moves the clock itself.
-pub fn frozen() -> Memory {
-  let start = clock.now()
-  new(fn() { start })
-}
-
 type Row {
   Row(
     revision: Int,
@@ -66,7 +58,8 @@ type LeasedRequest {
   Advance(Int, Subject(Nil))
 }
 
-fn new(clock: fn() -> Int) -> Memory {
+/// The backend on `clock`, in milliseconds, moved forward by `advance`.
+pub fn new(clock: fn() -> Int) -> Memory {
   let ready = process.new_subject()
   let owner = process.self()
   process.spawn_unlinked(fn() {

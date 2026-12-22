@@ -23,7 +23,7 @@ import gleam/result
 import gleam/string
 import sinal/correlation
 
-pub const format = "fabric.graph"
+const format = "fabric.graph"
 
 pub const version = 15
 
