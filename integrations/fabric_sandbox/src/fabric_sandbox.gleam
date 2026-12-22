@@ -258,9 +258,10 @@ pub fn held(sandbox: Sandbox) -> List(#(String, Int)) {
 /// sandbox or the storage did not answer what decides that, both read as a
 /// tree that could not be read.
 ///
-/// A copy the reader's own family left needs no more. For any other, the
-/// families the reader carries on from are looked up once, held or not,
-/// and that one answer decides every copy.
+/// A live copy never waits for the storage's load: one the reader's own
+/// family left needs nothing more, and any other only the runs the reader
+/// carries on from. Those are looked up once, held or not, and that one
+/// answer decides every copy.
 fn tree_workspace(
   sandbox: Sandbox,
   reader: Holder,
@@ -273,25 +274,25 @@ fn tree_workspace(
     workspace.parse_tree(id)
     |> result.replace_error("no tree has the id " <> id),
   )
-  let own = fn(held: Holder) { held.root == reader.root }
   let found = find(sandbox, tree_id)
   let live = case found {
-    Ok(Some(copy)) -> [copy]
-    _ -> []
+    Ok(copy) -> copy
+    Error(Nil) -> None
   }
-  use _ <- result.try_recover(copy_left_by(live, own))
+  let own = fn(held: Holder) { held.root == reader.root }
+  use _ <- result.try_recover(left_by(live, own))
+  let #(sources, known) = sources(sandbox, reader.source, [], 64)
+  let readable = fn(held) {
+    own(held) || in_scope(sandbox, reader, sources, held)
+  }
+  use _ <- result.try_recover(left_by(live, readable))
   let loaded = sandbox.persistence.load(tree_id)
   let saved = case loaded {
-    Ok(Stored(files:, saves:)) -> [
-      #(workspace.restore(sandbox.limits, files), list.map(saves, holder)),
-    ]
-    Error(_) -> []
+    Ok(Stored(files:, saves:)) ->
+      Some(#(workspace.restore(sandbox.limits, files), list.map(saves, holder)))
+    Error(_) -> None
   }
-  use _ <- result.try_recover(copy_left_by(saved, own))
-  let #(sources, known) = sources(sandbox, reader.source, [], 64)
-  use _ <- result.try_recover(
-    copy_left_by(list.append(live, saved), in_scope(sandbox, reader, sources, _)),
-  )
+  use _ <- result.try_recover(left_by(saved, readable))
   case loaded, found, known {
     Error(LoadUnavailable(reason)), _, _ -> unreadable(reason)
     _, Error(Nil), _ -> unreadable(unanswered)
@@ -300,13 +301,19 @@ fn tree_workspace(
   }
 }
 
-/// The first of `copies` that a holder who `may` be read left.
-fn copy_left_by(
-  copies: List(#(Workspace, List(Holder))),
+/// The tree of `copy`, if a holder who `may` be read left it.
+fn left_by(
+  copy: Option(#(Workspace, List(Holder))),
   may: fn(Holder) -> Bool,
 ) -> Result(Workspace, Nil) {
-  list.find(copies, fn(copy) { list.any(copy.1, may) })
-  |> result.map(fn(copy) { copy.0 })
+  case copy {
+    Some(#(tree, holders)) ->
+      case list.any(holders, may) {
+        True -> Ok(tree)
+        False -> Error(Nil)
+      }
+    None -> Error(Nil)
+  }
 }
 
 const unanswered = "the sandbox did not answer"
