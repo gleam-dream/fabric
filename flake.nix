@@ -29,7 +29,6 @@
             ".render/**"
             "**/.render/**"
             "build/**"
-            ".artifacts/**"
             # Captured upstream/legacy bytes and frozen datasets are evidence.
             "test/oracle/**"
             "test/fixtures/records/**"
