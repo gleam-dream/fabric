@@ -20,7 +20,7 @@ import fabric_sandbox/workspace
 import gleam/erlang/process
 import gleam/json
 import gleam/list
-import gleam/option.{None}
+import gleam/option.{None, Some}
 import gleam/otp/actor
 import gleam/result
 import gleam/string
@@ -718,6 +718,124 @@ pub fn a_tree_scope_widens_reads_test() {
   assert theirs == "true\tsecret"
 }
 
+/// The answer of a run `id` that carries on from `source` and evaluates
+/// `code` in one call.
+fn carry_on(
+  sandbox: Sandbox,
+  id: run.RunId,
+  source: run.RunId,
+  code: String,
+) -> String {
+  let assert Ok(coder) =
+    agent.build(fn() {
+      agent.new(
+        "coder",
+        support.scripted([code]),
+        [fabric_sandbox.tool(sandbox)],
+        policy.always_allow(),
+      )
+    })
+  let assert Ok(start) = input.new([], "carry on")
+  let assert Ok(handle) =
+    fabric.start_with_input(
+      support.store(),
+      coder,
+      id:,
+      context: Nil,
+      input: input.with_source(start, source),
+      correlation: None,
+    )
+  let assert Ok(run.Finished(run.Completed(answer))) =
+    fabric.await(handle, within: duration.seconds(30))
+  answer
+}
+
+/// A live tree the run may read, as its source's or by the sandbox's scope,
+/// is read from the sandbox alone: storage that never answers a load does
+/// not hold the read up.
+pub fn a_live_tree_in_scope_never_waits_for_storage_test() {
+  let loads = process.new_subject()
+  let stored =
+    persistence.Persistence(
+      save: fn(_, _) { Ok(Nil) },
+      saves: fn(_) { Ok([]) },
+      load: fn(tree) {
+        process.send(loads, workspace.tree_to_string(tree))
+        process.receive_forever(process.new_subject())
+      },
+    )
+  use #(source, scope) <- list.each([
+    #(Some(run.new_id()), fn(_, _) { False }),
+    #(None, fn(_, _) { True }),
+  ])
+  let sandbox =
+    fabric_sandbox.new(process.new_name("delegation-sandbox"))
+    |> fabric_sandbox.with_persistence(stored)
+    |> fabric_sandbox.with_tree_scope(scope)
+  let assert Ok(Nil) = fabric_sandbox.start(sandbox)
+  let writer = option.unwrap(source, run.new_id())
+  let assert [written] =
+    support.run(support.store(), sandbox, writer, ["fs.write('a', 'shared')"])
+  let code =
+    "print(fs.read_tree('"
+    <> tree_of(written)
+    <> "', 'a'))\nprint(fs.list_tree('"
+    <> tree_of(written)
+    <> "')[1])"
+  let answer = process.new_subject()
+  process.spawn(fn() {
+    process.send(
+      answer,
+      carry_on(sandbox, run.new_id(), option.unwrap(source, run.new_id()), code),
+    )
+  })
+  let answered = process.receive(answer, 5000)
+  assert process.receive(loads, 0) == Error(Nil)
+  let assert Ok(text) = answered
+  assert string.contains(text, "shared\na\n")
+}
+
+/// A run reads a saved tree of its own while the lookup of the runs it
+/// carries on from fails.
+pub fn a_runs_own_saved_tree_is_read_while_its_source_is_unknown_test() {
+  let id = run.new_id()
+  let me = run.id_to_string(id)
+  let empty = workspace.tree(workspace.new(workspace.limits()))
+  let mine =
+    persistence.Saved(
+      owner: me,
+      root: me,
+      source: None,
+      turn: 0,
+      call: "earlier",
+      started_from: empty,
+      tree: empty,
+    )
+  let stored =
+    persistence.Persistence(
+      save: fn(_, _) { Ok(Nil) },
+      saves: fn(owner) {
+        case owner == me {
+          True -> Ok([mine])
+          False -> Error("storage down")
+        }
+      },
+      load: fn(_) { Ok(persistence.Stored([#("a", <<"mine">>)], [mine])) },
+    )
+  let sandbox =
+    fabric_sandbox.new(process.new_name("delegation-sandbox"))
+    |> fabric_sandbox.with_persistence(stored)
+  let assert Ok(Nil) = fabric_sandbox.start(sandbox)
+  let answer =
+    carry_on(
+      sandbox,
+      id,
+      run.new_id(),
+      "print(fs.read_tree('00000000000000000000000000000001', 'a'))",
+    )
+  assert string.contains(answer, "mine\n")
+}
+
 /// While the saves of the source run cannot be read, the runs beyond it are
 /// not known: a tree one of them may have left could not be read, and a tree
 /// no one holds answers the same.
@@ -759,27 +877,7 @@ pub fn a_tree_reads_as_unreadable_while_the_source_is_unknown_test() {
     |> fabric_sandbox.with_persistence(stored)
   let assert Ok(Nil) = fabric_sandbox.start(sandbox)
   let read = fn(tree) { "print(pcall(fs.read_tree, '" <> tree <> "', 'a'))\n" }
-  let assert Ok(coder) =
-    agent.build(fn() {
-      agent.new(
-        "coder",
-        support.scripted([read(held) <> read(missing)]),
-        [fabric_sandbox.tool(sandbox)],
-        policy.always_allow(),
-      )
-    })
-  let assert Ok(start) = input.new([], "carry on")
-  let assert Ok(handle) =
-    fabric.start_with_input(
-      support.store(),
-      coder,
-      id:,
-      context: Nil,
-      input: input.with_source(start, run.new_id()),
-      correlation: None,
-    )
-  let assert Ok(run.Finished(run.Completed(answer))) =
-    fabric.await(handle, within: duration.seconds(30))
+  let answer = carry_on(sandbox, id, run.new_id(), read(held) <> read(missing))
   let assert [theirs, nobodys, ..] = string.split(answer, "\n")
   assert string.contains(
     theirs,
@@ -825,9 +923,9 @@ pub fn a_brief_lookup_failure_does_not_tell_a_held_tree_apart_test() {
           _, _ -> Ok([])
         }
       },
-      // Reading a tree of the run's own looks no source up, so it arms the
-      // failure for the read after it. A call loads a tree once, so each
-      // read is armed by its own.
+      // A read looks the source up before it loads, so loading a tree of the
+      // run's own arms the failure for the read after it. A call loads a
+      // tree once, so each read is armed by its own.
       load: fn(tree) {
         case list.contains(own, workspace.tree_to_string(tree)) {
           True -> {
@@ -854,27 +952,8 @@ pub fn a_brief_lookup_failure_does_not_tell_a_held_tree_apart_test() {
     <> tree
     <> "', 'a'))\n"
   }
-  let assert Ok(coder) =
-    agent.build(fn() {
-      agent.new(
-        "coder",
-        support.scripted([read(first, held) <> read(second, missing)]),
-        [fabric_sandbox.tool(sandbox)],
-        policy.always_allow(),
-      )
-    })
-  let assert Ok(start) = input.new([], "carry on")
-  let assert Ok(handle) =
-    fabric.start_with_input(
-      support.store(),
-      coder,
-      id:,
-      context: Nil,
-      input: input.with_source(start, source),
-      correlation: None,
-    )
-  let assert Ok(run.Finished(run.Completed(answer))) =
-    fabric.await(handle, within: duration.seconds(30))
+  let answer =
+    carry_on(sandbox, id, source, read(first, held) <> read(second, missing))
   let assert [theirs, nobodys, ..] = string.split(answer, "\n")
   assert string.contains(
     nobodys,
