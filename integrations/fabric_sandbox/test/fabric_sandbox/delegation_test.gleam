@@ -21,6 +21,7 @@ import gleam/erlang/process
 import gleam/json
 import gleam/list
 import gleam/option.{None}
+import gleam/otp/actor
 import gleam/result
 import gleam/string
 import gleam/time/duration
@@ -785,6 +786,123 @@ pub fn a_tree_reads_as_unreadable_while_the_source_is_unknown_test() {
     "the tree " <> held <> " could not be read: storage down",
   )
   assert string.replace(theirs, held, missing) == nobodys
+}
+
+/// A lookup of the source run that fails once and would then succeed decides
+/// a read the same way for a tree another family's live workspace holds as
+/// for a tree no one holds.
+pub fn a_brief_lookup_failure_does_not_tell_a_held_tree_apart_test() {
+  let id = run.new_id()
+  let me = run.id_to_string(id)
+  let source = run.new_id()
+  let failing = failing_once()
+  let empty = workspace.tree(workspace.new(workspace.limits()))
+  let mine =
+    persistence.Saved(
+      owner: me,
+      root: me,
+      source: None,
+      turn: 0,
+      call: "earlier",
+      started_from: empty,
+      tree: empty,
+    )
+  let own = [
+    "00000000000000000000000000000001", "00000000000000000000000000000002",
+  ]
+  let assert [first, second] = own
+  let stored =
+    persistence.Persistence(
+      save: fn(_, _) { Ok(Nil) },
+      saves: fn(owner) {
+        case owner == me, owner == run.id_to_string(source) {
+          True, _ -> Ok([mine])
+          _, True ->
+            case process.call(failing, 1000, Take) {
+              True -> Error("storage down")
+              False -> Ok([])
+            }
+          _, _ -> Ok([])
+        }
+      },
+      // Reading a tree of the run's own looks no source up, so it arms the
+      // failure for the read after it. A call loads a tree once, so each
+      // read is armed by its own.
+      load: fn(tree) {
+        case list.contains(own, workspace.tree_to_string(tree)) {
+          True -> {
+            process.send(failing, Arm)
+            Ok(persistence.Stored([#("a", <<"1">>)], [mine]))
+          }
+          False -> Error(persistence.NotRetained)
+        }
+      },
+    )
+  let sandbox =
+    fabric_sandbox.new(process.new_name("delegation-sandbox"))
+    |> fabric_sandbox.with_persistence(stored)
+  let assert Ok(Nil) = fabric_sandbox.start(sandbox)
+  let assert [written] =
+    support.run(support.store(), sandbox, run.new_id(), [
+      "fs.write('a', 'secret')",
+    ])
+  let held = tree_of(written)
+  let read = fn(arming, tree) {
+    "fs.read_tree('"
+    <> arming
+    <> "', 'a')\nprint(pcall(fs.read_tree, '"
+    <> tree
+    <> "', 'a'))\n"
+  }
+  let assert Ok(coder) =
+    agent.build(fn() {
+      agent.new(
+        "coder",
+        support.scripted([read(first, held) <> read(second, missing)]),
+        [fabric_sandbox.tool(sandbox)],
+        policy.always_allow(),
+      )
+    })
+  let assert Ok(start) = input.new([], "carry on")
+  let assert Ok(handle) =
+    fabric.start_with_input(
+      support.store(),
+      coder,
+      id:,
+      context: Nil,
+      input: input.with_source(start, source),
+      correlation: None,
+    )
+  let assert Ok(run.Finished(run.Completed(answer))) =
+    fabric.await(handle, within: duration.seconds(30))
+  let assert [theirs, nobodys, ..] = string.split(answer, "\n")
+  assert string.contains(
+    nobodys,
+    "the tree " <> missing <> " could not be read: storage down",
+  )
+  assert string.replace(theirs, held, missing) == nobodys
+}
+
+type Failing {
+  Arm
+  /// Answers whether this lookup fails; the next one does not.
+  Take(reply: process.Subject(Bool))
+}
+
+fn failing_once() -> process.Subject(Failing) {
+  let assert Ok(started) =
+    actor.new(False)
+    |> actor.on_message(fn(armed, message) {
+      case message {
+        Arm -> actor.continue(True)
+        Take(reply) -> {
+          process.send(reply, armed)
+          actor.continue(False)
+        }
+      }
+    })
+    |> actor.start
+  started.data
 }
 
 const counter =
