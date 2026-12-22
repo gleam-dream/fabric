@@ -11,12 +11,18 @@ evaluators() ->
               undefined -> false
           end].
 
-%% Suspends the process registered under Name, then kills it after half a
-%% second, so that a request sent meanwhile ends with its monitor.
+%% Kills the sandbox registered under Name and puts a process in its place
+%% that goes down when it is asked for a tree, without answering, so that the
+%% request ends with its monitor however late it is sent.
 stall(Name) ->
     Pid = whereis(Name),
-    erlang:suspend_process(Pid),
-    spawn(fun() -> timer:sleep(500), exit(Pid, kill) end),
+    Down = erlang:monitor(process, Pid),
+    exit(Pid, kill),
+    receive {'DOWN', Down, process, Pid, _} -> ok end,
+    Stalled = spawn(fun() ->
+        receive {Name, {find, _, _}} -> ok end
+    end),
+    true = register(Name, Stalled),
     nil.
 
 %% Starts an evaluator-like process that sets up the watchdog for a caller

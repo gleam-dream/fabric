@@ -368,8 +368,8 @@ pub fn an_unanswered_tree_read_is_not_a_missing_tree_test() {
   )
 }
 
-/// Stops the process registered under `name` from handling messages, then
-/// kills it half a second later.
+/// Replaces the sandbox registered under `name` with a process that goes
+/// down when it is asked for a tree, without answering.
 @external(erlang, "fabric_sandbox_test_ffi", "stall")
 fn stall(name: process.Name(message)) -> Nil
 
