@@ -9,13 +9,12 @@ gleam = ">= 1.18.0"
 
 [dependencies]
 gleam_stdlib = ">= 0.70.0 and < 2.0.0"
-gleam_erlang = ">= 1.0.0 and < 2.0.0"
-gleam_http = ">= 4.4.0 and < 5.0.0"
-gleam_otp = ">= 1.0.0 and < 2.0.0"
-gleam_time = ">= 1.11.0 and < 2.0.0"
 fabric = { path = "../.." }
-json_blueprint = ">= 4.0.0 and < 5.0.0"
 hellhound = ">= 0.5.0 and < 0.6.0"
 
 [dev-dependencies]
+gleam_erlang = ">= 1.0.0 and < 2.0.0"
+gleam_otp = ">= 1.0.0 and < 2.0.0"
+gleam_time = ">= 1.11.0 and < 2.0.0"
+json_blueprint = ">= 4.0.0 and < 5.0.0"
 gleeunit = ">= 1.0.0 and < 2.0.0"

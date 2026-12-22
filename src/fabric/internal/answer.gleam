@@ -69,7 +69,7 @@ pub fn check(answer: Answer(answer)) -> fn(String) -> Result(Nil, String) {
   fn(raw) { answer.decode(raw) |> result.replace(Nil) }
 }
 
-pub fn outcome(
+fn outcome(
   answer: Answer(answer),
   outcome: Outcome(String),
 ) -> Outcome(answer) {

@@ -127,8 +127,7 @@ pub fn runtime(
                     controller.ToolStarting(action.id),
                   ))
                   let outcome =
-                    registry.invoke(
-                      env.registry,
+                    registry.handler(env.registry, action.call.name)(
                       context,
                       tool.Call(
                         run: run_id.from_string(state.run),
@@ -138,7 +137,6 @@ pub fn runtime(
                         source: None,
                         reads: tool.no_reads(),
                       ),
-                      action.call.name,
                       action.call.arguments_json,
                       fn(_, _) { Error(tool.NotAwaited) },
                     )

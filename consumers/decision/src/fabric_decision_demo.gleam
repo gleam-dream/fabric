@@ -18,10 +18,6 @@ import json/blueprint/codec
 import llm_wire
 import llm_wire/openai
 
-pub fn decision_codec() -> codec.Codec(routing.Decision) {
-  routing.decision_codec()
-}
-
 /// The review request for one statement: the identity `arithmetic-review`
 /// version 1 owns this prompt and its 64-token bound.
 pub fn review_request(
@@ -49,7 +45,7 @@ pub fn runtime(
     llm.decision(
       run.DefinitionId("arithmetic-review", 1),
       input: codec.string(),
-      output: decision_codec(),
+      output: routing.decision_codec(),
       name: "review",
       call: fn(_, input) {
         llm.call(
@@ -111,7 +107,10 @@ pub fn main() -> Nil {
   let assert [review, terminal] = done.receipts
   terminal.node |> io.println
   let assert Ok(receipt) =
-    codec.decode_json(llm.receipt_codec(decision_codec()), review.output_json)
+    codec.decode_json(
+      llm.receipt_codec(routing.decision_codec()),
+      review.output_json,
+    )
   io.println("requested model: " <> receipt.model)
   case receipt.outcome {
     llm.Answer(_, raw) -> io.println("typed answer: " <> raw)

@@ -3,6 +3,7 @@ import fabric/graph/llm
 import fabric/run
 import fabric/store
 import fabric_decision_demo as demo
+import fabric_decision_demo/routing
 import gleam/dynamic/decode
 import gleam/erlang/process
 import gleam/json
@@ -44,7 +45,7 @@ pub fn replacing_decision_production_preserves_typed_graph_routes_test() {
     let assert Ok(expected) =
       llm_wire.prepare(
         testing.config(),
-        request |> llm_wire.with_output("review", demo.decision_codec()),
+        request |> llm_wire.with_output("review", routing.decision_codec()),
       )
     let assert Ok(client) =
       http_testing.playback(
@@ -69,7 +70,7 @@ pub fn replacing_decision_production_preserves_typed_graph_routes_test() {
     terminal.node |> should.equal(example.2)
     let assert Ok(receipt) =
       codec.decode_json(
-        llm.receipt_codec(demo.decision_codec()),
+        llm.receipt_codec(routing.decision_codec()),
         review.output_json,
       )
     receipt.usage |> should.equal(Some(usage))

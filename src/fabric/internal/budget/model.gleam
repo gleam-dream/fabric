@@ -64,7 +64,7 @@ pub fn usage(state: State) -> Usage {
 
 /// Identity excludes a child's asserted depth: a repeated child ID with a
 /// different depth is a conflict, not another child reservation.
-pub fn identity(claim: Claim) -> String {
+fn identity(claim: Claim) -> String {
   let fields = case claim {
     GraphAttempt(run, activation, attempt) -> [
       json.string("graph"),

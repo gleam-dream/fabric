@@ -54,8 +54,7 @@ pub fn questions() -> question.Batch(Answers) {
   let second = question.ask("decision", choice)
   let third = question.ask("quality", score)
   let rest = question.combine(second, third)
-  let batch = question.combine(first, rest)
-  batch
+  question.combine(first, rest)
 }
 
 pub fn runtime(

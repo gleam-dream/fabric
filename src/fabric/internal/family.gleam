@@ -30,8 +30,7 @@ pub type Child {
 }
 
 /// Reads `id` and its active descendants. Records are read one by one, so
-/// a caller that needs a consistent picture compares two reads
-/// (`fingerprint`).
+/// the family can change between them (`load_settled`).
 pub fn load(store: store.Store, id: String) -> Result(Node, ReadError) {
   use #(entry, state) <- result.map(runner.load(store, id))
   with_children(store, id, entry, state)
@@ -211,21 +210,6 @@ pub fn own_pending(state: State) -> List(PendingApproval) {
       })
     _ -> []
   }
-}
-
-/// Every record of the family with its revision and whether this store
-/// knows a runner for it: two equal fingerprints read one after the other
-/// saw one consistent family.
-pub fn fingerprint(node: Node) -> List(#(String, Int, Bool)) {
-  [
-    #(node.id, node.entry.revision, runner.driven(node.entry, node.state)),
-    ..list.flat_map(node.children, fn(child) {
-      case child.node {
-        Ok(node) -> fingerprint(node)
-        Error(_) -> [#(child.id, 0, False)]
-      }
-    })
-  ]
 }
 
 /// Every run id of the family.

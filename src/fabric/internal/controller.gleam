@@ -2809,7 +2809,7 @@ pub fn as_text(content: String) -> String {
 }
 
 /// What the model receives for a tool output that is an empty string.
-pub const empty_text = "(empty)"
+const empty_text = "(empty)"
 
 fn describe(limit: run.DelegationLimit) -> String {
   case limit {

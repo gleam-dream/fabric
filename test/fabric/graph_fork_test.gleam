@@ -63,6 +63,19 @@ fn observe(
   restored(next)
 }
 
+/// The members admitted or reserved, whatever became of them since: a join
+/// keeps their references.
+fn owned(scope: fork.Scope) -> List(value.Reference) {
+  fork.snapshot(scope).members
+  |> list.index_map(fn(member, index) { #(reference(scope, index + 1), member) })
+  |> list.filter_map(fn(entry) {
+    case { entry.1 }.status {
+      value.Reserved | value.Admitted(_) -> Ok(entry.0)
+      value.Pending | value.Withdrawn | value.Rejected(_) -> Error(Nil)
+    }
+  })
+}
+
 // F2: a waiting child consumes capacity; later members cannot skip admission.
 pub fn bounded_map_releases_capacity_only_for_settled_members_test() {
   let scope = fresh(3, 1)
@@ -75,7 +88,7 @@ pub fn bounded_map_releases_capacity_only_for_settled_members_test() {
   let scope = admit(scope, 2) |> observe(2, value.Succeeded("20"))
   let scope = admit(scope, 3) |> observe(3, value.Succeeded("30"))
   fork.join(scope) |> should.equal(fork.Ready(Ok(["10", "20", "30"])))
-  fork.owned(scope)
+  owned(scope)
   |> should.equal([
     reference(scope, 1),
     reference(scope, 2),
@@ -136,7 +149,7 @@ pub fn failure_settles_admitted_siblings_and_keeps_late_success_as_evidence_test
   |> should.equal(
     Ok(value.Member(request(), value.Admitted(value.Succeeded("7")))),
   )
-  fork.owned(scope) |> should.equal([reference(scope, 1), failed])
+  owned(scope) |> should.equal([reference(scope, 1), failed])
   fork.cancel(scope) |> should.equal(scope)
 }
 
@@ -146,7 +159,7 @@ pub fn rejected_admission_stops_the_scope_without_owning_that_child_test() {
   let failed = reference(scope, 2)
   let assert Ok(scope) = fork.reject(scope, failed, "child budget exhausted")
   let scope = restored(scope)
-  fork.owned(scope) |> should.equal([reference(scope, 1)])
+  owned(scope) |> should.equal([reference(scope, 1)])
   fork.unsettled(scope) |> should.equal([reference(scope, 1)])
   fork.observe(scope, failed, value.Succeeded("2"))
   |> should.equal(Error(fork.NotAdmitted))
@@ -170,13 +183,13 @@ pub fn cancellation_preserves_uncertainty_until_child_settlement_test() {
   fork.join(scope) |> should.equal(fork.Unresolved([reference(scope, 1)]))
   let scope = observe(scope, 1, value.Succeeded("1"))
   fork.join(scope) |> should.equal(fork.Ready(Error(value.CancelledByCaller)))
-  fork.owned(scope) |> should.equal([reference(scope, 1), reference(scope, 2)])
+  owned(scope) |> should.equal([reference(scope, 1), reference(scope, 2)])
 }
 
 // F6: a ready join is not a committed parent result; stop still wins here.
 pub fn cancellation_before_admission_or_join_leaves_no_new_business_work_test() {
   let pending = fresh(2, 2) |> fork.cancel |> restored
-  fork.owned(pending) |> should.equal([])
+  owned(pending) |> should.equal([])
   fork.next(pending) |> should.equal(None)
   fork.join(pending) |> should.equal(fork.Ready(Error(value.CancelledByCaller)))
   let completed = fresh(1, 1) |> admit(1) |> observe(1, value.Succeeded("1"))
@@ -223,7 +236,7 @@ pub fn uncertainty_does_not_free_capacity_or_discard_other_results_test() {
 pub fn empty_oversized_and_invalid_membership_have_explicit_outcomes_test() {
   let empty = fresh(0, 1)
   fork.next(empty) |> should.equal(None)
-  fork.owned(empty) |> should.equal([])
+  owned(empty) |> should.equal([])
   fork.join(empty) |> should.equal(fork.Ready(Ok([])))
   let occurrence = fork.snapshot(empty).occurrence
   fork.new(occurrence, [request(), request()], 1, 1)

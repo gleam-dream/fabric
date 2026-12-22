@@ -10,6 +10,7 @@ import fabric/internal/ancestry
 import fabric/internal/controller
 import fabric/internal/graph/record as graph_record
 import fabric/internal/graph/runner as graph_runner
+import fabric/internal/ids
 import fabric/internal/record
 import fabric/internal/runner
 import fabric/internal/store as store_core
@@ -293,33 +294,37 @@ pub fn an_unreadable_or_overlong_chain_is_inferred_test() {
   // A run id derives from its parent's, so stored records cannot form a
   // cycle; a chain longer than the bound ends there.
   let assert Ok(base) = record.decode(fixture(grandchild))
-  let ids =
-    list.repeat(Nil, 6)
-    |> list.index_map(fn(_, i) { "deep" <> string.repeat("-1", i + 1) })
-  let records =
-    list.map(ids, fn(id) {
-      let parent = string.drop_end(id, 2)
-      let link = run.AgentParent(support.id(parent), run.ActionId(1, "r1"))
-      let state =
-        controller.State(
-          ..base,
-          run: id,
-          parent: Some(link),
-          root: parent,
-          root_exact: False,
-        )
-      #(id, record.encode(state))
+  let chain = fn(ids) {
+    use #(parent, id) <- list.map(list.window_by_2(ids))
+    let link = run.AgentParent(support.id(parent), run.ActionId(1, "r1"))
+    let state =
+      controller.State(
+        ..base,
+        run: id,
+        parent: Some(link),
+        root: parent,
+        root_exact: False,
+      )
+    #(id, record.encode(state))
+  }
+  let short =
+    list.repeat(Nil, 7)
+    |> list.index_map(fn(_, i) { "deep" <> string.repeat("-1", i) })
+  let long =
+    list.scan(list.repeat(Nil, ancestry.max_links + 3), "far", fn(parent, _) {
+      ids.agent_child(parent, 1, "r1")
     })
   let dir = restart.temp_dir()
-  let runs = stored(dir, records)
-  let deepest = "deep-1-1-1-1-1-1"
-  let assert Ok(#(_, state)) = runner.load(runs, deepest)
+  let runs = stored(dir, list.append(chain(short), chain(["far", ..long])))
   // The root run `deep` is missing.
+  let assert Ok(#(_, state)) = runner.load(runs, "deep-1-1-1-1-1-1")
   #(state.root, state.root_exact) |> should.equal(#("deep-1", False))
-  ancestry.resolve_root_within(runs, deepest, state.parent, 3)
-  |> should.equal(
-    Ok(ancestry.Inferred("deep-1-1-1", "deep-1-1", o.AncestryTooLong)),
-  )
+  // The climb from the last of `long` ends `max_links` ancestors above it.
+  let assert [_, unread, last_read, ..] = long
+  let assert Ok(deepest) = list.last(long)
+  let assert Ok(#(_, state)) = runner.load(runs, deepest)
+  ancestry.resolve_root(runs, deepest, state.parent)
+  |> should.equal(Ok(ancestry.Inferred(last_read, unread, o.AncestryTooLong)))
   restart.remove_dir(dir)
 }
 

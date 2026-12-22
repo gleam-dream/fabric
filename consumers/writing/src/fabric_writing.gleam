@@ -27,7 +27,7 @@ pub fn runtime(
 ) -> graph.Runtime(Nil, State, Outcome) {
   let source =
     definition.node(
-      node("source"),
+      definition.node_id("source"),
       file.loader(),
       fn(state) {
         case state {
@@ -38,14 +38,14 @@ pub fn runtime(
       fn(_, draft) {
         Ok(definition.Continue(
           Working(domain.Generating, draft),
-          node("generate"),
+          definition.node_id("generate"),
         ))
       },
-      [node("generate")],
+      [definition.node_id("generate")],
     )
   let generate =
     definition.node(
-      node("generate"),
+      definition.node_id("generate"),
       generator,
       select(domain.Generating),
       fn(state, receipt) {
@@ -54,14 +54,14 @@ pub fn runtime(
         let text = domain.Text(..current.text, body:)
         definition.Continue(
           Working(domain.Reviewing, domain.Draft(text, current.generation + 1)),
-          node("review"),
+          definition.node_id("review"),
         )
       },
-      [node("review")],
+      [definition.node_id("review")],
     )
   let review =
     definition.node(
-      node("review"),
+      definition.node_id("review"),
       reviewer.operation,
       select(domain.Reviewing),
       fn(state, receipt) {
@@ -71,22 +71,22 @@ pub fn runtime(
           domain.Approve ->
             definition.Continue(
               Working(domain.Publishing, current),
-              node("publish"),
+              definition.node_id("publish"),
             )
           domain.Revise if current.generation < 3 ->
             definition.Continue(
               Working(domain.Generating, current),
-              node("generate"),
+              definition.node_id("generate"),
             )
           domain.Revise -> definition.Finish(state, domain.RevisionLimit)
           domain.Reject -> definition.Finish(state, domain.Rejected)
         }
       },
-      [node("generate"), node("publish")],
+      [definition.node_id("generate"), definition.node_id("publish")],
     )
   let publish =
     definition.node(
-      node("publish"),
+      definition.node_id("publish"),
       publisher,
       select(domain.Publishing),
       fn(state, artifact) {
@@ -98,7 +98,7 @@ pub fn runtime(
     definition.build(
       definition.new(
         run.DefinitionId("source-writing", 1),
-        entry: node("source"),
+        entry: definition.node_id("source"),
         nodes: [source, generate, review, publish],
         state: domain.state_codec(),
         answer: domain.outcome_codec(),
@@ -146,9 +146,4 @@ fn select(stage: domain.Stage) -> fn(State) -> Result(Draft, String) {
       _ -> Error("unexpected writing stage")
     }
   }
-}
-
-fn node(name: String) -> definition.NodeId {
-  let id = definition.node_id(name)
-  id
 }

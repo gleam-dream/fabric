@@ -50,8 +50,6 @@ it does not wrap formatting or design validation.
 <!-- agent-skills:begin -->
 <!-- framework-commit: cab7c0590036edaa66d8430cc5016399a9fd2c71 origin: git@github.com:lostbean/skills.git -->
 
-(Updated for the repository validation policy.)
-
 ## Agent skills
 
 **Design layer** — `docs/design/design.typ` describes the design,

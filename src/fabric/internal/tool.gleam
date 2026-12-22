@@ -423,10 +423,6 @@ pub fn name(tool: Tool(context, call, refusal)) -> String {
   tool.name
 }
 
-pub fn description(tool: Tool(context, call, refusal)) -> String {
-  tool.description
-}
-
 pub fn input_schema(
   tool: Tool(context, call, refusal),
 ) -> Result(codec.Schema, codec.SchemaError) {

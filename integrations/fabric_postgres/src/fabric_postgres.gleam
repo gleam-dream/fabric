@@ -189,7 +189,7 @@ pub fn migrate(settings: Settings) -> Result(Nil, MigrateError) {
 }
 
 /// The leased backend over `fabric_runs` in the configured schema.
-/// Use it for `fabric/testing` conformance checks or application wrappers.
+/// Use it for `fabric/store/conformance` checks or application wrappers.
 pub fn backend(settings: Settings) -> LeasedBackend {
   backend.new(settings.connection, table(settings))
 }

@@ -54,7 +54,7 @@ pub type ToolLimit {
 pub const max_settlement_bound = 4_294_967_295
 
 /// The most attempts `tool.with_replay` allows.
-pub const max_replay_attempts = 100
+const max_replay_attempts = 100
 
 pub type AdmissionError {
   NotRegistered
@@ -209,23 +209,11 @@ pub fn admit(
   }
 }
 
-/// Runs the handler in the calling process. The caller contains crashes.
-/// `late` receives a settlement of this invocation after its task was
-/// stopped (`tool.bind_settling`).
-pub fn invoke(
-  registry: Registry(context),
-  context: context,
-  call: fabric_tool.Call,
-  name: String,
-  arguments: String,
-  late: tool.Late(fabric_tool.SettleError),
-) -> Outcome {
-  handler(registry, name)(context, call, arguments, late)
-}
-
-/// `invoke` for the tool `name` alone: the function holds that one tool
-/// and none of the others, so it is cheap to copy into the process that
-/// runs it.
+/// The handler of the tool `name`, which runs in the calling process; the
+/// caller contains crashes. Its last argument receives a settlement of the
+/// invocation after its task was stopped (`tool.bind_settling`). The
+/// function holds that one tool and none of the others, so it is cheap to
+/// copy into the process that runs it.
 pub fn handler(
   registry: Registry(context),
   name: String,

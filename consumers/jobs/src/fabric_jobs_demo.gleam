@@ -34,10 +34,8 @@ pub fn runtime(
     )
   let submit = case recovery {
     operation.RequireReconciliation -> submit
-    operation.ReplayInterrupted(attempts) -> {
-      let replay = operation.with_replay(submit, attempts)
-      replay
-    }
+    operation.ReplayInterrupted(attempts) ->
+      operation.with_replay(submit, attempts)
   }
   let node_id = definition.node_id("submit")
   let node =
@@ -214,11 +212,7 @@ fn wait_with(
     )
   let observer = case polling {
     job.Manual -> observer
-    job.Every(ms) -> {
-      let scheduled =
-        job.with_poll_interval(observer, duration.milliseconds(ms))
-      scheduled
-    }
+    job.Every(ms) -> job.with_poll_interval(observer, duration.milliseconds(ms))
   }
   let op = case lifetime {
     Detached -> operation.await_job(observer)
@@ -231,10 +225,8 @@ fn wait_with(
   }
   let op = case deadline {
     None -> op
-    Some(ms) -> {
-      let op = operation.with_deadline(op, run.After(duration.milliseconds(ms)))
-      op
-    }
+    Some(ms) ->
+      operation.with_deadline(op, run.After(duration.milliseconds(ms)))
   }
   let waiting =
     definition.node(
@@ -286,10 +278,8 @@ pub fn cancellation_runtime(
     )
   let stop = case recovery {
     operation.RequireReconciliation -> stop
-    operation.ReplayInterrupted(attempts) -> {
-      let replay = operation.with_replay(stop, attempts)
-      replay
-    }
+    operation.ReplayInterrupted(attempts) ->
+      operation.with_replay(stop, attempts)
   }
   let request_node =
     definition.node(

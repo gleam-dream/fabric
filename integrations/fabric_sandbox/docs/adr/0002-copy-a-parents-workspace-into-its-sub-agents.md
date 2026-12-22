@@ -67,5 +67,3 @@ transcript.
   only as trees the parent reads.
 - Memory holds per run its live tree and one turn-boundary tree, and its
   released sub-agents' final trees, until its own release.
-- The package depends on Fabric by path until a Fabric release has
-  `tool.Call`'s ancestor chain, source and reads.
