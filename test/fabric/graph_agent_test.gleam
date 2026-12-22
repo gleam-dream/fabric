@@ -997,13 +997,23 @@ pub fn an_older_writer_fails_a_fork_member_whose_agent_returns_media_test() {
   let assert Ok(stored) = store_core.get(runs, "fork-media-v12")
   let assert Ok(root) = retention.inspect(stored.record)
   root.settled |> should.be_true
-  let assert [link] = root.children
-  let assert Ok(stored) = store_core.get(runs, run_id.to_string(link.run))
+  // Each child names its parent back with the key the parent links it by,
+  // as pruning requires.
+  let assert [member_link] = root.children
+  let assert Ok(stored) =
+    store_core.get(runs, run_id.to_string(member_link.run))
   let assert Ok(member) = retention.inspect(stored.record)
+  member.parent
+  |> should.equal(
+    Some(retention.Link(run_id.from_string("fork-media-v12"), member_link.key)),
+  )
   member.settled |> should.be_true
-  let assert [link] = member.children
-  let assert Ok(stored) = store_core.get(runs, run_id.to_string(link.run))
+  let assert [agent_link] = member.children
+  let assert Ok(stored) = store_core.get(runs, run_id.to_string(agent_link.run))
   let assert Ok(tombstone) = retention.inspect(stored.record)
+  tombstone.parent
+  |> should.equal(Some(retention.Link(member_link.run, agent_link.key)))
+  tombstone.children |> should.equal([])
   tombstone.settled |> should.be_true
   probe.entries(calls) |> should.equal([])
   let assert Ok(Nil) = store.stop(runs)
