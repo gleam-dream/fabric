@@ -5,6 +5,7 @@ import fabric/graph
 import fabric/graph/agent as node
 import fabric/graph/child
 import fabric/graph/definition
+import fabric/graph/fork
 import fabric/internal/graph/attachment
 import fabric/internal/run_id
 import fabric/internal/store as store_core
@@ -928,6 +929,90 @@ pub fn an_older_writer_refuses_a_graph_agent_with_a_media_tool_test() {
   |> should.equal(
     Some(retention.Link(run_id.from_string("media-v12"), link.key)),
   )
+  tombstone.children |> should.equal([])
+  tombstone.settled |> should.be_true
+  probe.entries(calls) |> should.equal([])
+  let assert Ok(Nil) = store.stop(runs)
+}
+
+/// A fork member is a subgraph, so a refused agent inside it fails the
+/// member's own graph definitely. The fork records the member as failed and
+/// the parent receives the failure as its typed alternative: nothing is left
+/// uncertain, no model is called, and the finished family stays prunable.
+pub fn an_older_writer_fails_a_fork_member_whose_agent_returns_media_test() {
+  let assert Ok(runs) =
+    store.in_memory(process.new_name("fork-media-v12"))
+    |> store.with_record_version(12)
+  let assert Ok(Nil) = store.start(runs)
+  let calls = probe.new()
+  let worker =
+    agent.new(
+      "worker",
+      scripted.model(fn(_) {
+        probe.record(calls, "model")
+        model.FinalAnswer("42", None)
+      }),
+      [screenshot_tool()],
+      policy.always_allow(),
+    )
+    |> agent.with_answer(codec.int())
+    |> support.agent
+  let member = parent(runs, runtime(runs, worker))
+  let id = definition.node_id("map")
+  let node =
+    definition.node(
+      id,
+      graph.map(run.DefinitionId("members", 1), member, 2, 2),
+      fn(values) { Ok(values) },
+      fn(state, outcome) { Ok(definition.Finish(state, outcome)) },
+      [],
+    )
+  let assert Ok(spec) =
+    definition.build(
+      definition.new(
+        run.DefinitionId("mapping", 1),
+        entry: id,
+        nodes: [node],
+        state: codec.list(codec.int()),
+        answer: fork.result_codec(codec.list(codec.int())),
+      )
+      |> definition.with_max_activations(1),
+    )
+  let assert Ok(mapping) =
+    graph.new(spec, runs, fn(_) { Nil }, fn(_, _) { Ok(policy.Allow) })
+    |> graph.build
+  let assert Ok(handle) =
+    graph.start(mapping, support.id("fork-media-v12"), [41], correlation: None)
+  graph.await(handle, within: duration.milliseconds(5000))
+  |> should.equal(
+    Ok(
+      graph.Completed(
+        Error(fork.Failure(
+          1,
+          "the operation failed: an agent whose tools return media needs agent record version 13",
+        )),
+      ),
+    ),
+  )
+  let assert Ok(stored) = store_core.get(runs, "fork-media-v12")
+  let assert Ok(root) = retention.inspect(stored.record)
+  root.settled |> should.be_true
+  // Each child names its parent back with the key the parent links it by,
+  // as pruning requires.
+  let assert [member_link] = root.children
+  let assert Ok(stored) =
+    store_core.get(runs, run_id.to_string(member_link.run))
+  let assert Ok(member) = retention.inspect(stored.record)
+  member.parent
+  |> should.equal(
+    Some(retention.Link(run_id.from_string("fork-media-v12"), member_link.key)),
+  )
+  member.settled |> should.be_true
+  let assert [agent_link] = member.children
+  let assert Ok(stored) = store_core.get(runs, run_id.to_string(agent_link.run))
+  let assert Ok(tombstone) = retention.inspect(stored.record)
+  tombstone.parent
+  |> should.equal(Some(retention.Link(member_link.run, agent_link.key)))
   tombstone.children |> should.equal([])
   tombstone.settled |> should.be_true
   probe.entries(calls) |> should.equal([])
