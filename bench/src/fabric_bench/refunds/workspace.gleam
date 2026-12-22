@@ -37,14 +37,6 @@ pub fn size_name(size: Size) -> String {
   }
 }
 
-pub fn parse_size(text: String) -> Result(Size, Nil) {
-  case text {
-    "small" -> Ok(Small)
-    "large" -> Ok(Large)
-    _ -> Error(Nil)
-  }
-}
-
 /// The seed each size is generated from.
 pub fn seed(size: Size) -> Int {
   case size {
@@ -54,7 +46,7 @@ pub fn seed(size: Size) -> Int {
 }
 
 /// How many orders the workspace holds.
-pub fn order_count(size: Size) -> Int {
+fn order_count(size: Size) -> Int {
   case size {
     Small -> 60
     Large -> 600

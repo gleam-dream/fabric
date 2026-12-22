@@ -36,23 +36,25 @@ pub fn runtime(
 ) -> graph.Runtime(context, String, String) {
   let review =
     definition.node(
-      node_id("review"),
+      definition.node_id("review"),
       reviewer,
       fn(state) { Ok(state) },
       fn(state, receipt) {
         case interpret(receipt) {
-          Ok(Approve) -> Ok(definition.Continue(state, node_id("publish")))
-          Ok(Revise) -> Ok(definition.Continue(state, node_id("revise")))
+          Ok(Approve) ->
+            Ok(definition.Continue(state, definition.node_id("publish")))
+          Ok(Revise) ->
+            Ok(definition.Continue(state, definition.node_id("revise")))
           Error(reason) -> Error(reason)
         }
       },
-      [node_id("publish"), node_id("revise")],
+      [definition.node_id("publish"), definition.node_id("revise")],
     )
   let assert Ok(spec) =
     definition.build(
       definition.new(
         identity,
-        entry: node_id("review"),
+        entry: definition.node_id("review"),
         nodes: [
           review,
           finish("publish", "approved"),
@@ -90,15 +92,10 @@ fn finish(
       fn(_error: Nil) { tool.Explain("pure terminal operation cannot fail") },
     )
   definition.node(
-    node_id(name),
+    definition.node_id(name),
     op,
     fn(state) { Ok(state) },
     fn(state, answer) { Ok(definition.Finish(state, answer)) },
     [],
   )
-}
-
-fn node_id(name: String) -> definition.NodeId {
-  let id = definition.node_id(name)
-  id
 }

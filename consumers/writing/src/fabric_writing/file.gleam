@@ -20,42 +20,38 @@ pub fn publish(
 ) -> Result(domain.Artifact, String)
 
 pub fn loader() -> operation.Operation(Nil, domain.Brief, domain.Draft) {
-  let op =
-    operation.new(
-      run.DefinitionId("source-read", 1),
-      domain.brief_codec(),
-      domain.draft_codec(),
-      fn(_, _, brief) {
-        use source <- result.try(read(brief.source_path))
-        case string.trim(source) == "" {
-          True -> Error("source is empty")
-          False ->
-            Ok(domain.Draft(domain.Text(source, brief.instructions, ""), 0))
-        }
-      },
-      tool.Explain,
-    )
-  let op = operation.with_replay(op, 2)
-  op
+  operation.new(
+    run.DefinitionId("source-read", 1),
+    domain.brief_codec(),
+    domain.draft_codec(),
+    fn(_, _, brief) {
+      use source <- result.try(read(brief.source_path))
+      case string.trim(source) == "" {
+        True -> Error("source is empty")
+        False ->
+          Ok(domain.Draft(domain.Text(source, brief.instructions, ""), 0))
+      }
+    },
+    tool.Explain,
+  )
+  |> operation.with_replay(2)
 }
 
 pub fn publisher(
   directory: String,
 ) -> operation.Operation(Nil, domain.Draft, domain.Artifact) {
-  let op =
-    operation.new(
-      run.DefinitionId("artifact-publish", 1),
-      domain.draft_codec(),
-      domain.artifact_codec(),
-      fn(_, invocation, draft) {
-        let key =
-          run.id_to_string(invocation.run)
-          <> "-"
-          <> int.to_string(invocation.activation)
-        publish(directory, key, string.trim(draft.text.body) <> "\n")
-      },
-      tool.Uncertain,
-    )
-  let op = operation.with_replay(op, 2)
-  op
+  operation.new(
+    run.DefinitionId("artifact-publish", 1),
+    domain.draft_codec(),
+    domain.artifact_codec(),
+    fn(_, invocation, draft) {
+      let key =
+        run.id_to_string(invocation.run)
+        <> "-"
+        <> int.to_string(invocation.activation)
+      publish(directory, key, string.trim(draft.text.body) <> "\n")
+    },
+    tool.Uncertain,
+  )
+  |> operation.with_replay(2)
 }

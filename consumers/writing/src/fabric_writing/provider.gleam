@@ -122,8 +122,7 @@ pub fn questions() -> question.Batch(question.Choice(domain.Decision)) {
       question.alternative("revise", domain.Revise, value.String(revise)),
       question.alternative("reject", domain.Reject, value.String(reject)),
     ])
-  let batch = question.ask("decision", q)
-  batch
+  question.ask("decision", q)
 }
 
 pub fn classifier(
