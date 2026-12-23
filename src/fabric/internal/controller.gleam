@@ -68,6 +68,7 @@
 
 import fabric/budget as quota
 import fabric/input
+import fabric/internal/ancestors.{type Ancestors}
 import fabric/internal/budget/model as budget
 import fabric/internal/clock
 import fabric/internal/ids
@@ -263,6 +264,10 @@ pub type State {
     /// (`input.with_source`). Every tool call receives it
     /// (`tool.Call.source`).
     source: Option(String),
+    /// What the run's record keeps of its ancestor chain: `None` for a root,
+    /// which has none, and for a child record written before chains were
+    /// stored, whose chain is read from its ancestors (`ancestry.chain`).
+    ancestors: Option(Ancestors),
   )
 }
 
@@ -453,6 +458,7 @@ pub fn start_with_input(
       correlation:,
       root:,
       root_exact: True,
+      ancestors: None,
       view_elided: [],
       source: option.map(input.source(input), run_id.to_string),
     )
@@ -3099,6 +3105,11 @@ pub fn never_started(
     correlation: parent.correlation,
     root: parent.root,
     root_exact: parent.root_exact,
+    ancestors: ancestors.of_child(
+      parent.parent,
+      parent.ancestors,
+      parent.source,
+    ),
     view_elided: [],
     source: None,
   )

@@ -452,6 +452,7 @@ fn store_stopping_root(store: store.Store, id: String) -> Nil {
       correlation: correlation.from_key(id),
       root: id,
       root_exact: True,
+      ancestors: None,
       view_elided: [],
       source: None,
     )
@@ -490,6 +491,7 @@ fn store_orphaned_child(
       correlation: correlation.from_key(child),
       root: id,
       root_exact: True,
+      ancestors: None,
       view_elided: [],
       source: None,
     )

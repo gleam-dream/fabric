@@ -9,6 +9,7 @@ import fabric/graph/job
 import fabric/graph/operation.{
   type Recovery, ReplayInterrupted, RequireReconciliation,
 }
+import fabric/internal/ancestors.{type Ancestors}
 import fabric/internal/budget/model as budget
 import fabric/internal/graph/attachment
 import fabric/internal/graph/fork as scope
@@ -168,6 +169,10 @@ pub type State {
     /// Whether `root` is exact: `False` only for a child record written
     /// before roots were stored, as for agent runs (`controller.State`).
     root_exact: Bool,
+    /// What the run's record keeps of its ancestor chain: `None` for a root,
+    /// which has none, and for a child record written before chains were
+    /// stored, whose chain is read from its ancestors (`ancestry.chain`).
+    ancestors: Option(Ancestors),
   )
 }
 
@@ -294,6 +299,7 @@ pub fn start_correlated(
         correlation:,
         root:,
         root_exact: True,
+        ancestors: None,
       ),
       [
         Inspect(activation),

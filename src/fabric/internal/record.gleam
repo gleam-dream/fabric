@@ -96,6 +96,13 @@
 //// (`ancestry.resolve_root`), and the run's next commit stores it. A root
 //// that is not exact is never written.
 ////
+//// A child run stores the rest of its ancestor chain and its family's
+//// source as `"ancestors"` (`ancestors.Ancestors`), in any version, fixed
+//// when the run is created. A child record without the key (written before
+//// chains were stored, or rewritten by a reader that ignores it) has its
+//// chain read from its ancestors' records on each tool call
+//// (`ancestry.chain`).
+////
 //// An outcome's budget is written under its own tag (`turn_limit`,
 //// `token_limit`). The tag `budget_exhausted`, which wraps a budget, is
 //// still read; it was written only for a sub-agent limit ending a run,
@@ -180,6 +187,7 @@
 //// stop.
 
 import fabric/input
+import fabric/internal/ancestors
 import fabric/internal/budget/config as budget_config
 import fabric/internal/clock
 import fabric/internal/controller.{type Phase, type State, State}
@@ -608,6 +616,7 @@ fn encode_version(state: State, version: Int, phase: Phase) -> String {
     True -> fields
     False -> list.append(fields, [#("root", json.string(state.root))])
   }
+  let fields = list.append(fields, ancestors.fields(state.ancestors))
   // Fabric's view elisions, only when there are some, keeping the bytes of
   // every other record.
   let fields = case state.view_elided {
@@ -1623,6 +1632,7 @@ fn state_decoder(found: Int) -> Decoder(State) {
     decode.map(decode.string, Some),
   )
   let #(root, root_exact) = lineage_root(run, parent, stored_root)
+  use ancestors <- ancestors.field(parent)
   use stored_replies <- decode.optional_field(
     "replies",
     None,
@@ -1669,6 +1679,7 @@ fn state_decoder(found: Int) -> Decoder(State) {
     correlation:,
     root:,
     root_exact:,
+    ancestors:,
     view_elided:,
     source:,
   ))

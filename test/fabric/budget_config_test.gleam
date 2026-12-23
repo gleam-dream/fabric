@@ -43,6 +43,7 @@ fn agent_root() {
     True,
     [],
     None,
+    None,
   )
 }
 

@@ -30,6 +30,7 @@
 //// end of its drain window leaves its record as a lost runner does.
 
 import fabric/input
+import fabric/internal/ancestors
 import fabric/internal/ancestry
 import fabric/internal/answerer.{type Answerer}
 import fabric/internal/bounded
@@ -256,6 +257,7 @@ pub fn work(setup: Setup(context), context: context) -> Work {
       let root = state.root
       let correlation = state.correlation
       let parent = state.parent
+      let known = state.ancestors
       let source = state.source
       let store = setup.store
       let handler = case
@@ -291,7 +293,12 @@ pub fn work(setup: Setup(context), context: context) -> Work {
       fn() {
         let task = process.self()
         // Read here, in the action's task, so the runner never waits on it.
-        let #(ancestors, source) = ancestry.chain(store, parent, source)
+        use #(ancestors, source) <- with_chain(ancestry.chain(
+          store,
+          parent,
+          known,
+          source,
+        ))
         // The task names itself, so that the runner lends this attempt's
         // slot, not a later attempt's of the same action.
         let reads =
@@ -336,6 +343,24 @@ pub fn work(setup: Setup(context), context: context) -> Work {
       start_child(setup, context, parent, id, child, call)
     },
   )
+}
+
+/// Runs a tool's body with its run's ancestor chain. A chain that could
+/// not be read whole starts no body: a tool that takes state from an
+/// ancestor would otherwise silently start from nothing. Nothing ran, so
+/// the model may call again.
+fn with_chain(
+  chain: Result(chain, Nil),
+  body: fn(chain) -> invocation.Outcome,
+) -> invocation.Outcome {
+  case chain {
+    Ok(chain) -> body(chain)
+    Error(Nil) ->
+      invocation.FailedVisibly(invocation.error_content(
+        "the tool did not run: the records of this run's ancestors could not"
+        <> " be read; try the call again",
+      ))
+  }
 }
 
 /// A recall of content an earlier run's record keeps (ADR 0034): read
@@ -667,7 +692,8 @@ pub fn child_state(
   let depth = parent.depth + 1
   let max_depth =
     int.min(parent.limits.max_depth, depth + setup.limits.max_depth)
-  // A sub-agent run carries its parent's correlation and root, exact or not.
+  // A sub-agent run carries its parent's correlation and root, exact or
+  // not, and the chain above it when the parent knows its own.
   let #(state, effects) =
     controller.start_correlated(
       setup.env,
@@ -680,7 +706,17 @@ pub fn child_state(
       parent.correlation,
       parent.root,
     )
-  #(controller.State(..state, root_exact: parent.root_exact), effects)
+  let state =
+    controller.State(
+      ..state,
+      root_exact: parent.root_exact,
+      ancestors: ancestors.of_child(
+        parent.parent,
+        parent.ancestors,
+        parent.source,
+      ),
+    )
+  #(state, effects)
 }
 
 /// A body waiting for the reads it called (`live.Nested`).
@@ -1775,13 +1811,6 @@ fn current(runner: Runner(context), effects: List(Effect)) -> Bool {
   }
 }
 
-/// How often a read the store reports unavailable is tried again, and the
-/// first wait in milliseconds (doubled per attempt). Commits retry under
-/// `store.commit_transition`.
-const unavailable_retries = 6
-
-const unavailable_backoff = 10
-
 fn perform(
   runner: Runner(context),
   effects: List(Effect),
@@ -2035,9 +2064,11 @@ fn store_child(
   case launch_encoded(setup, None, None, state, encoded, effects, False) {
     Ok(_) -> Ok(Nil)
     Error(WriteFailed(backend.Unavailable(_)))
-      if attempt < unavailable_retries
+      if attempt < ancestry.unavailable_retries
     -> {
-      process.sleep(unavailable_backoff * int.bitwise_shift_left(1, attempt))
+      process.sleep(
+        ancestry.unavailable_backoff * int.bitwise_shift_left(1, attempt),
+      )
       store_child(setup, state, encoded, effects, attempt + 1)
     }
     Error(error) -> Error(error)
@@ -2160,9 +2191,11 @@ fn cancel_until_stopping(
   attempt: Int,
 ) -> Result(Nil, String) {
   let again = fn(detail) {
-    case attempt < unavailable_retries {
+    case attempt < ancestry.unavailable_retries {
       True -> {
-        process.sleep(unavailable_backoff * int.bitwise_shift_left(1, attempt))
+        process.sleep(
+          ancestry.unavailable_backoff * int.bitwise_shift_left(1, attempt),
+        )
         cancel_until_stopping(setup, parent, action, child, attempt + 1)
       }
       False -> Error(detail)
@@ -2433,8 +2466,10 @@ pub fn read_ancestors(
 ) -> Result(Bool, ReadError) {
   case ancestry.read(store, id, parent, links) {
     Error(ancestry.StoreFailed(backend.NotFound)) -> Error(NotFound)
-    Error(ancestry.StoreFailed(_)) if attempt < unavailable_retries -> {
-      process.sleep(unavailable_backoff * int.bitwise_shift_left(1, attempt))
+    Error(ancestry.StoreFailed(_)) if attempt < ancestry.unavailable_retries -> {
+      process.sleep(
+        ancestry.unavailable_backoff * int.bitwise_shift_left(1, attempt),
+      )
       read_ancestors(store, id, parent, links, attempt + 1)
     }
     Error(ancestry.StoreFailed(problem)) -> Error(StoreFailed(problem))

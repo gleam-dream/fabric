@@ -8,6 +8,7 @@ import fabric/graph/definition
 import fabric/graph/fork
 import fabric/graph/job
 import fabric/graph/operation
+import fabric/internal/ancestors.{type Ancestors}
 import fabric/internal/ancestry
 import fabric/internal/bounded
 import fabric/internal/budget/admission as capacity
@@ -90,16 +91,22 @@ pub fn deadline_for(
   }
 }
 
-/// The correlation and root a child of the run `parent` inherits, and
-/// whether that root is exact: the parent's, read from its record (derived
-/// from the parent's id, not exact, when it cannot be read).
+/// The correlation and root a child of the run `parent` inherits, whether
+/// that root is exact, and the ancestors it keeps: the parent's, read from
+/// its record (when it cannot be read, derived from the parent's id, not
+/// exact, with no ancestors known). A graph run names no source.
 pub fn lineage(
   runs: store.Store,
   parent: String,
-) -> #(Correlation, String, Bool) {
+) -> #(Correlation, String, Bool, Option(Ancestors)) {
   case load_raw(runs, parent) {
-    Ok(#(_, state)) -> #(state.correlation, state.root, state.root_exact)
-    Error(_) -> #(correlation.from_key(parent), parent, False)
+    Ok(#(_, state)) -> #(
+      state.correlation,
+      state.root,
+      state.root_exact,
+      ancestors.of_child(state.parent, state.ancestors, None),
+    )
+    Error(_) -> #(correlation.from_key(parent), parent, False, None)
   }
 }
 

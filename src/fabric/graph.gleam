@@ -1206,7 +1206,7 @@ fn reserved_child(
         compiled.prepare(graph_runtime.definition(runtime), initial)
         |> result.map_error(IncompatibleDefinition),
       )
-      let #(correlation, root, root_exact) =
+      let #(correlation, root, root_exact, ancestors) =
         runner.lineage(graph_runtime.store(runtime), parent.run)
       use #(state, effects) <- result.try(
         control.start_correlated(
@@ -1224,6 +1224,7 @@ fn reserved_child(
           ..state,
           parent: Some(attachment.parent(parent)),
           root_exact:,
+          ancestors:,
         )
       use #(state, effects) <- result.try(
         case reservation == child_driver.Cancel {

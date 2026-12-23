@@ -283,7 +283,7 @@ fn tombstone(
   id: String,
 ) -> Result(Nil, TombstoneError) {
   let agent = checked_agent.facts(runtime.definition.agent)
-  let #(correlation, root, root_exact) =
+  let #(correlation, root, root_exact, ancestors) =
     graph_runner.lineage(runtime.store, parent.run)
   let tombstone =
     controller.State(
@@ -310,6 +310,7 @@ fn tombstone(
       correlation:,
       root:,
       root_exact:,
+      ancestors:,
       view_elided: [],
       source: None,
     )
@@ -408,7 +409,7 @@ fn start_admitted(
       }
     }
     Error(runner.NotFound) -> {
-      let #(correlation, root, root_exact) =
+      let #(correlation, root, root_exact, ancestors) =
         graph_runner.lineage(runtime.store, parent.run)
       let #(initial, effects) =
         runner.root_state(setup, id, prompt, correlation)
@@ -418,6 +419,7 @@ fn start_admitted(
           parent: Some(attachment.parent(parent)),
           root:,
           root_exact:,
+          ancestors:,
         )
       use _ <- result.try(
         case runner.ancestors_open(runtime.store, id, initial.parent) {

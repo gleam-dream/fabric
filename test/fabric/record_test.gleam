@@ -137,6 +137,7 @@ fn base() -> State {
     correlation: correlation.from_key("run-01-3"),
     root: "run-01",
     root_exact: True,
+    ancestors: None,
     view_elided: [],
     source: None,
   )
@@ -436,6 +437,7 @@ pub fn a_version_1_record_is_read_as_a_root_run_without_sub_agents_test() {
       correlation: correlation.from_key("run-old"),
       root: "run-old",
       root_exact: True,
+      ancestors: None,
       view_elided: [],
       source: None,
     )

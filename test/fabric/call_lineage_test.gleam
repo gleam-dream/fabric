@@ -8,7 +8,10 @@ import fabric/graph
 import fabric/graph/agent as node
 import fabric/graph/definition
 import fabric/input
+import fabric/internal/ancestors
 import fabric/internal/controller
+import fabric/internal/graph/controller as graph_controller
+import fabric/internal/graph/record as graph_record
 import fabric/internal/record
 import fabric/internal/registry
 import fabric/policy
@@ -16,6 +19,7 @@ import fabric/run
 import fabric/store
 import fabric/support
 import fabric/support/codecs
+import fabric/support/restart
 import fabric/support/scripted
 import fabric/tool
 import gleam/erlang/process.{type Subject}
@@ -187,6 +191,51 @@ pub fn a_grandchilds_calls_name_the_chain_and_the_roots_source_test() {
     run.AgentParent(id, run.ActionId(1, "f1")),
   ])
   call.source |> should.equal(Some(source))
+}
+
+/// A child of a run that does not know its own chain does not claim one.
+pub fn an_unknown_chain_is_not_passed_on_test() {
+  let link = run.AgentParent(run.new_id(), run.ActionId(1, "a"))
+  ancestors.of_child(Some(link), None, None) |> should.equal(None)
+}
+
+/// Both record formats keep every kind of link.
+pub fn both_records_keep_every_kind_of_link_test() {
+  let id = support.id("root")
+  let link = run.AgentParent(support.id("child"), run.ActionId(1, "m1"))
+  let #(state, _) =
+    controller.start_with_input(
+      env(),
+      support.text(support.child_id(support.id("child"), 1, "m1")),
+      run.DefinitionId("noter", 1),
+      controller.Limits(3, None, 0, 0),
+      input.prompt("go"),
+      Some(link),
+      2,
+      correlation.from_key("root"),
+      "root",
+    )
+  let known =
+    Some(ancestors.Ancestors(
+      [
+        run.AgentParent(id, run.ActionId(2, "a")),
+        run.GraphParent(id, 3),
+        run.GraphBranch(id, 4, 5),
+      ],
+      Some("earlier"),
+    ))
+  let agents = controller.State(..state, ancestors: known)
+  let assert Ok(decoded) = record.decode(record.encode(agents))
+  decoded.ancestors |> should.equal(known)
+
+  let assert Ok(text) =
+    restart.read_file("test/fixtures/records/graph-waiting-child-child.json")
+  let assert Ok(graph) = graph_record.decode(text)
+  graph.ancestors |> should.equal(None)
+  let assert Ok(encoded) =
+    graph_record.encode(graph_controller.State(..graph, ancestors: known))
+  let assert Ok(decoded) = graph_record.decode(encoded)
+  decoded.ancestors |> should.equal(known)
 }
 
 /// An agent a graph node runs names the graph activation that started it.

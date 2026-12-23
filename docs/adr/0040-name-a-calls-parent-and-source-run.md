@@ -26,11 +26,23 @@ state they should start from, because `tool.Call` names only its own run.
 The call's own action id carries its run's current turn, so a tool can tell
 which turn each of its calls belongs to.
 
-Fabric builds the chain for each call of a sub-agent from the ancestors'
-stored records, so a recovered run's calls carry it too. That costs one store
-read per ancestor per tool call. The chain holds at most 64 links and never
-names a run twice; when a record cannot be read, the chain stops at the last
-link read and `source` is `None`. A run started with a source keeps it in its
+A run's ancestors never change, so its record keeps them: when Fabric creates
+a child run, it stores the links above the child's parent link and the
+family's source (key `"ancestors"`, in agent and graph records of any
+version), taken from the parent's own record. A call reads no ancestor's
+record for its chain, and a recovered run's calls carry the same chain.
+
+A child record without the key was written before chains were stored, or
+rewritten by a release that ignores the key. For such a run Fabric reads the
+chain from the ancestors' records on each tool call, up to the root or to the
+first ancestor that keeps its own chain, at most 64 links and never a run
+twice, trying again a read the store cannot answer within the runner's bounded
+backoff. A chain that still cannot be read whole starts no tool body: the call
+fails with an error the model sees, and the model may call again. A tool is
+therefore never given an incomplete chain. A run that does not know its chain
+passes none on to its children.
+
+A run started with a source keeps it in its
 record from version 11 (key `"source"`). A store whose writer is older refuses such a start with
 `HistoryUnsupported` before storing anything, as it refuses a view's history.
 Fabric gives no meaning to these ids beyond naming them; what a tool does with
@@ -44,16 +56,21 @@ run beside the child, and a copy taken during it would differ from run to run.
 Rejected: only the parent's id, which cannot say when the delegation happened
 or reach a grandparent's state through a parent that keeps none; passing the
 parent's state into the child's prompt, which puts files in the transcript;
-and a tool-specific hook on delegation, which ties the core to one tool's
-notion of state.
+a tool-specific hook on delegation, which ties the core to one tool's
+notion of state; reading every chain from the ancestors' records on each call,
+which let one failed read shorten a chain unnoticed, so that a sandbox started
+empty; and telling the tool that its chain is incomplete, which every tool
+would have to remember to check.
 
 ## Consequences
 
 - `tool.Call` gains `ancestors` and `source`: code that builds one with every field, by
   label or by position, no longer compiles; a match with `..` compiles
   unchanged (the 0.9 migration guide).
-- Every tool call of a sub-agent reads its ancestors' records, one store read
-  per ancestor, whether or not the tool uses the chain.
+- A child's record grows by one link for each ancestor above its parent.
+- A sub-agent whose record keeps no chain costs one store read per ancestor
+  read on each tool call, whether or not the tool uses the chain, and its
+  calls fail while an ancestor cannot be read.
 - The sandbox seeds a child's workspace from its parent's tree at the end of
   the turn before the delegating turn, and a root's from its source's last
   tree (sandbox ADR 0002).
