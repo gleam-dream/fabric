@@ -92,6 +92,8 @@ pub fn a_refused_answer_gets_a_corrective_turn_test() {
     })
   let #(status, snapshot) =
     finish(forecaster(answering(["sunny, probably", valid], seen)))
+  // The status arrives before the last turn's event.
+  let results = [process.receive(turns, 5000), process.receive(turns, 5000)]
   let _ = sinal.detach(attachment)
   status |> should.equal(run.Finished(run.Completed(Weather("Paris", True))))
   snapshot.turns_used |> should.equal(2)
@@ -107,8 +109,8 @@ pub fn a_refused_answer_gets_a_corrective_turn_test() {
   string.contains(text, "Your final answer could not be read: ")
   |> should.be_true
   string.contains(text, "\"sunny\":{\"type\":\"boolean\"}") |> should.be_true
-  drain(turns, [])
-  |> should.equal([telemetry.AnswerRejected, telemetry.FinalAnswer])
+  results
+  |> should.equal([Ok(telemetry.AnswerRejected), Ok(telemetry.FinalAnswer)])
 }
 
 pub fn one_attempt_ends_the_run_on_the_first_refused_answer_test() {
