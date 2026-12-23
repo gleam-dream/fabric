@@ -32,13 +32,16 @@ family's source (key `"ancestors"`, in agent and graph records of any
 version), taken from the parent's own record. While the store does not answer, a graph creates no child, a cancelled one's record included, and asks again later. Under a parent record that is missing or cannot be decoded nothing starts, and a child cancelled before it started is still settled, with what the parent's id alone says. A call reads no ancestor's
 record for its chain, and a recovered run's calls carry the same chain.
 
-A child record without the key was written before chains were stored, or
-rewritten by a release that ignores the key. For such a run Fabric reads the
+A child record without the key was written before chains were stored, rewritten
+by a release that ignores the key, or created under a parent whose record has
+none. For such a run Fabric reads the
 chain from the ancestors' records on each tool call, up to the root or to the
 first ancestor that keeps its own chain, at most 64 links and never a run
 twice, trying again a read the store cannot answer within the runner's bounded
 backoff. A chain that still cannot be read whole starts no tool body: the call
-fails with an error the model sees, and the model may call again. A tool is
+fails with an error the model sees, and the model may call again. That error is
+Fabric's own, so `agent.with_max_result_bytes`, which bounds what a tool
+returns, does not apply to it. A tool is
 therefore never given an incomplete chain. A run that does not know its chain
 passes none on to its children.
 

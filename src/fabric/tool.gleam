@@ -151,9 +151,11 @@ pub type Failure {
 /// tree as the turn before the delegating turn left it, and a
 /// continuation's from its source's last tree. The chain is always whole:
 /// a run's record keeps it from the run's creation, so a recovered run's
-/// calls carry it too. Only for a run whose record was written before
-/// chains were stored does Fabric read it from the ancestors' records (at
-/// most 64 links); when it cannot, the call fails and the body never runs.
+/// calls carry it too. A record may keep none: one written before chains
+/// were stored, one an older release rewrote, or a new sub-agent's under a
+/// parent that keeps none. Fabric then reads it from the ancestors' records
+/// on each call (at most 64 links); when it cannot, the call fails and the
+/// body never runs.
 ///
 /// `reads` lets the body call its run's reads (`call_reads`).
 pub type Call {
