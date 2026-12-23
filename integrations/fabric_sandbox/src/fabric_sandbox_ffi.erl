@@ -67,7 +67,7 @@ waiting(Pid, Monitor, Ref, Left) ->
     end.
 
 down(killed) -> heap_exceeded;
-down(Reason) -> {failed, describe(Reason)}.
+down(Reason) -> {failed, crash(exit, Reason, [])}.
 
 time_out(Pid, Monitor, Ref) ->
     exit(Pid, kill),
@@ -116,7 +116,7 @@ run(Code, Workspace, Files, Prelude, {OutputCap, StringCap}, Clock) ->
         {Chunks, Total, _} = get(?OUTPUT),
         {finished, get(?WORKSPACE), iolist_to_binary(lists:reverse(Chunks)), Total, Error}
     catch
-        Class:Reason -> {failed, describe({Class, Reason})}
+        Class:Reason:Stack -> {failed, crash(Class, Reason, Stack)}
     end.
 
 bind(St0, {files, Read, Write, Delete, List, Exists, Tree, TreeRead, TreeList, Names, Call0}, StringCap, Clock) ->
@@ -504,6 +504,34 @@ compile_message([{Module, E} | _]) ->
 compile_message(Errors) ->
     describe(Errors).
 
+%% A crash of the evaluator or of what the code reached, as its class and
+%% kind and never its terms: the text goes into the tool result, which the
+%% run records, and a term can hold a credential or another run's data. The
+%% raw crash goes only to the logger, as a debug event in the domain
+%% [fabric_sandbox, crash]. Fabric's own tasks follow the same rule.
+crash(Class, Reason, Stack) ->
+    logger:debug(#{fabric_sandbox => crash, class => Class, reason => Reason,
+                   stacktrace => Stack},
+                 #{domain => [fabric_sandbox, crash]}),
+    iolist_to_binary([atom_to_binary(Class), <<": ">>, crash_kind(Reason)]).
+
+crash_kind(#{gleam_error := Kind}) when is_atom(Kind) -> [<<"gleam ">>, known_kind(Kind)];
+crash_kind(Reason) when is_atom(Reason) -> known_kind(Reason);
+crash_kind(Reason) when is_tuple(Reason), is_atom(element(1, Reason)) -> known_kind(element(1, Reason));
+crash_kind(_) -> <<"unrecognized reason">>.
+
+%% An atom can be made from data, so only a known kind is named.
+known_kind(Kind) ->
+    Known = [badmatch, case_clause, function_clause, if_clause, try_clause,
+             badarg, badarith, badarity, badfun, badkey, badmap, badrecord,
+             undef, noproc, nocatch, system_limit, timeout, shutdown, killed,
+             normal, noconnection, let_assert, assert, panic, todo],
+    case lists:member(Kind, Known) of
+        true -> atom_to_binary(Kind);
+        false -> <<"exception">>
+    end.
+
+%% A term of the Lua code itself, an error value or a compile error.
 describe(Term) -> iolist_to_binary(io_lib:format("~0tp", [Term])).
 
 %% UTF-8 text from bytes: each invalid or truncated sequence becomes U+FFFD.

@@ -551,6 +551,38 @@ pub fn without_reach_read_tree_raises_test() {
   )
 }
 
+/// A crash of what Lua reaches, here a persistence that panics, is told by
+/// its kind and never by its terms, which can hold credentials.
+pub fn a_crash_is_reported_without_its_terms_test() {
+  let evaluated = fn(find) {
+    lua.evaluate_reaching(
+      workspace.new(workspace.limits()),
+      "return pcall(fs.read_tree, 'known', 'b.txt')",
+      lua.bounds(),
+      lua.reach() |> lua.with_trees(find),
+    )
+  }
+  let assert lua.Failed(panicked) =
+    evaluated(fn(_) { panic as "password=hunter2" })
+  let assert lua.Failed(unmatched) =
+    evaluated(fn(_) {
+      let assert Ok(found) = connect("password=hunter2")
+      found
+    })
+  let assert lua.Failed(exited) =
+    evaluated(fn(_) { exit(#("password=hunter2", 1)) })
+  assert panicked == "error: gleam panic"
+  assert unmatched == "error: gleam let_assert"
+  assert exited == "exit: unrecognized reason"
+}
+
+fn connect(url: String) -> Result(Result(workspace.Workspace, String), String) {
+  Error("refused by " <> url)
+}
+
+@external(erlang, "erlang", "exit")
+fn exit(reason: reason) -> anything
+
 pub fn one_evaluation_fetches_each_tree_once_test() {
   let fetches = process.new_subject()
   let other = workspace.restore(workspace.limits(), [#("b.txt", <<"2">>)])

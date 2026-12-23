@@ -107,7 +107,8 @@ never see each other's writes.
 `fs.read_tree` and `fs.list_tree` read a tree by the id a result names, within
 the run's family: trees whose owner has the same root run, and those of the runs
 the family carries on from. A tree outside it reads exactly as a tree that is
-not held. `fabric_sandbox.with_tree_scope(sandbox, fn(run, owner) { .. })`
+not held: as not available or, when the sandbox or the persistence does not
+answer, as a tree that could not be read. `fabric_sandbox.with_tree_scope(sandbox, fn(run, owner) { .. })`
 widens it, as `agent.with_recall_scope` does for recalls.
 
 Every call is saved under its action. A rerun of the same action, after its task

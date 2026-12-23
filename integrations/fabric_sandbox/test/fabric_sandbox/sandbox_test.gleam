@@ -335,6 +335,44 @@ pub fn an_unanswered_lookup_is_unavailable_test() {
     == Error("the in-memory workspace store did not answer")
 }
 
+/// A sandbox that goes down without answering a Lua tree read may have held
+/// the tree, so the read says it could not be read, not that it is missing.
+pub fn an_unanswered_tree_read_is_not_a_missing_tree_test() {
+  let name = process.new_name("sandbox-test")
+  let stalled =
+    Persistence(
+      ..persistence.none(),
+      // Runs once the call holds its workspace, before its code.
+      saves: fn(_) {
+        stall(name)
+        Ok([])
+      },
+    )
+  let sandbox =
+    fabric_sandbox.new(name) |> fabric_sandbox.with_persistence(stalled)
+  let started = process.new_subject()
+  process.spawn_unlinked(fn() {
+    process.send(started, fabric_sandbox.start(sandbox))
+  })
+  let assert Ok(Ok(Nil)) = process.receive(started, 1000)
+  let tree = "0123456789abcdef0123456789abcdef"
+  let assert [result] =
+    support.run(support.store(), sandbox, run.new_id(), [
+      "fs.read_tree('" <> tree <> "', 'a')",
+    ])
+  assert string.starts_with(
+    result,
+    "-- error: the tree "
+      <> tree
+      <> " could not be read: the sandbox did not answer\n",
+  )
+}
+
+/// Replaces the sandbox registered under `name` with a process that goes
+/// down when it is asked for a tree, without answering.
+@external(erlang, "fabric_sandbox_test_ffi", "stall")
+fn stall(name: process.Name(message)) -> Nil
+
 /// A process under the name that lives on without answering gives an
 /// error once the wait ends, and a reply after it is not read.
 pub fn a_lookup_that_is_not_answered_in_time_is_unavailable_test() {
