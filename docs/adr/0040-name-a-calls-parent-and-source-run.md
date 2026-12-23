@@ -29,7 +29,7 @@ which turn each of its calls belongs to.
 A run's ancestors never change, so its record keeps them: when Fabric creates
 a child run, it stores the links above the child's parent link and the
 family's source (key `"ancestors"`, in agent and graph records of any
-version), taken from the parent's own record. A call reads no ancestor's
+version), taken from the parent's own record. While the store does not answer, a graph creates no child, a cancelled one's record included, and asks again later. Under a parent record that is missing or cannot be decoded nothing starts, and a child cancelled before it started is still settled, with what the parent's id alone says. A call reads no ancestor's
 record for its chain, and a recovered run's calls carry the same chain.
 
 A child record without the key was written before chains were stored, or

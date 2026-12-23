@@ -12,13 +12,16 @@ import fabric/internal/ancestors
 import fabric/internal/controller
 import fabric/internal/graph/controller as graph_controller
 import fabric/internal/graph/record as graph_record
+import fabric/internal/graph/runner as graph_runner
 import fabric/internal/record
 import fabric/internal/registry
+import fabric/internal/store as store_core
 import fabric/policy
 import fabric/run
 import fabric/store
 import fabric/support
 import fabric/support/codecs
+import fabric/support/flaky
 import fabric/support/restart
 import fabric/support/scripted
 import fabric/tool
@@ -280,6 +283,31 @@ pub fn a_graph_owned_agents_calls_name_the_graph_link_test() {
   let assert Ok(call) = process.receive(calls, 5000)
   call.ancestors |> should.equal([run.GraphParent(graph_id, 1)])
   call.source |> should.equal(None)
+}
+
+/// What a graph's child keeps is read from its parent's record: a lasting
+/// failure creates no child instead of one that does not know its chain.
+pub fn a_graph_child_needs_its_parents_record_test() {
+  let assert Ok(text) =
+    restart.read_file("test/fixtures/records/graph-waiting-child.json")
+  let assert Ok(parent) = graph_record.decode(text)
+  let backend = flaky.new()
+  let runs = flaky.store(backend)
+  let assert Ok(_) =
+    store_core.insert(
+      runs,
+      parent.run,
+      text,
+      store_core.Detached(in_flight: False, seize: False),
+    )
+  let id = support.id(parent.run)
+  let assert Ok(#(_, root, True, Some(known))) =
+    graph_runner.lineage(runs, parent.run)
+  root |> should.equal(parent.run)
+  known |> should.equal(ancestors.Ancestors([], None))
+  flaky.arm_reads(backend, id, 100)
+  let assert Error(graph_runner.StoreFailed(_)) =
+    graph_runner.lineage(runs, parent.run)
 }
 
 /// The record keeps the source, so a recovered run's calls name it too.
