@@ -6,6 +6,7 @@
 import fabric/graph/fork
 import fabric/graph/job
 import fabric/graph/operation
+import fabric/internal/ancestors
 import fabric/internal/budget/config as budget_config
 import fabric/internal/graph/attachment
 import fabric/internal/graph/controller as g
@@ -105,7 +106,8 @@ fn write_token() -> String {
 
 /// The run's correlation and root, each only when it is not the default a
 /// reader derives from the run id: a root run with its derived
-/// correlation stores neither.
+/// correlation stores neither. A child's known ancestors, as agent records
+/// store them.
 fn lineage_json(state: g.State) -> List(#(String, Json)) {
   list.flatten([
     case state.correlation == correlation.from_key(state.run) {
@@ -118,6 +120,7 @@ fn lineage_json(state: g.State) -> List(#(String, Json)) {
       True -> []
       False -> [#("root", json.string(state.root))]
     },
+    ancestors.fields(state.ancestors),
   ])
 }
 
@@ -897,6 +900,7 @@ fn state_decoder(found: Int) -> Decoder(g.State) {
     decode.map(decode.string, Some),
   )
   let #(root, root_exact) = agent_record.lineage_root(run, parent, stored_root)
+  use ancestors <- ancestors.field(parent)
   decode.success(g.State(
     run:,
     definition:,
@@ -913,6 +917,7 @@ fn state_decoder(found: Int) -> Decoder(g.State) {
     correlation:,
     root:,
     root_exact:,
+    ancestors:,
   ))
 }
 

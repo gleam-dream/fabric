@@ -8,14 +8,21 @@ import fabric/graph
 import fabric/graph/agent as node
 import fabric/graph/definition
 import fabric/input
+import fabric/internal/ancestors
 import fabric/internal/controller
+import fabric/internal/graph/controller as graph_controller
+import fabric/internal/graph/record as graph_record
+import fabric/internal/graph/runner as graph_runner
 import fabric/internal/record
 import fabric/internal/registry
+import fabric/internal/store as store_core
 import fabric/policy
 import fabric/run
 import fabric/store
 import fabric/support
 import fabric/support/codecs
+import fabric/support/flaky
+import fabric/support/restart
 import fabric/support/scripted
 import fabric/tool
 import gleam/erlang/process.{type Subject}
@@ -189,6 +196,51 @@ pub fn a_grandchilds_calls_name_the_chain_and_the_roots_source_test() {
   call.source |> should.equal(Some(source))
 }
 
+/// A child of a run that does not know its own chain does not claim one.
+pub fn an_unknown_chain_is_not_passed_on_test() {
+  let link = run.AgentParent(run.new_id(), run.ActionId(1, "a"))
+  ancestors.of_child(Some(link), None, None) |> should.equal(None)
+}
+
+/// Both record formats keep every kind of link.
+pub fn both_records_keep_every_kind_of_link_test() {
+  let id = support.id("root")
+  let link = run.AgentParent(support.id("child"), run.ActionId(1, "m1"))
+  let #(state, _) =
+    controller.start_with_input(
+      env(),
+      support.text(support.child_id(support.id("child"), 1, "m1")),
+      run.DefinitionId("noter", 1),
+      controller.Limits(3, None, 0, 0),
+      input.prompt("go"),
+      Some(link),
+      2,
+      correlation.from_key("root"),
+      "root",
+    )
+  let known =
+    Some(ancestors.Ancestors(
+      [
+        run.AgentParent(id, run.ActionId(2, "a")),
+        run.GraphParent(id, 3),
+        run.GraphBranch(id, 4, 5),
+      ],
+      Some("earlier"),
+    ))
+  let agents = controller.State(..state, ancestors: known)
+  let assert Ok(decoded) = record.decode(record.encode(agents))
+  decoded.ancestors |> should.equal(known)
+
+  let assert Ok(text) =
+    restart.read_file("test/fixtures/records/graph-waiting-child-child.json")
+  let assert Ok(graph) = graph_record.decode(text)
+  graph.ancestors |> should.equal(None)
+  let assert Ok(encoded) =
+    graph_record.encode(graph_controller.State(..graph, ancestors: known))
+  let assert Ok(decoded) = graph_record.decode(encoded)
+  decoded.ancestors |> should.equal(known)
+}
+
 /// An agent a graph node runs names the graph activation that started it.
 pub fn a_graph_owned_agents_calls_name_the_graph_link_test() {
   let runs = support.store()
@@ -231,6 +283,31 @@ pub fn a_graph_owned_agents_calls_name_the_graph_link_test() {
   let assert Ok(call) = process.receive(calls, 5000)
   call.ancestors |> should.equal([run.GraphParent(graph_id, 1)])
   call.source |> should.equal(None)
+}
+
+/// What a graph's child keeps is read from its parent's record: a lasting
+/// failure creates no child instead of one that does not know its chain.
+pub fn a_graph_child_needs_its_parents_record_test() {
+  let assert Ok(text) =
+    restart.read_file("test/fixtures/records/graph-waiting-child.json")
+  let assert Ok(parent) = graph_record.decode(text)
+  let backend = flaky.new()
+  let runs = flaky.store(backend)
+  let assert Ok(_) =
+    store_core.insert(
+      runs,
+      parent.run,
+      text,
+      store_core.Detached(in_flight: False, seize: False),
+    )
+  let id = support.id(parent.run)
+  let assert Ok(#(_, root, True, Some(known))) =
+    graph_runner.lineage(runs, parent.run)
+  root |> should.equal(parent.run)
+  known |> should.equal(ancestors.Ancestors([], None))
+  flaky.arm_reads(backend, id, 100)
+  let assert Error(graph_runner.StoreFailed(_)) =
+    graph_runner.lineage(runs, parent.run)
 }
 
 /// The record keeps the source, so a recovered run's calls name it too.

@@ -2,7 +2,8 @@
 //// demand: before writing (the write did not happen) or after writing (the
 //// write happened but the caller is told it is unavailable). It can also
 //// hold one write until the test releases it, while serving every other
-//// request, to order a write after a concurrent one.
+//// request, to order a write after a concurrent one, and fail a run's next
+//// reads.
 
 import fabric/internal/record
 import fabric/run.{type RunId}
@@ -34,6 +35,7 @@ type Message {
   Write(String, Option(Int), String, Subject(Result(Nil, backend.StoreError)))
   Arm(List(Fault))
   ArmWhere(fn(String) -> Bool, List(Fault))
+  ArmReads(String, Int)
   Hold(fn(String) -> Bool, Subject(String))
   ReleaseHeld
   DropHeld
@@ -61,7 +63,10 @@ pub fn new() -> Flaky {
     process.send(ready, subject)
     loop(
       subject,
-      State(dict.new(), [], #(fn(_) { False }, []), NotHolding, dict.new()),
+      State(dict.new(), [], #(fn(_) { False }, []), NotHolding, dict.new(), #(
+        "",
+        0,
+      )),
     )
   })
   let assert Ok(subject) = process.receive(ready, 1000)
@@ -116,6 +121,11 @@ pub fn arm_where(
   process.send(flaky.subject, ArmWhere(matches, faults))
 }
 
+/// The next `count` reads of `run` are `Unavailable`; later ones pass.
+pub fn arm_reads(flaky: Flaky, id: RunId, count: Int) -> Nil {
+  process.send(flaky.subject, ArmReads(run.id_to_string(id), count))
+}
+
 /// A store over the backend, started and linked to the caller. Each call
 /// opens another store over the same records.
 pub fn store(flaky: Flaky) -> Store {
@@ -143,6 +153,8 @@ type State {
     held: Held,
     /// Writes that land before the next write of their run.
     late: Dict(String, backend.Stored),
+    /// A run and how many of its next reads fail.
+    unread: #(String, Int),
   )
 }
 
@@ -151,6 +163,7 @@ fn loop(subject: Subject(Message), state: State) -> Nil {
     Arm(faults) -> loop(subject, State(..state, faults:))
     ArmWhere(matches, targeted) ->
       loop(subject, State(..state, targeted: #(matches, targeted)))
+    ArmReads(run, count) -> loop(subject, State(..state, unread: #(run, count)))
     Hold(matches, notify) ->
       loop(subject, State(..state, held: Holding(matches, notify)))
     ReleaseHeld ->
@@ -176,6 +189,10 @@ fn loop(subject: Subject(Message), state: State) -> Nil {
         }
         _ -> loop(subject, state)
       }
+    Get(run, reply) if run == state.unread.0 && state.unread.1 > 0 -> {
+      process.send(reply, Error(backend.Unavailable("the backend blinked")))
+      loop(subject, State(..state, unread: #(run, state.unread.1 - 1)))
+    }
     Get(run, reply) -> {
       process.send(
         reply,

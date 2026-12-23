@@ -18,7 +18,6 @@ import fabric/support/scripted
 import fabric/telemetry
 import fabric/tool
 import gleam/erlang/process
-import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/string
 import gleam/time/duration
@@ -111,28 +110,25 @@ pub fn an_answer_the_codec_refuses_ends_the_run_test() {
   let finished = process.new_subject()
   let attachment =
     sinal.observe(telemetry.run_finished(), fn(_, metadata) {
-      process.send(finished, metadata.outcome)
+      case metadata.outcome {
+        telemetry.AnswerInvalid -> process.send(finished, metadata.run)
+        _ -> Nil
+      }
     })
   let seen = process.new_subject()
   let #(handle, status) =
     finish(forecaster(answering("sunny, probably", seen)), "weather?")
+  // The status arrives before the event of the same commit.
+  let reported = process.receive(finished, 5000)
   let _ = sinal.detach(attachment)
   let assert run.Finished(run.AnswerInvalid(raw:, reason:)) = status
   raw |> should.equal("sunny, probably")
   { reason != "" } |> should.be_true
-  list.contains(drain(finished, []), telemetry.AnswerInvalid)
-  |> should.be_true
+  reported |> should.equal(Ok(support.text(fabric.id(handle))))
   // A finished run answers no more commands; its record reads back.
   fabric.cancel(handle) |> should.equal(Error(fabric.RunEnded))
   let assert Ok(snapshot) = fabric.snapshot(handle)
   snapshot.status |> should.equal(status)
-}
-
-fn drain(subject: process.Subject(a), seen: List(a)) -> List(a) {
-  case process.receive(subject, 200) {
-    Ok(item) -> drain(subject, [item, ..seen])
-    Error(Nil) -> seen
-  }
 }
 
 pub fn a_codec_without_a_schema_is_refused_by_build_test() {

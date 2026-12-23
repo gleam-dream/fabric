@@ -8,6 +8,7 @@ import fabric/graph/definition
 import fabric/graph/fork
 import fabric/graph/job
 import fabric/graph/operation
+import fabric/internal/ancestors.{type Ancestors}
 import fabric/internal/ancestry
 import fabric/internal/bounded
 import fabric/internal/budget/admission as capacity
@@ -90,16 +91,47 @@ pub fn deadline_for(
   }
 }
 
-/// The correlation and root a child of the run `parent` inherits, and
-/// whether that root is exact: the parent's, read from its record (derived
-/// from the parent's id, not exact, when it cannot be read).
+/// The correlation and root a child of the run `parent` inherits, whether
+/// that root is exact, and the ancestors it keeps, from the parent's record.
+/// A graph run names no source.
+///
+/// While the store does not answer, the read is tried again within the
+/// runner's bounded backoff, and then fails: the caller creates no child
+/// and may ask again. A record that is missing or cannot be decoded will
+/// not read better later, so it gives what the parent's id alone says, not
+/// exact and with no ancestors known. Nothing starts under such a parent
+/// (`check_ancestry`); a child cancelled before it started settles.
 pub fn lineage(
   runs: store.Store,
   parent: String,
-) -> #(Correlation, String, Bool) {
+) -> Result(#(Correlation, String, Bool, Option(Ancestors)), Error) {
+  lineage_attempt(runs, parent, 0)
+}
+
+fn lineage_attempt(
+  runs: store.Store,
+  parent: String,
+  attempt: Int,
+) -> Result(#(Correlation, String, Bool, Option(Ancestors)), Error) {
   case load_raw(runs, parent) {
-    Ok(#(_, state)) -> #(state.correlation, state.root, state.root_exact)
-    Error(_) -> #(correlation.from_key(parent), parent, False)
+    Ok(#(_, state)) ->
+      Ok(#(
+        state.correlation,
+        state.root,
+        state.root_exact,
+        ancestors.of_child(state.parent, state.ancestors, None),
+      ))
+    Error(StoreFailed(backend.Unavailable(_)))
+      if attempt < ancestry.unavailable_retries
+    -> {
+      process.sleep(
+        ancestry.unavailable_backoff * int.bitwise_shift_left(1, attempt),
+      )
+      lineage_attempt(runs, parent, attempt + 1)
+    }
+    Error(StoreFailed(backend.Unavailable(reason))) ->
+      Error(StoreFailed(backend.Unavailable(reason)))
+    Error(_) -> Ok(#(correlation.from_key(parent), parent, False, None))
   }
 }
 
