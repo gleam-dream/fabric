@@ -150,8 +150,19 @@ fn note_again(
   state: controller.State,
   failures: Int,
 ) -> invocation.Outcome {
+  note_bounded(family, state, failures, 1_048_576)
+}
+
+/// `note_again` under a tool result bound of `max_result_bytes`.
+fn note_bounded(
+  family: Grandchild,
+  state: controller.State,
+  failures: Int,
+  max_result_bytes: Int,
+) -> invocation.Outcome {
   let runs = flaky.store(family.backend)
-  let work = runner.work(runner.agent_setup(runs, family.agent, Nil), Nil)
+  let setup = runner.agent_setup(runs, family.agent, Nil)
+  let work = runner.work(runner.Setup(..setup, max_result_bytes:), Nil)
   flaky.arm_reads(family.backend, family.middle, failures)
   work.invoke(
     state,
@@ -186,6 +197,18 @@ pub fn an_unreadable_chain_runs_no_tool_test() {
   let outcome = note_again(family, without_chain(family.state), 100)
   process.receive(family.calls, 50) |> should.equal(Error(Nil))
   let assert invocation.FailedVisibly(content) = outcome
+  content |> string.contains("did not run") |> should.be_true
+}
+
+/// The bound on a tool's result does not apply to that message, which no
+/// tool returned: the call still fails in a way the model may retry, where a
+/// tool's own result of that size stops the run.
+pub fn an_unreadable_chain_is_told_whatever_the_result_bound_test() {
+  let family = grandchild()
+  let assert invocation.OutputUnencodable(_) =
+    note_bounded(family, family.state, 0, 1)
+  let assert invocation.FailedVisibly(content) =
+    note_bounded(family, without_chain(family.state), 100, 1)
   content |> string.contains("did not run") |> should.be_true
 }
 

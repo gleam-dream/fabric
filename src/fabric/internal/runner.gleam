@@ -348,7 +348,9 @@ pub fn work(setup: Setup(context), context: context) -> Work {
 /// Runs a tool's body with its run's ancestor chain. A chain that could
 /// not be read whole starts no body: a tool that takes state from an
 /// ancestor would otherwise silently start from nothing. Nothing ran, so
-/// the model may call again.
+/// the model may call again. The message is Fabric's own, not a tool's
+/// result, so `max_result_bytes` does not bound it: a small limit would
+/// otherwise turn a failure the model may retry into the run's end.
 fn with_chain(
   chain: Result(chain, Nil),
   body: fn(chain) -> invocation.Outcome,
