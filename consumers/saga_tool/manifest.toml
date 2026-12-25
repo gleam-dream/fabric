@@ -21,7 +21,7 @@ packages = [
   { name = "gleeunit", version = "1.11.0", build_tools = ["gleam"], requirements = ["gleam_stdlib"], otp_app = "gleeunit", source = "hex", outer_checksum = "EC31ABA74256AEA531EDF8169931D775BBB384FED0A8A1BDC4DD9354E3E21826" },
   { name = "gun", version = "2.6.0", build_tools = ["make", "rebar3"], requirements = ["cowlib"], otp_app = "gun", source = "hex", outer_checksum = "69BB957F4BD6C475B5714460FD65C26FC7EB85760AA64B74754DE36CE5CCED7D" },
   { name = "http_gun", version = "0.5.0", build_tools = ["gleam"], requirements = ["cowlib", "file_streams", "gleam_erlang", "gleam_http", "gleam_json", "gleam_otp", "gleam_stdlib", "gleam_time", "gun", "simplifile", "sinal", "youid"], otp_app = "http_gun", source = "hex", outer_checksum = "B101497CC7B39442D9015E5BFC7CE868A201B8AB755316098058FB58EE76482D" },
-  { name = "json_blueprint", version = "4.0.0", build_tools = ["gleam"], requirements = ["gleam_crypto", "gleam_json", "gleam_stdlib"], otp_app = "json_blueprint", source = "hex", outer_checksum = "CB41254CBF85EFC21EBED0A2FF4655C34D00DA71BC4089DA26CED6821E4BA31E" },
+  { name = "json_blueprint", version = "4.0.0", build_tools = ["gleam"], requirements = ["gleam_json", "gleam_stdlib"], source = "git", repo = "https://github.com/gleam-dream/json_blueprint.git", commit = "035825bd3a617f63d156b054ac66aa4493f54126" },
   { name = "llm_wire", version = "0.7.0", build_tools = ["gleam"], requirements = ["gleam_erlang", "gleam_http", "gleam_json", "gleam_otp", "gleam_stdlib", "gleam_time", "http_gun", "json_blueprint", "sinal"], otp_app = "llm_wire", source = "hex", outer_checksum = "05C7EBA80CD183AB6694CAF482A6FCA8E373B83602909AD2059CF04BEC7BDB91" },
   { name = "saga", version = "0.3.1", build_tools = ["gleam"], requirements = ["gleam_erlang", "gleam_json", "gleam_otp", "gleam_stdlib", "gleam_time", "sinal"], otp_app = "saga", source = "hex", outer_checksum = "9ED0349DD25ADF05BB50B16D34EB39CF24CA530902F15B8405ABC810425BDD69" },
   { name = "simplifile", version = "2.7.0", build_tools = ["gleam"], requirements = ["filepath", "gleam_stdlib"], otp_app = "simplifile", source = "hex", outer_checksum = "A2727627B063E87351934C7F7F008F2D1FDB16F6DE0B8C79F9E46459CFC9C164" },
@@ -37,6 +37,6 @@ gleam_erlang = { version = ">= 1.0.0 and < 2.0.0" }
 gleam_stdlib = { version = ">= 0.70.0 and < 2.0.0" }
 gleam_time = { version = ">= 1.11.0 and < 2.0.0" }
 gleeunit = { version = ">= 1.0.0 and < 2.0.0" }
-json_blueprint = { version = ">= 4.0.0 and < 5.0.0" }
+json_blueprint = { git = "https://github.com/gleam-dream/json_blueprint.git", ref = "035825bd3a617f63d156b054ac66aa4493f54126" }
 saga = { version = ">= 0.3.0 and < 0.4.0" }
 sinal = { version = ">= 0.2.0 and < 0.4.0" }

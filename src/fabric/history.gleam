@@ -53,6 +53,15 @@ type Format {
 /// limits apply. Use `input.new` separately to validate restored history for
 /// admission; restoration itself grants no execution authority.
 pub fn codec() -> codec.Codec(List(model.Message)) {
+  codec.map(
+    envelope_codec(),
+    decode: fn(envelope) { envelope.1 },
+    encode: fn(messages) { #(format_of(messages), messages) },
+  )
+}
+
+fn envelope_codec() -> codec.Codec(#(Format, List(model.Message))) {
+  use <- codec.record
   use format <- codec.field(
     "format",
     codec.string_enum([
@@ -61,25 +70,31 @@ pub fn codec() -> codec.Codec(List(model.Message)) {
       #("fabric.history.v3", V3),
       #("fabric.history.v4", V4),
     ]),
-    get: fn(messages) {
-      case
-        list.any(messages, has_media),
-        list.any(messages, is_status),
-        list.any(messages, of_view)
-      {
-        True, _, _ -> V4
-        False, True, _ -> V3
-        False, False, True -> V2
-        False, False, False -> V1
-      }
-    },
+    get: fn(envelope: #(Format, List(model.Message))) { envelope.0 },
   )
   use messages <- codec.field(
     "messages",
-    messages_codec(format),
-    get: fn(messages) { messages },
+    codec.list(message_codec()),
+    get: fn(envelope: #(Format, List(model.Message))) { envelope.1 },
   )
-  codec.success(messages)
+  codec.build(fn(row) { #(format(row), messages(row)) })
+  |> codec.verify(at: "messages", check: fn(envelope) {
+    format_holds(envelope.0, envelope.1)
+  })
+}
+
+/// The lowest format that holds the messages.
+fn format_of(messages: List(model.Message)) -> Format {
+  case
+    list.any(messages, has_media),
+    list.any(messages, is_status),
+    list.any(messages, of_view)
+  {
+    True, _, _ -> V4
+    False, True, _ -> V3
+    False, False, True -> V2
+    False, False, False -> V1
+  }
 }
 
 fn of_view(message: model.Message) -> Bool {
@@ -106,27 +121,24 @@ fn is_status(message: model.Message) -> Bool {
   }
 }
 
-fn messages_codec(format: Format) -> codec.Codec(List(model.Message)) {
-  let check = fn(messages) {
-    case
-      format,
-      list.any(messages, of_view),
-      list.any(messages, is_status),
-      list.any(messages, has_media)
-    {
-      V1, True, _, _ ->
-        Error(
-          "a view's stubs and condensations require format fabric.history.v2",
-        )
-      V1, _, True, _ | V2, _, True, _ ->
-        Error("a status line requires format fabric.history.v3")
-      V1, _, _, True | V2, _, _, True | V3, _, _, True ->
-        Error("a tool result's media require format fabric.history.v4")
-      _, _, _, _ -> Ok(messages)
-    }
+fn format_holds(
+  format: Format,
+  messages: List(model.Message),
+) -> Result(Nil, String) {
+  case
+    format,
+    list.any(messages, of_view),
+    list.any(messages, is_status),
+    list.any(messages, has_media)
+  {
+    V1, True, _, _ ->
+      Error("a view's stubs and condensations require format fabric.history.v2")
+    V1, _, True, _ | V2, _, True, _ ->
+      Error("a status line requires format fabric.history.v3")
+    V1, _, _, True | V2, _, _, True | V3, _, _, True ->
+      Error("a tool result's media require format fabric.history.v4")
+    _, _, _, _ -> Ok(Nil)
   }
-  codec.list(message_codec())
-  |> codec.try_map(decode: check, encode: check, placeholder: [])
 }
 
 fn message_codec() -> codec.Codec(model.Message) {
@@ -173,12 +185,14 @@ fn message_codec() -> codec.Codec(model.Message) {
 }
 
 fn elided_codec() -> codec.Codec(#(String, model.Retained)) {
+  use <- codec.record
   use id <- codec.field("call_id", codec.string(), get: fn(e) { e.0 })
   use retained <- codec.field("retained", retained_codec(), get: fn(e) { e.1 })
-  codec.success(#(id, retained))
+  codec.build(fn(row) { #(id(row), retained(row)) })
 }
 
 fn condensed_codec() -> codec.Codec(#(String, String, List(model.Retained))) {
+  use <- codec.record
   use id <- codec.field("call_id", codec.string(), get: fn(c) { c.0 })
   use summary <- codec.field("summary", codec.string(), get: fn(c) { c.1 })
   use results <- codec.field(
@@ -186,12 +200,13 @@ fn condensed_codec() -> codec.Codec(#(String, String, List(model.Retained))) {
     codec.list(retained_codec()),
     get: fn(c) { c.2 },
   )
-  codec.success(#(id, summary, results))
+  codec.build(fn(row) { #(id(row), summary(row), results(row)) })
 }
 
 const largest = 9_007_199_254_740_991
 
 fn retained_codec() -> codec.Codec(model.Retained) {
+  use <- codec.record
   use run <- codec.field(
     "run",
     codec.string()
@@ -219,10 +234,18 @@ fn retained_codec() -> codec.Codec(model.Retained) {
     codec.integer_between(0, largest),
     get: fn(r: model.Retained) { r.tokens },
   )
-  codec.success(model.Retained(run:, exchange:, result:, tokens:))
+  codec.build(fn(row) {
+    model.Retained(
+      run: run(row),
+      exchange: exchange(row),
+      result: result(row),
+      tokens: tokens(row),
+    )
+  })
 }
 
 fn turn_codec() -> codec.Codec(model.AssistantTurn) {
+  use <- codec.record
   use text <- codec.field("text", codec.string(), get: fn(t) { t.text })
   use calls <- codec.field("calls", codec.list(call_codec()), get: fn(t) {
     t.calls
@@ -232,10 +255,11 @@ fn turn_codec() -> codec.Codec(model.AssistantTurn) {
     codec.nullable(provider_data_codec()),
     get: fn(t) { t.data },
   )
-  codec.success(model.AssistantTurn(text, calls, data))
+  codec.build(fn(row) { model.AssistantTurn(text(row), calls(row), data(row)) })
 }
 
 fn call_codec() -> codec.Codec(model.ToolCall) {
+  use <- codec.record
   use id <- codec.field("id", codec.string(), get: fn(c) { c.id })
   use name <- codec.field("name", codec.string(), get: fn(c) { c.name })
   use arguments_json <- codec.field(
@@ -254,38 +278,44 @@ fn call_codec() -> codec.Codec(model.ToolCall) {
     get: fn(c) { c.provider_state },
   )
   // Construct every field explicitly so model evolution requires a format review.
-  codec.success(tool_call.ToolCall(
-    id,
-    name,
-    arguments_json,
-    provider_id,
-    provider_state,
-  ))
+  codec.build(fn(row) {
+    tool_call.ToolCall(
+      id(row),
+      name(row),
+      arguments_json(row),
+      provider_id(row),
+      provider_state(row),
+    )
+  })
 }
 
 fn provider_data_codec() -> codec.Codec(model.ProviderData) {
+  use <- codec.record
   use format <- codec.field("format", codec.string(), get: fn(d) { d.format })
   use value <- codec.field("value", codec.string(), get: fn(d) { d.value })
-  codec.success(model.ProviderData(format, value))
+  codec.build(fn(row) { model.ProviderData(format(row), value(row)) })
 }
 
 fn result_codec() -> codec.Codec(#(String, String)) {
+  use <- codec.record
   use id <- codec.field("call_id", codec.string(), get: fn(r) { r.0 })
   use content <- codec.field("content", codec.string(), get: fn(r) { r.1 })
-  codec.success(#(id, content))
+  codec.build(fn(row) { #(id(row), content(row)) })
 }
 
 fn media_result_codec() -> codec.Codec(#(String, String, List(media.Media))) {
+  use <- codec.record
   use id <- codec.field("call_id", codec.string(), get: fn(r) { r.0 })
   use content <- codec.field("content", codec.string(), get: fn(r) { r.1 })
   use media <- codec.field("media", codec.list(media_codec()), get: fn(r) {
     r.2
   })
-  codec.success(#(id, content, media))
+  codec.build(fn(row) { #(id(row), content(row), media(row)) })
 }
 
 fn media_codec() -> codec.Codec(media.Media) {
   let fields = {
+    use <- codec.record
     use mime_type <- codec.field(
       "mime_type",
       codec.string(),
@@ -301,7 +331,7 @@ fn media_codec() -> codec.Codec(media.Media) {
       codec.string(),
       get: fn(m: #(String, Option(String), String)) { m.2 },
     )
-    codec.success(#(mime_type, file_name, data))
+    codec.build(fn(row) { #(mime_type(row), file_name(row), data(row)) })
   }
   codec.try_map(
     fields,

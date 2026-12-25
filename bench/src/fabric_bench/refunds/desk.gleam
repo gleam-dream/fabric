@@ -194,6 +194,7 @@ pub fn refund_definition() -> tool.Definition(grade.Refund, String) {
     refund_tool,
     refund_description,
     {
+      use <- codec.record
       use order <- codec.field(
         "order",
         codec.string(),
@@ -204,7 +205,9 @@ pub fn refund_definition() -> tool.Definition(grade.Refund, String) {
         codec.int(),
         get: fn(refund: grade.Refund) { refund.amount_cents },
       )
-      codec.success(grade.Refund(order:, amount_cents:))
+      codec.build(fn(row) {
+        grade.Refund(order: order(row), amount_cents: amount_cents(row))
+      })
     },
     codec.string(),
   )
@@ -215,6 +218,7 @@ pub fn flag_definition() -> tool.Definition(#(String, String), String) {
     flag_tool,
     flag_description,
     {
+      use <- codec.record
       use account <- codec.field(
         "account",
         codec.string(),
@@ -225,7 +229,7 @@ pub fn flag_definition() -> tool.Definition(#(String, String), String) {
         codec.string(),
         get: fn(flag: #(String, String)) { flag.1 },
       )
-      codec.success(#(account, reason))
+      codec.build(fn(row) { #(account(row), reason(row)) })
     },
     codec.string(),
   )

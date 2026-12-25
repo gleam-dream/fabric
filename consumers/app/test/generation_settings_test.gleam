@@ -89,10 +89,11 @@ type Tenant {
 }
 
 fn amount_codec() {
+  use <- codec.record
   use amount <- codec.field("amount", codec.int(), get: fn(value: Amount) {
     value.amount
   })
-  codec.success(Amount(amount))
+  codec.build(fn(row) { Amount(amount(row)) })
 }
 
 fn doubling_tool() {

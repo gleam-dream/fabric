@@ -30,8 +30,9 @@ fn echo_tool() -> tool.Tool(Nil) {
     "echo",
     "Returns its input.",
     {
+      use <- codec.record
       use text <- codec.field("text", codec.string(), get: fn(text) { text })
-      codec.success(text)
+      codec.build(text)
     },
     codec.string(),
   )

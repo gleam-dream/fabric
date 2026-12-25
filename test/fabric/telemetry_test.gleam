@@ -434,8 +434,9 @@ pub fn sub_agents_cancellation_and_recovery_are_observed_test() {
       "research",
       "Research a topic.",
       {
+        use <- codec.record
         use topic <- codec.field("topic", codec.string(), get: fn(t) { t.topic })
-        codec.success(Topic(topic))
+        codec.build(fn(row) { Topic(topic(row)) })
       },
       codec.string(),
     )

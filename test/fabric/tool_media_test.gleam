@@ -36,8 +36,9 @@ fn screen() -> media.Media {
 }
 
 fn target() -> Codec(String) {
+  use <- codec.record
   use value <- codec.field("target", codec.string(), get: fn(value) { value })
-  codec.success(value)
+  codec.build(value)
 }
 
 /// Clicks and returns a screenshot of what followed.

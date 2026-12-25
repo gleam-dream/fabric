@@ -44,6 +44,7 @@ pub type Batch {
 
 /// Each child codec is made inside its field, by its own function.
 fn line_codec() -> Codec(Line) {
+  use <- codec.record
   use sku <- codec.field("sku", codec.string(), get: fn(line: Line) { line.sku })
   use quantity <- codec.field("quantity", codec.int(), get: fn(line: Line) {
     line.quantity
@@ -53,10 +54,13 @@ fn line_codec() -> Codec(Line) {
     codec.list(of: codec.string()),
     get: fn(line: Line) { line.notes },
   )
-  codec.success(Line(sku:, quantity:, notes:))
+  codec.build(fn(row) {
+    Line(sku: sku(row), quantity: quantity(row), notes: notes(row))
+  })
 }
 
 fn order_codec() -> Codec(Order) {
+  use <- codec.record
   use customer <- codec.field("customer", codec.string(), get: fn(o: Order) {
     o.customer
   })
@@ -70,10 +74,13 @@ fn order_codec() -> Codec(Order) {
     codec.string_enum([#("low", Low), #("high", High)]),
     get: fn(o: Order) { o.priority },
   )
-  codec.success(Order(customer:, lines:, priority:))
+  codec.build(fn(row) {
+    Order(customer: customer(row), lines: lines(row), priority: priority(row))
+  })
 }
 
-pub fn batch_codec() -> Codec(Batch) {
+fn batch_codec() -> Codec(Batch) {
+  use <- codec.record
   use orders <- codec.field(
     "orders",
     codec.list(of: order_codec()),
@@ -82,7 +89,7 @@ pub fn batch_codec() -> Codec(Batch) {
   use tag <- codec.optional_field("tag", codec.string(), get: fn(b: Batch) {
     b.tag
   })
-  codec.success(Batch(orders:, tag:))
+  codec.build(fn(row) { Batch(orders: orders(row), tag: tag(row)) })
 }
 
 /// A tool that waits `pause` milliseconds, then returns its input.
@@ -237,10 +244,11 @@ pub type Ask {
 }
 
 fn ask_codec() -> Codec(Ask) {
+  use <- codec.record
   use topic <- codec.field("topic", codec.string(), get: fn(ask: Ask) {
     ask.topic
   })
-  codec.success(Ask(topic:))
+  codec.build(fn(row) { Ask(topic: topic(row)) })
 }
 
 /// `orders` with `children` pickers beside it, each with its own six tools

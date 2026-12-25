@@ -230,8 +230,9 @@ pub fn main() -> Nil {
 
 /// The reviewer's answer, made inside the agent's builder.
 fn verdict_codec() -> codec.Codec(Bool) {
+  use <- codec.record
   use approve <- codec.field("approve", codec.bool(), get: fn(approve) {
     approve
   })
-  codec.success(approve)
+  codec.build(approve)
 }

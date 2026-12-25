@@ -293,8 +293,9 @@ fn refund_tool() -> tool.Tool(Nil) {
     "refund",
     "Refund an order.",
     {
+      use <- codec.record
       use id <- codec.field("order", codec.string(), get: fn(id) { id })
-      codec.success(id)
+      codec.build(id)
     },
     codec.string(),
   )

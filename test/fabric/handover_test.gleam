@@ -728,6 +728,7 @@ fn published_refund(effects: Probe) -> tool.Tool(context) {
     "transfer_funds",
     "Transfer an amount to a recipient.",
     {
+      use <- codec.record
       use to <- codec.field("to", codec.string(), get: fn(t: #(String, Int)) {
         t.0
       })
@@ -736,7 +737,7 @@ fn published_refund(effects: Probe) -> tool.Tool(context) {
         codec.int(),
         get: fn(t: #(String, Int)) { t.1 },
       )
-      codec.success(#(to, amount))
+      codec.build(fn(row) { #(to(row), amount(row)) })
     },
     codec.string(),
   )

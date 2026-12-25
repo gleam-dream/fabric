@@ -44,6 +44,7 @@ fn search_definition() -> tool.Definition(Search, String) {
     "search",
     "Searches an account's orders.",
     {
+      use <- codec.record
       use account <- codec.field("account", codec.string(), get: fn(s: Search) {
         s.account
       })
@@ -53,13 +54,14 @@ fn search_definition() -> tool.Definition(Search, String) {
       use lines <- codec.field(
         "lines",
         codec.list({
+          use <- codec.record
           use sku <- codec.field("sku", codec.string(), get: fn(l: Line) {
             l.sku
           })
           use quantity <- codec.field("quantity", codec.int(), get: fn(l: Line) {
             l.quantity
           })
-          codec.success(Line(sku:, quantity:))
+          codec.build(fn(row) { Line(sku: sku(row), quantity: quantity(row)) })
         }),
         get: fn(s: Search) { s.lines },
       )
@@ -73,7 +75,15 @@ fn search_definition() -> tool.Definition(Search, String) {
         codec.value(),
         get: fn(s: Search) { s.filter },
       )
-      codec.success(Search(account:, amount:, lines:, note:, filter:))
+      codec.build(fn(row) {
+        Search(
+          account: account(row),
+          amount: amount(row),
+          lines: lines(row),
+          note: note(row),
+          filter: filter(row),
+        )
+      })
     },
     codec.string(),
   )

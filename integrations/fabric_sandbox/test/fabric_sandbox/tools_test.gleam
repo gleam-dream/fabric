@@ -24,6 +24,7 @@ type Account {
 }
 
 fn account_codec() -> codec.Codec(Account) {
+  use <- codec.record
   use name <- codec.field("name", codec.string(), get: fn(a: Account) { a.name })
   use tags <- codec.field(
     "tags",
@@ -35,12 +36,15 @@ fn account_codec() -> codec.Codec(Account) {
     codec.nullable(codec.string()),
     get: fn(a: Account) { a.owner },
   )
-  codec.success(Account(name:, tags:, owner:))
+  codec.build(fn(row) {
+    Account(name: name(row), tags: tags(row), owner: owner(row))
+  })
 }
 
 fn one_field(name: String, inner: codec.Codec(a)) -> codec.Codec(a) {
+  use <- codec.record
   use value <- codec.field(name, inner, get: fn(value) { value })
-  codec.success(value)
+  codec.build(value)
 }
 
 /// A read `account`, reporting each body run to `runs`.
@@ -270,13 +274,14 @@ type Total {
 /// A read `total`: the sum of `numbers`, times `scale`.
 fn total() -> tool.Tool(Nil) {
   let input = {
+    use <- codec.record
     use numbers <- codec.field(
       "numbers",
       codec.list(codec.int()),
       get: fn(t: Total) { t.numbers },
     )
     use scale <- codec.field("scale", codec.int(), get: fn(t: Total) { t.scale })
-    codec.success(Total(numbers:, scale:))
+    codec.build(fn(row) { Total(numbers: numbers(row), scale: scale(row)) })
   }
   tool.define("total", "A scaled sum.", input, codec.int())
   |> tool.read(fn(_context, _call, t: Total) {
@@ -351,6 +356,7 @@ pub fn a_read_with_a_name_the_bridge_keeps_is_refused_test() {
 pub fn signatures_quote_names_that_are_not_lua_names_test() {
   let requests = process.new_subject()
   let input = {
+    use <- codec.record
     use first <- codec.field(
       "first-name",
       codec.string(),
@@ -361,7 +367,7 @@ pub fn signatures_quote_names_that_are_not_lua_names_test() {
       codec.string_enum([#("say \"hi\"", "hi"), #("plain", "plain")]),
       get: fn(p: #(String, String)) { p.1 },
     )
-    codec.success(#(first, mode))
+    codec.build(fn(row) { #(first(row), mode(row)) })
   }
   let orders =
     tool.define("get-orders", "Orders.", input, codec.string())

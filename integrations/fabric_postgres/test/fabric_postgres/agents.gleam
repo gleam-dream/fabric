@@ -57,8 +57,9 @@ fn definition() -> tool.Definition(Int, Int) {
 }
 
 fn one_field(name: String) -> codec.Codec(Int) {
+  use <- codec.record
   use value <- codec.field(name, codec.int(), get: fn(value) { value })
-  codec.success(value)
+  codec.build(value)
 }
 
 /// The agent whose model asks for `work` with `amount`.

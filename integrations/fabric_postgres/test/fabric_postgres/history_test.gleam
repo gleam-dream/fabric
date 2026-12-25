@@ -35,8 +35,9 @@ type Revision {
 fn with_process(pid: process.Pid, work: fn() -> a) -> a
 
 fn revision_codec() {
+  use <- codec.record
   use text <- codec.field("text", codec.string(), get: fn(r) { r.text })
-  codec.success(Revision(text))
+  codec.build(fn(row) { Revision(text(row)) })
 }
 
 fn assistant(text) {

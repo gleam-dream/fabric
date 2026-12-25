@@ -32,9 +32,10 @@ pub type Weather {
 }
 
 fn weather_codec() -> codec.Codec(Weather) {
+  use <- codec.record
   use city <- codec.field("city", codec.string(), get: fn(w) { w.city })
   use sunny <- codec.field("sunny", codec.bool(), get: fn(w) { w.sunny })
-  codec.success(Weather(city:, sunny:))
+  codec.build(fn(row) { Weather(city: city(row), sunny: sunny(row)) })
 }
 
 /// A model that answers `text` at once and reports each request's answer
@@ -194,8 +195,9 @@ fn lookup() -> tool.Definition(String, Weather) {
     "forecast",
     "Ask the forecaster about a city.",
     {
+      use <- codec.record
       use city <- codec.field("city", codec.string(), get: fn(c) { c })
-      codec.success(city)
+      codec.build(city)
     },
     weather_codec(),
   )

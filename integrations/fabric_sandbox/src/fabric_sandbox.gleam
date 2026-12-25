@@ -424,8 +424,9 @@ pub fn tool(sandbox: Sandbox) -> tool.Tool(context) {
 pub const replay_attempts = 2
 
 fn input() -> codec.Codec(String) {
+  use <- codec.record
   use source <- codec.field("source", codec.string(), get: fn(source) { source })
-  codec.success(source)
+  codec.build(source)
 }
 
 fn description(sandbox: Sandbox) -> String {

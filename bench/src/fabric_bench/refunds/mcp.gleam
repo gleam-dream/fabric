@@ -245,6 +245,7 @@ fn refund_definition() -> tool.Definition(
   List(content.ContentBlock),
 ) {
   tool.define_content(desk.refund_tool, {
+    use <- codec.record
     use order <- codec.field(
       "order",
       codec.string(),
@@ -255,7 +256,9 @@ fn refund_definition() -> tool.Definition(
       codec.int(),
       get: fn(refund: grade.Refund) { refund.amount_cents },
     )
-    codec.success(grade.Refund(order:, amount_cents:))
+    codec.build(fn(row) {
+      grade.Refund(order: order(row), amount_cents: amount_cents(row))
+    })
   })
   |> tool.with_description(desk.refund_description)
 }
@@ -265,6 +268,7 @@ fn flag_definition() -> tool.Definition(
   List(content.ContentBlock),
 ) {
   tool.define_content(desk.flag_tool, {
+    use <- codec.record
     use account <- codec.field(
       "account",
       codec.string(),
@@ -275,7 +279,7 @@ fn flag_definition() -> tool.Definition(
       codec.string(),
       get: fn(flag: #(String, String)) { flag.1 },
     )
-    codec.success(#(account, reason))
+    codec.build(fn(row) { #(account(row), reason(row)) })
   })
   |> tool.with_description(desk.flag_description)
 }

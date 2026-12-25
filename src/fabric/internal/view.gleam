@@ -302,6 +302,7 @@ type Note {
 }
 
 fn elide_codec() -> Codec(Elide) {
+  use <- codec.record
   use handles <- codec.field(
     "handles",
     codec.list(codec.string())
@@ -310,10 +311,11 @@ fn elide_codec() -> Codec(Elide) {
       ),
     get: fn(elide: Elide) { elide.handles },
   )
-  codec.success(Elide(handles))
+  codec.build(fn(row) { Elide(handles(row)) })
 }
 
 fn condense_codec() -> Codec(Condense) {
+  use <- codec.record
   use from <- codec.field(
     "from",
     codec.string() |> codec.describe("The first exchange, like x2."),
@@ -330,25 +332,29 @@ fn condense_codec() -> Codec(Condense) {
       |> codec.describe("What the view keeps in place of those exchanges."),
     get: fn(condense: Condense) { condense.summary },
   )
-  codec.success(Condense(from:, to:, summary:))
+  codec.build(fn(row) {
+    Condense(from: from(row), to: to(row), summary: summary(row))
+  })
 }
 
 fn recall_codec() -> Codec(Recall) {
+  use <- codec.record
   use handle <- codec.field(
     "handle",
     codec.string() |> codec.describe("A result handle, like x3.1."),
     get: fn(recall: Recall) { recall.handle },
   )
-  codec.success(Recall(handle))
+  codec.build(fn(row) { Recall(handle(row)) })
 }
 
 fn note_codec() -> Codec(Note) {
+  use <- codec.record
   use text <- codec.field(
     "text",
     codec.string() |> codec.describe("The note."),
     get: fn(note: Note) { note.text },
   )
-  codec.success(Note(text))
+  codec.build(fn(row) { Note(text(row)) })
 }
 
 /// The four view tools. The controller settles a call of one itself

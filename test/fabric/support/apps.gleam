@@ -30,22 +30,25 @@ pub type TransferError {
 }
 
 pub fn city_codec() -> Codec(City) {
+  use <- codec.record
   use name <- codec.field(
     "city",
     codec.describe(codec.string(), "City to look up"),
     get: fn(city) { city.name },
   )
-  codec.success(City(name))
+  codec.build(fn(row) { City(name(row)) })
 }
 
 pub fn forecast_codec() -> Codec(Forecast) {
+  use <- codec.record
   use summary <- codec.field("summary", codec.string(), get: fn(forecast) {
     forecast.summary
   })
-  codec.success(Forecast(summary))
+  codec.build(fn(row) { Forecast(summary(row)) })
 }
 
 pub fn transfer_codec() -> Codec(Transfer) {
+  use <- codec.record
   use to <- codec.field(
     "to",
     codec.describe(codec.string(), "Recipient account"),
@@ -56,14 +59,15 @@ pub fn transfer_codec() -> Codec(Transfer) {
     codec.describe(codec.int(), "Amount in cents"),
     get: fn(t) { t.amount },
   )
-  codec.success(Transfer(to:, amount:))
+  codec.build(fn(row) { Transfer(to: to(row), amount: amount(row)) })
 }
 
 pub fn receipt_codec() -> Codec(Receipt) {
+  use <- codec.record
   use id <- codec.field("receipt", codec.string(), get: fn(receipt) {
     receipt.id
   })
-  codec.success(Receipt(id))
+  codec.build(fn(row) { Receipt(id(row)) })
 }
 
 pub fn weather_definition() -> tool.Definition(City, Forecast) {

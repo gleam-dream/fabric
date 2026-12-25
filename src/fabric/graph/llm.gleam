@@ -195,7 +195,8 @@ pub fn receipt_codec(
 
 fn receipt_fields(output: codec.Codec(output)) -> codec.Codec(Receipt(output)) {
   let fields = {
-    use Nil <- codec.field(
+    use <- codec.record
+    use _ <- codec.field(
       "format",
       codec.string_enum([#("fabric.graph.llm.v2", Nil)]),
       get: fn(_) { Nil },
@@ -207,7 +208,9 @@ fn receipt_fields(output: codec.Codec(output)) -> codec.Codec(Receipt(output)) {
     use usage <- codec.field("usage", codec.nullable(usage_codec()), get: fn(r) {
       r.usage
     })
-    codec.success(Receipt(model:, outcome:, usage:))
+    codec.build(fn(row) {
+      Receipt(model: model(row), outcome: outcome(row), usage: usage(row))
+    })
   }
   codec.try_map(
     fields,
@@ -295,6 +298,7 @@ fn encode_answer(
 /// The three counts a `fabric.graph.llm.v2` receipt holds. A provider's
 /// thought and cache counts are not stored, so a decoded usage has none.
 fn usage_codec() -> codec.Codec(message.Usage) {
+  use <- codec.record
   use input_tokens <- codec.field("input_tokens", codec.int(), get: fn(usage) {
     usage.input_tokens
   })
@@ -304,14 +308,16 @@ fn usage_codec() -> codec.Codec(message.Usage) {
   use total_tokens <- codec.field("total_tokens", codec.int(), get: fn(usage) {
     usage.total_tokens
   })
-  codec.success(message.Usage(
-    input_tokens:,
-    output_tokens:,
-    total_tokens:,
-    thought_tokens: None,
-    cache_read_tokens: None,
-    cache_write_tokens: None,
-  ))
+  codec.build(fn(row) {
+    message.Usage(
+      input_tokens: input_tokens(row),
+      output_tokens: output_tokens(row),
+      total_tokens: total_tokens(row),
+      thought_tokens: None,
+      cache_read_tokens: None,
+      cache_write_tokens: None,
+    )
+  })
 }
 
 /// The `fabric.graph.llm.v1` receipt, read only:
