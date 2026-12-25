@@ -19,31 +19,33 @@ pub type Transfer {
   Transfer(to: String, lines: List(Line))
 }
 
-/// Each child codec is made inside its field, by its own function. The
-/// payee is a run-time enum: the desk's account ids, made into a codec
-/// inside the field.
+/// The payee is a run-time enum of the desk's account ids. It is made before
+/// the record, whose block runs again on each use of the codec.
 fn transfer_codec(accounts: List(String)) -> Codec(Transfer) {
-  use to <- codec.field(
-    "to",
-    codec.string_enum(list.map(accounts, fn(id) { #(id, id) })),
-    get: fn(transfer: Transfer) { transfer.to },
-  )
+  let payee = codec.string_enum(payees(accounts))
+  use <- codec.record
+  use to <- codec.field("to", payee, get: fn(transfer: Transfer) { transfer.to })
   use lines <- codec.field(
     "lines",
     codec.list(of: line_codec()),
     get: fn(transfer: Transfer) { transfer.lines },
   )
-  codec.success(Transfer(to:, lines:))
+  codec.build(fn(row) { Transfer(to: to(row), lines: lines(row)) })
+}
+
+fn payees(accounts: List(String)) -> List(#(String, String)) {
+  list.map(accounts, fn(id) { #(id, id) })
 }
 
 fn line_codec() -> Codec(Line) {
+  use <- codec.record
   use memo <- codec.field("memo", codec.string(), get: fn(line: Line) {
     line.memo
   })
   use cents <- codec.field("cents", codec.int(), get: fn(line: Line) {
     line.cents
   })
-  codec.success(Line(memo:, cents:))
+  codec.build(fn(row) { Line(memo: memo(row), cents: cents(row)) })
 }
 
 fn transfer_tool(accounts: List(String)) -> tool.Tool(Nil) {
@@ -65,14 +67,14 @@ fn transfer_tool(accounts: List(String)) -> tool.Tool(Nil) {
 /// once and gives every run, so that the agent `open`, `recover` and the
 /// sweeper build is the one each run started with. The builder captures
 /// the ids and the model; `transfer_tool` runs in every process that builds
-/// it. Run-time labels can repeat, so the codec is checked where they
-/// arrive.
+/// it. Run-time labels can repeat, which stops the program where the enum
+/// is made, so they are checked where they arrive.
 pub fn payer(
   model: Model,
   accounts: List(String),
 ) -> Result(Agent(Nil, String), String) {
   use _ <- result.try(
-    codec.check(transfer_codec(accounts))
+    codec.try_string_enum(payees(accounts))
     |> result.map_error(codec.describe_definition_error),
   )
   agent.build(fn() {

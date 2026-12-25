@@ -39,8 +39,9 @@ fn fetch_tool() -> tool.Tool(Nil) {
     "fetch",
     "Fetches a document.",
     {
+      use <- codec.record
       use path <- codec.field("path", codec.string(), get: fn(path) { path })
-      codec.success(path)
+      codec.build(path)
     },
     codec.string(),
   )

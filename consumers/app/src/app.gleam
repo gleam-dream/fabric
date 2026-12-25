@@ -116,8 +116,9 @@ pub fn member_with_scan_gate(
 
 /// An object with the one string property `name`, read as its text.
 fn text_field(name: String) -> Codec(String) {
+  use <- codec.record
   use text <- codec.field(name, codec.string(), get: fn(text) { text })
-  codec.success(text)
+  codec.build(text)
 }
 
 fn title_codec() -> Codec(String) {
@@ -125,23 +126,26 @@ fn title_codec() -> Codec(String) {
 }
 
 pub fn book_codec() -> Codec(Book) {
+  use <- codec.record
   use isbn <- codec.field("isbn", codec.string(), get: fn(book) { book.isbn })
   use title <- codec.field("title", codec.string(), get: fn(book) { book.title })
-  codec.success(Book(isbn:, title:))
+  codec.build(fn(row) { Book(isbn: isbn(row), title: title(row)) })
 }
 
 fn reservation_codec() -> Codec(Reservation) {
+  use <- codec.record
   use isbn <- codec.field("isbn", codec.string(), get: fn(reservation) {
     reservation.isbn
   })
-  codec.success(Reservation(isbn))
+  codec.build(fn(row) { Reservation(isbn(row)) })
 }
 
 fn confirmation_codec() -> Codec(Confirmation) {
+  use <- codec.record
   use code <- codec.field("confirmation", codec.string(), get: fn(confirmation) {
     confirmation.code
   })
-  codec.success(Confirmation(code))
+  codec.build(fn(row) { Confirmation(code(row)) })
 }
 
 // --- tools --------------------------------------------------------------------
@@ -383,17 +387,19 @@ pub type Order {
 }
 
 fn purchase_codec() -> Codec(Purchase) {
+  use <- codec.record
   use title <- codec.field("title", codec.string(), get: fn(purchase) {
     purchase.title
   })
-  codec.success(Purchase(title))
+  codec.build(fn(row) { Purchase(title(row)) })
 }
 
 fn order_codec() -> Codec(Order) {
+  use <- codec.record
   use summary <- codec.field("order", codec.string(), get: fn(order) {
     order.summary
   })
-  codec.success(Order(summary))
+  codec.build(fn(row) { Order(summary(row)) })
 }
 
 /// Delegating an acquisition starts the purchaser as a sub-agent.
@@ -529,10 +535,11 @@ pub fn loan_tool() -> tool.Tool(Member) {
       "interlibrary_loan",
       "Borrow a book from a partner library.",
       {
+        use <- codec.record
         use title <- codec.field("title", codec.string(), get: fn(loan) {
           loan.title
         })
-        codec.success(Loan(title))
+        codec.build(fn(row) { Loan(title(row)) })
       },
       text_field("delivery"),
     ),

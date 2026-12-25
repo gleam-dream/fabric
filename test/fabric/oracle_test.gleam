@@ -609,6 +609,7 @@ pub type Task {
 /// child needs a review, as `interrupt_on: %{"task" => true}` does.
 fn delegation_agent(probe: Probe) -> agent.Agent(Nil, String) {
   let task_codec = {
+    use <- codec.record
     use subagent_type <- codec.field(
       "subagent_type",
       codec.string(),
@@ -617,7 +618,9 @@ fn delegation_agent(probe: Probe) -> agent.Agent(Nil, String) {
     use description <- codec.field("description", codec.string(), get: fn(task) {
       task.description
     })
-    codec.success(Task(subagent_type:, description:))
+    codec.build(fn(row) {
+      Task(subagent_type: subagent_type(row), description: description(row))
+    })
   }
   let researcher =
     agent.new(

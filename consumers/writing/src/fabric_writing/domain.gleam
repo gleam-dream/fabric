@@ -43,20 +43,26 @@ pub type Outcome {
 }
 
 pub fn brief_codec() -> codec.Codec(Brief) {
+  use <- codec.record
   use source_path <- codec.field("source_path", codec.string(), get: fn(v) {
     v.source_path
   })
   use instructions <- codec.field("instructions", codec.string(), get: fn(v) {
     v.instructions
   })
-  codec.success(Brief(source_path:, instructions:))
+  codec.build(fn(row) {
+    Brief(source_path: source_path(row), instructions: instructions(row))
+  })
 }
 
 pub fn text_codec() -> codec.Codec(Text) {
+  use <- codec.record
   use source <- codec.field("source", codec.string(), get: fn(v) { v.source })
   use brief <- codec.field("brief", codec.string(), get: fn(v) { v.brief })
   use body <- codec.field("body", codec.string(), get: fn(v) { v.body })
-  codec.success(Text(source:, brief:, body:))
+  codec.build(fn(row) {
+    Text(source: source(row), brief: brief(row), body: body(row))
+  })
 }
 
 pub fn draft_codec() -> codec.Codec(Draft) {
@@ -71,13 +77,14 @@ pub fn draft_codec() -> codec.Codec(Draft) {
 }
 
 fn draft_fields() -> codec.Codec(Draft) {
+  use <- codec.record
   use text <- codec.field("text", text_codec(), get: fn(v) { v.text })
   use generation <- codec.field(
     "generation",
     codec.integer_between(0, 3),
     get: fn(v) { v.generation },
   )
-  codec.success(Draft(text:, generation:))
+  codec.build(fn(row) { Draft(text: text(row), generation: generation(row)) })
 }
 
 pub fn body_codec() -> codec.Codec(String) {
@@ -86,8 +93,9 @@ pub fn body_codec() -> codec.Codec(String) {
     |> codec.describe(
       "The complete draft, using only facts in the supplied source.",
     )
+  use <- codec.record
   use body <- codec.field("body", body, get: fn(body) { body })
-  codec.success(body)
+  codec.build(body)
 }
 
 pub fn decision_codec() -> codec.Codec(Decision) {
@@ -97,10 +105,11 @@ pub fn decision_codec() -> codec.Codec(Decision) {
       #("revise", Revise),
       #("reject", Reject),
     ])
+  use <- codec.record
   use decision <- codec.field("decision", decision, get: fn(decision) {
     decision
   })
-  codec.success(decision)
+  codec.build(decision)
 }
 
 pub fn decision_text(decision: Decision) -> String {
@@ -112,9 +121,10 @@ pub fn decision_text(decision: Decision) -> String {
 }
 
 pub fn artifact_codec() -> codec.Codec(Artifact) {
+  use <- codec.record
   use path <- codec.field("path", codec.string(), get: fn(v) { v.path })
   use sha256 <- codec.field("sha256", codec.string(), get: fn(v) { v.sha256 })
-  codec.success(Artifact(path:, sha256:))
+  codec.build(fn(row) { Artifact(path: path(row), sha256: sha256(row)) })
 }
 
 pub fn state_codec() -> codec.Codec(State) {

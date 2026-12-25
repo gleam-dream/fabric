@@ -41,17 +41,19 @@ pub type Answer {
 }
 
 fn question_codec() -> codec.Codec(Question) {
+  use <- codec.record
   use text <- codec.field("question", codec.string(), get: fn(q: Question) {
     q.text
   })
-  codec.success(Question(text:))
+  codec.build(fn(row) { Question(text: text(row)) })
 }
 
 fn answer_codec() -> codec.Codec(Answer) {
+  use <- codec.record
   use text <- codec.field("answer", codec.string(), get: fn(a: Answer) {
     a.text
   })
-  codec.success(Answer(text:))
+  codec.build(fn(row) { Answer(text: text(row)) })
 }
 
 fn ask() -> relay_tool.Definition(Question, Answer) {
@@ -93,10 +95,16 @@ fn desk_model(
 
 fn charge() -> fabric_tool.Tool(Nil) {
   fabric_tool.bind(
-    fabric_tool.define("charge", "Charge the card.", codec.success(Nil), {
-      use ok <- codec.field("ok", codec.bool(), get: fn(ok) { ok })
-      codec.success(ok)
-    }),
+    fabric_tool.define(
+      "charge",
+      "Charge the card.",
+      codec.record(fn() { codec.build(fn(_) { Nil }) }),
+      {
+        use <- codec.record
+        use ok <- codec.field("ok", codec.bool(), get: fn(ok) { ok })
+        codec.build(ok)
+      },
+    ),
     fn(_, _, _) { Ok(True) },
     fn(_: Nil) { fabric_tool.Explain("cannot fail") },
   )

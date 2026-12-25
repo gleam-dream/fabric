@@ -146,7 +146,7 @@ fn desk(effects) {
       tool.define(
         "effect",
         "Record one effect",
-        codec.success(Nil),
+        codec.record(fn() { codec.build(fn(_) { Nil }) }),
         codec.int(),
       ),
       fn(_, _, _) {

@@ -149,14 +149,18 @@ fn book_trip(
 
 fn trip_definition() -> tool.Definition(Trip, Itinerary) {
   let itinerary = {
+    use <- codec.record
     use flight <- codec.field("flight", codec.string(), get: fn(i) { i.flight })
     use hotel <- codec.field("hotel", codec.string(), get: fn(i) { i.hotel })
     use charge <- codec.field("charge", codec.string(), get: fn(i) { i.charge })
-    codec.success(Itinerary(flight:, hotel:, charge:))
+    codec.build(fn(row) {
+      Itinerary(flight: flight(row), hotel: hotel(row), charge: charge(row))
+    })
   }
   let trip = {
+    use <- codec.record
     use city <- codec.field("city", codec.string(), get: fn(t) { t.city })
-    codec.success(Trip(city:))
+    codec.build(fn(row) { Trip(city: city(row)) })
   }
   tool.define(
     "book_trip",

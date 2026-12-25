@@ -31,8 +31,9 @@ fn refund_definition() -> tool.Definition(String, Refund) {
     "Refunds an order.",
     codecs.one_field("order", codec.string()),
     {
+      use <- codec.record
       use id <- codec.field("id", codec.string(), get: fn(r: Refund) { r.id })
-      codec.success(Refund(id:))
+      codec.build(fn(row) { Refund(id: id(row)) })
     },
   )
 }

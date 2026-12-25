@@ -32,6 +32,7 @@ pub type SavedRevision {
 }
 
 pub fn saved_revision_codec() -> codec.Codec(SavedRevision) {
+  use <- codec.record
   use document <- codec.field("document", codec.string(), get: fn(r) {
     r.document
   })
@@ -41,19 +42,23 @@ pub fn saved_revision_codec() -> codec.Codec(SavedRevision) {
   use messages <- codec.field("messages", history.codec(), get: fn(r) {
     r.messages
   })
-  codec.success(SavedRevision(document, revision, messages))
+  codec.build(fn(row) {
+    SavedRevision(document(row), revision(row), messages(row))
+  })
 }
 
 pub fn revision_codec() -> codec.Codec(Revision) {
+  use <- codec.record
   use text <- codec.field("text", codec.string(), get: fn(r) { r.text })
-  codec.success(Revision(text))
+  codec.build(fn(row) { Revision(text(row)) })
 }
 
 pub fn label_codec() -> codec.Codec(Label) {
+  use <- codec.record
   use category <- codec.field("category", codec.string(), get: fn(l) {
     l.category
   })
-  codec.success(Label(category))
+  codec.build(fn(row) { Label(category(row)) })
 }
 
 /// A document revision service with a native answer and a current permission

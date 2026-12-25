@@ -37,11 +37,12 @@ fn balance_definition() -> tool.Definition(Query, String) {
     "balance",
     "Reads an account's balance on a day.",
     {
+      use <- codec.record
       use account <- codec.field("account", codec.string(), get: fn(q: Query) {
         q.account
       })
       use day <- codec.field("day", codec.int(), get: fn(q: Query) { q.day })
-      codec.success(Query(account:, day:))
+      codec.build(fn(row) { Query(account: account(row), day: day(row)) })
     },
     codec.string(),
   )
@@ -361,14 +362,16 @@ fn research() -> tool.Definition(Topic, String) {
     "research",
     "Delegate a lookup.",
     {
+      use <- codec.record
       use topic <- codec.field("topic", codec.string(), get: fn(t: Topic) {
         t.topic
       })
-      codec.success(Topic(topic))
+      codec.build(fn(row) { Topic(topic(row)) })
     },
     {
+      use <- codec.record
       use summary <- codec.field("summary", codec.string(), get: fn(s) { s })
-      codec.success(summary)
+      codec.build(summary)
     },
   )
 }

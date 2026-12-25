@@ -44,8 +44,9 @@ const reason = "refunds are decided by finance"
 const refund_arguments = "{\"amount\":80}"
 
 fn one_field(name: String, inner: codec.Codec(a)) -> codec.Codec(a) {
+  use <- codec.record
   use value <- codec.field(name, inner, get: fn(value) { value })
-  codec.success(value)
+  codec.build(value)
 }
 
 fn results(messages: List(model.Message)) -> Int {

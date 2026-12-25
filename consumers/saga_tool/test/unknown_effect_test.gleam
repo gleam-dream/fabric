@@ -39,8 +39,9 @@ fn definition() -> tool.Definition(String, String) {
 }
 
 fn one_field(name: String) -> codec.Codec(String) {
+  use <- codec.record
   use value <- codec.field(name, codec.string(), get: fn(value) { value })
-  codec.success(value)
+  codec.build(value)
 }
 
 /// Calls the tool once, then answers with every result it saw.

@@ -19,8 +19,9 @@ import gleam/time/duration
 import json/blueprint/codec.{type Codec}
 
 fn text_field() -> Codec(String) {
+  use <- codec.record
   use value <- codec.field("text", codec.string(), get: fn(value) { value })
-  codec.success(value)
+  codec.build(value)
 }
 
 fn returning(output: Codec(o), value: o) -> tool.Tool(Nil) {

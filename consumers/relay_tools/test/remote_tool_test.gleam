@@ -36,14 +36,16 @@ pub type Item {
 }
 
 fn sku_codec() -> codec.Codec(String) {
+  use <- codec.record
   use sku <- codec.field("sku", codec.string(), get: fn(sku) { sku })
-  codec.success(sku)
+  codec.build(sku)
 }
 
 fn item_codec() -> codec.Codec(Item) {
+  use <- codec.record
   use name <- codec.field("name", codec.string(), get: fn(i: Item) { i.name })
   use stock <- codec.field("stock", codec.int(), get: fn(i: Item) { i.stock })
-  codec.success(Item(name:, stock:))
+  codec.build(fn(row) { Item(name: name(row), stock: stock(row)) })
 }
 
 fn lookup() -> relay_tool.Definition(String, Item) {

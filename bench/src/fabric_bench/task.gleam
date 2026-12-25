@@ -350,6 +350,7 @@ pub fn logs() -> Task {
       "get_logs",
       "Returns one hour of logs for one service. Services: gateway, orders, billing. Hours: 1 to 6.",
       {
+        use <- codec.record
         use service <- codec.field(
           "service",
           codec.string(),
@@ -360,7 +361,7 @@ pub fn logs() -> Task {
           codec.int(),
           get: fn(input: #(String, Int)) { input.1 },
         )
-        codec.success(#(service, hour))
+        codec.build(fn(row) { #(service(row), hour(row)) })
       },
       codec.string(),
     )
@@ -493,6 +494,7 @@ pub fn file_reads(files: List(#(String, String))) -> List(tool.Tool(Nil)) {
 
 /// A codec for an object with one field.
 pub fn one_field(name: String, inner: Codec(a)) -> Codec(a) {
+  use <- codec.record
   use value <- codec.field(name, inner, get: fn(value) { value })
-  codec.success(value)
+  codec.build(value)
 }

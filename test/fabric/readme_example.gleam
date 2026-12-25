@@ -36,13 +36,15 @@ pub type TransferError {
 /// declaration the model sees and the decoder of its arguments.
 pub fn transfer_definition() -> tool.Definition(Transfer, Receipt) {
   let input = {
+    use <- codec.record
     use to <- codec.field("to", codec.string(), get: fn(t) { t.to })
     use amount <- codec.field("amount", codec.int(), get: fn(t) { t.amount })
-    codec.success(Transfer(to:, amount:))
+    codec.build(fn(row) { Transfer(to: to(row), amount: amount(row)) })
   }
   let output = {
+    use <- codec.record
     use id <- codec.field("receipt", codec.string(), get: fn(r) { r.id })
-    codec.success(Receipt(id:))
+    codec.build(fn(row) { Receipt(id: id(row)) })
   }
   tool.define("transfer_funds", "Transfer an amount.", input, output)
 }
@@ -90,8 +92,9 @@ pub type Resolution {
 }
 
 pub fn resolution_codec() -> codec.Codec(Resolution) {
+  use <- codec.record
   use summary <- codec.field("summary", codec.string(), get: fn(r) { r.summary })
-  codec.success(Resolution(summary:))
+  codec.build(fn(row) { Resolution(summary: summary(row)) })
 }
 
 /// An agent is described by a function, which `build` checks once,
@@ -276,8 +279,9 @@ pub type Summary {
 }
 
 pub fn summary_codec() -> codec.Codec(Summary) {
+  use <- codec.record
   use text <- codec.field("summary", codec.string(), get: fn(s) { s.text })
-  codec.success(Summary(text:))
+  codec.build(fn(row) { Summary(text: text(row)) })
 }
 
 /// A sub-agent is a typed delegation whose start the policy gates like a
@@ -297,8 +301,9 @@ pub fn front_desk(
       "research",
       "Research a topic.",
       {
+        use <- codec.record
         use name <- codec.field("topic", codec.string(), get: fn(t) { t.name })
-        codec.success(Topic(name:))
+        codec.build(fn(row) { Topic(name: name(row)) })
       },
       summary_codec(),
     )

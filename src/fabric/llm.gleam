@@ -147,10 +147,11 @@ fn call(
           |> execute(client, config, _, Ok)
         False ->
           llm_wire.with_output(wire_request, answer_name, {
+            use <- codec.record
             use value <- codec.field(wrapper_field, answer, get: fn(value) {
               value
             })
-            codec.success(value)
+            codec.build(value)
           })
           |> execute(client, config, _, unwrap)
       }

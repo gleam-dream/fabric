@@ -14,8 +14,10 @@ gleam_erlang = ">= 1.0.0 and < 2.0.0"
 gleam_otp = ">= 1.0.0 and < 2.0.0"
 gleam_crypto = ">= 1.6.0 and < 2.0.0"
 gleam_time = ">= 1.11.0 and < 2.0.0"
-fabric = ">= 0.12.0 and < 0.13.0"
-json_blueprint = ">= 4.0.0 and < 5.0.0"
+# TODO(release): a version range again once the fabric of this checkout is on Hex.
+fabric = { path = "../.." }
+# TODO(release): a version range again once json_blueprint's next major is on Hex.
+json_blueprint = { git = "https://github.com/gleam-dream/json_blueprint.git", ref = "035825bd3a617f63d156b054ac66aa4493f54126" }
 # Luerl 1.5.1 leaves string.gmatch a stub; the package installs a Lua
 # polyfill (src/fabric_sandbox/lua.gleam). Raise this requirement and drop the
 # polyfill once a release implements gmatch.

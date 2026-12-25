@@ -1,4 +1,3 @@
-import fabric/agent_copy_test as shapes
 import fabric/graph
 import fabric/graph/definition
 import fabric/graph/llm
@@ -593,14 +592,23 @@ fn graph_crossing(output: codec.Codec(a), answer: String) -> Int {
 /// them and break both bounds.
 pub fn an_llm_decision_crosses_with_its_output_codec_a_fixed_number_of_times_test() {
   let small = decision_codec()
-  let nested = shapes.batch_codec()
+  // Each layer holds the codec it is given. A codec made by a function
+  // without arguments would hold nothing, and so copy smaller than `small`.
+  let nested =
+    list.repeat("inner", 8)
+    |> list.fold(small, fn(child, name) { codecs.one_field(name, child) })
   let grown = flat_bytes(nested) - flat_bytes(small)
+  { grown > flat_bytes(small) } |> should.be_true
 
   { flat_bytes(llm.receipt_codec(nested)) <= 3 * flat_bytes(nested) + 1024 }
   |> should.be_true
 
   let base = graph_crossing(small, "{\"approve\": true}")
-  let crossed = graph_crossing(nested, "{\"orders\": []}")
+  let answer =
+    string.repeat("{\"inner\": ", 8)
+    <> "{\"approve\": true}"
+    <> string.repeat("}", 8)
+  let crossed = graph_crossing(nested, answer)
   { crossed - base <= 36 * grown } |> should.be_true
 }
 

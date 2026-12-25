@@ -53,8 +53,9 @@ fn research() {
     "research",
     "Research a topic.",
     {
+      use <- codec.record
       use topic <- codec.field("topic", codec.string(), get: fn(t) { t })
-      codec.success(topic)
+      codec.build(topic)
     },
     codec.string(),
   )
@@ -122,9 +123,10 @@ pub type Weather {
 }
 
 fn weather_codec() -> codec.Codec(Weather) {
+  use <- codec.record
   use city <- codec.field("city", codec.string(), get: fn(w) { w.city })
   use sunny <- codec.field("sunny", codec.bool(), get: fn(w) { w.sunny })
-  codec.success(Weather(city:, sunny:))
+  codec.build(fn(row) { Weather(city: city(row), sunny: sunny(row)) })
 }
 
 /// A stored JSON answer reads through a codec that matches it.
@@ -163,10 +165,11 @@ pub type Summary {
 pub fn a_stored_delegation_reads_under_a_typed_child_test() {
   let runs = stored(["run-delegated", "run-delegated-1"])
   let summary = {
+    use <- codec.record
     use summary <- codec.field("summary", codec.string(), get: fn(s: Summary) {
       s.summary
     })
-    codec.success(Summary(summary))
+    codec.build(fn(row) { Summary(summary(row)) })
   }
   let researcher =
     silent("researcher") |> agent.with_answer(summary) |> support.agent
@@ -177,8 +180,9 @@ pub fn a_stored_delegation_reads_under_a_typed_child_test() {
         "research",
         "Research a topic.",
         {
+          use <- codec.record
           use topic <- codec.field("topic", codec.string(), get: fn(t) { t })
-          codec.success(topic)
+          codec.build(topic)
         },
         summary,
       ),

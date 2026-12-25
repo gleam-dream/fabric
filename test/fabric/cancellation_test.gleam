@@ -48,16 +48,18 @@ fn research() -> tool.Definition(Topic, String) {
     "research",
     "Delegate research.",
     {
+      use <- codec.record
       use topic <- codec.field("topic", codec.string(), get: fn(topic) {
         topic.topic
       })
-      codec.success(Topic(topic))
+      codec.build(fn(row) { Topic(topic(row)) })
     },
     {
+      use <- codec.record
       use summary <- codec.field("summary", codec.string(), get: fn(summary) {
         summary
       })
-      codec.success(summary)
+      codec.build(summary)
     },
   )
 }

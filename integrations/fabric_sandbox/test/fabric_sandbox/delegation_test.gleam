@@ -101,8 +101,9 @@ fn handing() -> tool.Definition(String, String) {
     "delegate",
     "Hands a topic to a writer.",
     {
+      use <- codec.record
       use topic <- codec.field("topic", codec.string(), get: fn(topic) { topic })
-      codec.success(topic)
+      codec.build(topic)
     },
     codec.string(),
   )

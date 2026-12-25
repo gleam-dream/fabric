@@ -206,12 +206,14 @@ fn clicking() -> model.Model {
 }
 
 fn click_codec() -> Codec(Click) {
+  use <- codec.record
   use x <- codec.field("x", codec.int(), get: fn(c: Click) { c.x })
   use y <- codec.field("y", codec.int(), get: fn(c: Click) { c.y })
-  codec.success(Click(x:, y:))
+  codec.build(fn(row) { Click(x: x(row), y: y(row)) })
 }
 
 fn clicked_codec() -> Codec(Clicked) {
+  use <- codec.record
   use x <- codec.field("x", codec.int(), get: fn(c: Clicked) { c.x })
   use y <- codec.field("y", codec.int(), get: fn(c: Clicked) { c.y })
   use screenshot <- codec.field(
@@ -219,5 +221,7 @@ fn clicked_codec() -> Codec(Clicked) {
     codec.nullable(codec.string()),
     get: fn(c: Clicked) { c.screenshot },
   )
-  codec.success(Clicked(x:, y:, screenshot:))
+  codec.build(fn(row) {
+    Clicked(x: x(row), y: y(row), screenshot: screenshot(row))
+  })
 }
