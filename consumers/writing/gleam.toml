@@ -12,7 +12,7 @@ fabric = { path = "../.." }
 http_gun = ">= 0.4.0 and < 0.6.0"
 json_blueprint = { git = "https://github.com/gleam-dream/json_blueprint.git", ref = "eaa917af85549a0c1355d91013c1198386cf2b99" }
 # TODO(release): a version range again once llm_wire 0.8.0 is on Hex.
-llm_wire = { git = "https://github.com/gleam-dream/llm_wire.git", ref = "7be753ff5405613ea498cdf104e3cbd283a0338d" }
+llm_wire = { git = "https://github.com/gleam-dream/llm_wire.git", ref = "db0dd3afa015011aeb5dccbc8513e885e54336d7" }
 
 [dev-dependencies]
 gleeunit = ">= 1.0.0 and < 2.0.0"
