@@ -329,7 +329,6 @@ pub fn codecs_without_provider_schema_are_sufficient_for_durable_values_test() {
       encode: codec.encode(codec.int(), _),
       decode: codec.decode(codec.int(), _),
       schema: None,
-      placeholder: 0,
     )
   codec.schema(native) |> result.is_error |> should.be_true
   let op =

@@ -33,6 +33,8 @@ use city <- codec.field("city", codec.string(), get: fn(q: Query) { q.city })
 codec.build(fn(row) { Query(city: city(row)) })
 ```
 
+`codec.try_map` and `codec.custom` lose their `placeholder` argument. `codec.try_map` now runs its own `decode` on a write too, and refuses a value that it would not read back, so a tool output or an answer that breaks its own rule fails where it is written. Use `codec.custom` for a costly check that the value's type already proves.
+
 Check an enum's labels that come from data with `codec.try_string_enum` where they arrive, because `codec.string_enum` stops the program at a repeated label.
 
 ## Migrating from 0.11 to 0.12

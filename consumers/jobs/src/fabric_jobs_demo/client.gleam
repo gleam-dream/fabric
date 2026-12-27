@@ -93,7 +93,6 @@ pub fn receipt_codec() -> codec.Codec(Receipt) {
         }
       },
       encode: Ok,
-      placeholder: "",
     )
   use <- codec.record
   use id <- codec.field("id", id, get: fn(receipt) { receipt.id })

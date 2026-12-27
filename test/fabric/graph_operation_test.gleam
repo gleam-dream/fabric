@@ -81,7 +81,6 @@ pub fn unusable_output_evidence_does_not_retain_the_returned_value_test() {
       encode: fn(_n: Int) { Error(reason) },
       decode: codec.decode(codec.int(), _),
       schema: None,
-      placeholder: 0,
     )
   let op =
     operation.new(

@@ -252,11 +252,9 @@ pub fn unencodable_tool_output_is_observed_as_a_host_failure_test() {
   let attachments = capture(events)
   let refusing =
     codec.string()
-    |> codec.try_map(
-      decode: Ok,
-      encode: fn(_: String) { Error("output cannot be encoded") },
-      placeholder: "",
-    )
+    |> codec.try_map(decode: Ok, encode: fn(_: String) {
+      Error("output cannot be encoded")
+    })
   let broken =
     tool.define("broken", "", apps.city_codec(), refusing)
     |> tool.bind(fn(_, _call, _) { Ok("completed tool output") }, fn(_: Nil) {
