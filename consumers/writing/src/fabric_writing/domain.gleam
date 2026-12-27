@@ -72,7 +72,6 @@ pub fn draft_codec() -> codec.Codec(Draft) {
     encode: fn(v) { codec.encode(draft_fields(), v) },
     decode: fn(v) { codec.decode(draft_fields(), v) },
     schema: None,
-    placeholder: Draft(Text("", "", ""), 0),
   )
 }
 
@@ -132,7 +131,6 @@ pub fn state_codec() -> codec.Codec(State) {
     encode: fn(v) { codec.encode(state_fields(), v) },
     decode: fn(v) { codec.decode(state_fields(), v) },
     schema: None,
-    placeholder: Loading(Brief("", "")),
   )
 }
 

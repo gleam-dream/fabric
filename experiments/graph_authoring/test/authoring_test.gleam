@@ -129,7 +129,6 @@ pub fn schema_independent_codecs_and_receipts_test() {
       encode: codec.encode(codec.int(), _),
       decode: codec.decode(codec.int(), _),
       schema: None,
-      placeholder: 0,
     )
   let assert Error(_) = codec.schema(internal)
   let node =
@@ -163,7 +162,6 @@ fn rejects_encode() -> codec.Codec(Int) {
     encode: fn(_) { Error(encoding_rejection()) },
     decode: codec.decode(codec.int(), _),
     schema: None,
-    placeholder: 0,
   )
 }
 
@@ -326,7 +324,6 @@ fn rejecting_decoder() -> codec.Codec(Int) {
     encode: codec.encode(codec.int(), _),
     decode: fn(_) { Error(codec.decode_failure("receipt is invalid")) },
     schema: None,
-    placeholder: 0,
   )
 }
 

@@ -189,7 +189,6 @@ pub fn receipt_codec(
       }
     },
     schema: None,
-    placeholder: codec.placeholder(receipt_fields(output)),
   )
 }
 
@@ -212,12 +211,7 @@ fn receipt_fields(output: codec.Codec(output)) -> codec.Codec(Receipt(output)) {
       Receipt(model: model(row), outcome: outcome(row), usage: usage(row))
     })
   }
-  codec.try_map(
-    fields,
-    decode: checked_receipt,
-    encode: checked_receipt,
-    placeholder: codec.placeholder(fields),
-  )
+  codec.try_map(fields, decode: checked_receipt, encode: Ok)
 }
 
 fn checked_receipt(
@@ -248,18 +242,25 @@ fn outcome_codec(output: codec.Codec(output)) -> codec.Codec(Outcome(output)) {
 }
 
 /// An `Answer` as its original JSON text, checked against the output codec
-/// in both directions.
+/// in both directions. `encode_answer` reads the text back itself, so this is
+/// a `custom` codec: `try_map` would decode the answer a second time.
 fn answer_codec(output: codec.Codec(output)) -> codec.Codec(Outcome(output)) {
-  codec.try_map(
-    codec.string(),
-    decode: fn(raw) { decode_answer(output, raw) },
+  codec.custom(
     encode: fn(outcome) {
       case outcome {
-        Answer(value, raw) -> encode_answer(output, value, raw)
-        Refusal(_) | OutputLimited(_) -> Error("not an answer")
+        Answer(value, raw) ->
+          encode_answer(output, value, raw)
+          |> result.map(value.String)
+          |> result.map_error(codec.encode_failure)
+        Refusal(_) | OutputLimited(_) ->
+          Error(codec.encode_failure("not an answer"))
       }
     },
-    placeholder: Refusal(""),
+    decode: fn(saved) {
+      use raw <- result.try(codec.decode(codec.string(), saved))
+      decode_answer(output, raw) |> result.map_error(codec.decode_failure)
+    },
+    schema: None,
   )
 }
 
@@ -365,7 +366,6 @@ fn legacy_receipt_fields(
       checked_receipt(Receipt(model, outcome, usage))
     },
     encode: fn(_) { Error("fabric.graph.llm.v1 receipts are read only") },
-    placeholder: codec.placeholder(receipt_fields(output)),
   )
 }
 

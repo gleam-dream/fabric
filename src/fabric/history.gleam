@@ -215,7 +215,6 @@ fn retained_codec() -> codec.Codec(model.Retained) {
           run.parse_id(text) |> result.replace_error("not a run id")
         },
         encode: fn(id) { Ok(run_id.to_string(id)) },
-        placeholder: run_id.from_string(""),
       ),
     get: fn(r: model.Retained) { r.run },
   )
@@ -333,15 +332,21 @@ fn media_codec() -> codec.Codec(media.Media) {
     )
     codec.build(fn(row) { #(mime_type(row), file_name(row), data(row)) })
   }
-  codec.try_map(
-    fields,
-    decode: fn(m) {
-      media.restore(m.0, m.1, m.2)
-      |> result.replace_error("malformed media")
-    },
+  // A `Media` is opaque and always restores from what it holds, and its data
+  // can be megabytes, so writing does not read it back as `try_map` would.
+  codec.custom(
     encode: fn(item) {
-      Ok(#(media.mime_type(item), media.file_name(item), media.base64(item)))
+      codec.encode(fields, #(
+        media.mime_type(item),
+        media.file_name(item),
+        media.base64(item),
+      ))
     },
-    placeholder: media.png(<<>>),
+    decode: fn(saved) {
+      use m <- result.try(codec.decode(fields, saved))
+      media.restore(m.0, m.1, m.2)
+      |> result.replace_error(codec.decode_failure("malformed media"))
+    },
+    schema: option.from_result(codec.schema(fields)),
   )
 }

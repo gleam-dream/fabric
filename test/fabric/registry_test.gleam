@@ -40,7 +40,6 @@ pub fn registry_rejects_codecs_without_schema_test() {
       encode: fn(_) { Ok(value.String("x")) },
       decode: fn(_) { Ok(Nil) },
       schema: None,
-      placeholder: Nil,
     )
   let custom =
     tool.define("custom", "", schemaless, codec.string())
@@ -153,11 +152,7 @@ pub fn handler_receives_context_separately_from_input_test() {
 pub fn unencodable_output_is_a_host_failure_test() {
   let refusing =
     codec.string()
-    |> codec.try_map(
-      decode: Ok,
-      encode: fn(_: String) { Error("no") },
-      placeholder: "",
-    )
+    |> codec.try_map(decode: Ok, encode: fn(_: String) { Error("no") })
   let broken =
     tool.define("broken", "", apps.city_codec(), refusing)
     |> tool.bind(fn(_, _call, _) { Ok("anything") }, fn(_: Nil) {

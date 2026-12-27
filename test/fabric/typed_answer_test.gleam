@@ -138,7 +138,6 @@ pub fn a_codec_without_a_schema_is_refused_by_build_test() {
       encode: codec.encode(codec.string(), _),
       decode: codec.decode(codec.string(), _),
       schema: None,
-      placeholder: "",
     )
   agent.new(
     "opaque",
