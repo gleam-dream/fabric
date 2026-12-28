@@ -39,15 +39,15 @@ remote agent protocols, distributed Erlang or general workflow compensation.
 | Package                                                                                                     | Release                       | Gives                                      |
 | ----------------------------------------------------------------------------------------------------------- | ----------------------------- | ------------------------------------------ |
 | `fabric`                                                                                                    | Hex                           | the runtime                                |
-| [`fabric_postgres`](https://github.com/gleam-dream/fabric/blob/main/integrations/fabric_postgres/README.md) | Git `fabric_postgres-v0.11.0` | a PostgreSQL store with leases             |
-| [`fabric_sandbox`](https://github.com/gleam-dream/fabric/blob/main/integrations/fabric_sandbox/README.md)   | Git `fabric_sandbox-v0.4.0`   | the virtual file system and the `lua` tool |
+| [`fabric_postgres`](https://github.com/gleam-dream/fabric/blob/main/integrations/fabric_postgres/README.md) | Git `fabric_postgres-v0.12.0` | a PostgreSQL store with leases             |
+| [`fabric_sandbox`](https://github.com/gleam-dream/fabric/blob/main/integrations/fabric_sandbox/README.md)   | Git `fabric_sandbox-v0.5.0`   | the virtual file system and the `lua` tool |
 
 ```sh
 gleam add fabric
 ```
 
 The two integrations install from Git subdirectories pinned to their tags;
-both require `fabric >= 0.12.0 and < 0.13.0`. Commit `gleam.toml` and
+both require `fabric >= 0.13.0 and < 0.14.0`. Commit `gleam.toml` and
 `manifest.toml` to keep the resolved versions.
 
 ## Start with an agent
