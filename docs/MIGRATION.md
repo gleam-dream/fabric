@@ -2,7 +2,7 @@
 
 This guide has one part for each breaking release, newest first. An application that skips a release works through the older part first, then the newer one.
 
-- [From 0.12 to the next release](#migrating-from-012-to-the-next-release)
+- [From 0.12 to 0.13](#migrating-from-012-to-013)
 - [From 0.11 to 0.12](#migrating-from-011-to-012)
 - [From 0.9 to 0.10](#migrating-from-09-to-010)
 - [From 0.8 to 0.9](#migrating-from-08-to-09)
@@ -10,17 +10,17 @@ This guide has one part for each breaking release, newest first. An application 
 - [From 0.6 to 0.7](#migrating-from-06-to-07)
 - [From 0.5 to 0.6](#migrating-from-05-to-06)
 
-## Migrating from 0.12 to the next release
+## Migrating from 0.12 to 0.13
 
-Not released yet.
+Fabric 0.13.0 is a breaking release. Change the dependency to `fabric >= 0.13.0 and < 0.14.0` in `gleam.toml`. `fabric_postgres-v0.12.0` is the PostgreSQL adapter for 0.13 and `fabric_sandbox-v0.5.0` the sandbox for it; neither changes its API. Fabric 0.13 requires `json_blueprint >= 5.0.0 and < 6.0.0` and `llm_wire >= 0.8.0 and < 0.9.0`.
 
-### Fabric moves to the next major version of JSON Blueprint
+### Fabric moves to JSON Blueprint 5
 
-**What changed.** Fabric is written for the major version of `json_blueprint` after 4, where a record codec opens with `use <- codec.record` and ends in `codec.build`, and `codec.success` and `codec.check` are gone. Fabric's own API, its stored records and histories, and the schemas it sends to a model are unchanged. One error differs: a stored history with both a message its format cannot hold and an unknown field beside `messages` is refused for the unknown field, where 0.12 named the message.
+**What changed.** Fabric uses `json_blueprint` 5, where a record codec opens with `use <- codec.record` and ends in `codec.build`, and `codec.success` and `codec.check` are gone. Fabric's own API, its stored records and histories, and the schemas it sends to a model are unchanged. One error differs: a stored history with both a message its format cannot hold and an unknown field beside `messages` is refused for the unknown field, where 0.12 named the message.
 
 **Who is affected.** Every application that writes a codec for a tool's input or output, an agent's answer or a graph's values.
 
-**What to do.** Change each codec as JSON Blueprint's [migration guide](https://github.com/gleam-dream/json_blueprint/blob/main/docs/MIGRATION.md#from-4x-to-the-next-major-version) shows. The JSON does not change, so stored runs need no migration:
+**What to do.** Change each codec as JSON Blueprint's [migration guide](https://github.com/gleam-dream/json_blueprint/blob/main/docs/MIGRATION.md#from-4x-to-50) shows. The JSON does not change, so stored runs need no migration:
 
 ```gleam
 // Before
