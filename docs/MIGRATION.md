@@ -2,6 +2,7 @@
 
 This guide has one part for each breaking release, newest first. An application that skips a release works through the older part first, then the newer one.
 
+- [From 0.13 to 0.14](#migrating-from-013-to-014)
 - [From 0.12 to 0.13](#migrating-from-012-to-013)
 - [From 0.11 to 0.12](#migrating-from-011-to-012)
 - [From 0.9 to 0.10](#migrating-from-09-to-010)
@@ -9,6 +10,39 @@ This guide has one part for each breaking release, newest first. An application 
 - [From 0.7 to 0.8](#migrating-from-07-to-08)
 - [From 0.6 to 0.7](#migrating-from-06-to-07)
 - [From 0.5 to 0.6](#migrating-from-05-to-06)
+
+## Migrating from 0.13 to 0.14
+
+Fabric 0.14 is not released yet. This section describes what `main` changes. Fabric 0.14 requires `http_gun >= 0.6.0 and < 0.7.0` and `llm_wire >= 0.9.0 and < 0.10.0`. Fabric's own types and functions, its stored records and its histories are unchanged.
+
+### Fabric moves to HTTP Gun 0.6 and LLM Wire 0.9
+
+**What changed.** A body limit on the HTTP client that you give to Fabric (`http_gun.with_body_limit`) now ends a model's reply that passes it. It was ignored without an error. The model call then fails with the kind `model.InvalidReply`, which is not retried.
+
+An error reply whose body breaks off now keeps its status. Fabric reported it by what cut it, for example `TimedOut` or `Unreachable`, and tried again:
+
+| Reply whose body breaks off       | 0.13, after a deadline or a dropped connection | 0.14                                                          |
+| --------------------------------- | ---------------------------------------------- | ------------------------------------------------------------- |
+| 429                               | tried again                                    | `RateLimited`, tried again after the provider's `Retry-After` |
+| 429 that names a used-up quota    | tried again                                    | `Rejected`, not tried again                                   |
+| 408, 503 and others that may pass | tried again                                    | tried again, after the provider's `Retry-After`               |
+| 400, 401 and others that will not | tried again                                    | `Rejected`, not tried again                                   |
+
+**Who is affected.** Applications that set a body limit on the client they give to Fabric, applications that name `http_gun` or `llm_wire` in their own `gleam.toml`, and code that uses LLM Wire directly, such as a custom adapter or a custom classification wire.
+
+**What to do.** Set a body limit only on the client you use for downloads:
+
+```gleam
+// Before: the limit was ignored for the model
+let client = client |> http_gun.with_body_limit(1_048_576, http_gun.Fail)
+let desk_model = llm.model(client, config, "gpt-5")
+
+// After
+let downloads = client |> http_gun.with_body_limit(1_048_576)
+let desk_model = llm.model(client, config, "gpt-5")
+```
+
+Code that uses the two packages directly follows [LLM Wire's migration guide](https://github.com/gleam-dream/llm_wire/blob/main/docs/MIGRATION.md) and [HTTP Gun's changelog](https://github.com/gleam-dream/http_gun/blob/main/CHANGELOG.md).
 
 ## Migrating from 0.12 to 0.13
 

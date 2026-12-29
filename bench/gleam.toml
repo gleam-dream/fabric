@@ -19,11 +19,11 @@ gleam_time = ">= 1.11.0 and < 2.0.0"
 fabric = { path = ".." }
 fabric_sandbox = { path = "../integrations/fabric_sandbox" }
 json_blueprint = ">= 5.0.0 and < 6.0.0"
-http_gun = ">= 0.4.0 and < 0.6.0"
-llm_wire = ">= 0.8.0 and < 0.9.0"
+http_gun = { git = "https://github.com/gleam-dream/http_gun.git", ref = "e521e5edd07ce561714a0cb749a252a17ba931b3" }
+llm_wire = { git = "https://github.com/gleam-dream/llm_wire.git", ref = "764f405d9973a9b9f3281a52a6e916388ced8460" }
 simplifile = ">= 2.0.0 and < 3.0.0"
 envoy = ">= 1.0.0 and < 2.0.0"
-relay = ">= 0.6.0 and < 0.7.0"
+relay = { git = "https://github.com/gleam-dream/relay.git", ref = "cb56f015eb4ce7d9c792e43a40a495b35f035864" }
 
 [dev-dependencies]
 gleeunit = ">= 1.0.0 and < 2.0.0"
