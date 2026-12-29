@@ -56,7 +56,8 @@
 //// `RateLimited` (HTTP 429 or a rate-limit code), `TimedOut` (a timer or
 //// HTTP 408), `Unreachable` (the connection) or `Overloaded`, and is
 //// retried; a provider's `Retry-After` becomes the error's `retry_after`,
-//// which Fabric waits before the retry. Any other failure is `Rejected` (a
+//// which Fabric waits before the retry. A 429 whose body broke off is
+//// `RateLimited` too. Any other failure is `Rejected` (a
 //// status the provider will answer again), `InvalidRequest` (nothing was
 //// sent), `InvalidReply` or `Other`, and stops the run.
 
@@ -358,8 +359,8 @@ fn usage_of(usage: Option(message.Usage)) -> Option(model.Usage) {
 /// The wire library classifies the cause and Fabric chooses its retry
 /// policy: only a failure that `llm_wire.advise` says another attempt may
 /// help becomes a retryable kind, and its provider delay the error's
-/// `retry_after`. Unknown prospects stop. Every accepted retry still spends
-/// a model turn.
+/// `retry_after`. Unknown prospects stop, except a 429 whose body broke off.
+/// Every accepted retry still spends a model turn.
 fn failure_of(failure: llm_wire.Failure) -> ModelError {
   let advice = llm_wire.advise(failure)
   let kind = case advice.prospect, failure.error {
@@ -377,6 +378,10 @@ fn failure_of(failure: llm_wire.Failure) -> ModelError {
         _ -> model.Unreachable
       }
     llm_wire.MayHelp, _ -> model.Overloaded
+    // The part that did not arrive may have named a used-up quota or a passing
+    // rate. Fabric retries, because the run's attempts are bounded.
+    llm_wire.Unknown, error.Status(429, body: error.CutBody(_), ..) ->
+      model.RateLimited
     _, error.Status(..) -> model.Rejected
     _, error.Http(http) ->
       case http_error.kind(http) {

@@ -11,15 +11,20 @@ import fabric/model
 import fabric/policy
 import fabric/run
 import fabric/support
+import gleam/bit_array
+import gleam/http/request as http_request
+import gleam/http/response
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/time/duration
 import gleeunit/should
 import http_gun
 import http_gun/config as http_config
+import http_gun/error as http_error
 import http_gun/testing as http_testing
 import llm_wire
 import llm_wire/message
+import llm_wire/openai
 import llm_wire/testing
 import sinal/correlation
 
@@ -119,6 +124,46 @@ pub fn statuses_map_to_kinds_test() {
   kind(401) |> should.equal(model.Rejected)
   kind(503) |> should.equal(model.Overloaded)
   kind(408) |> should.equal(model.TimedOut)
+}
+
+/// The code of a 429 whose body broke off is unknown. It is tried again after
+/// the provider's delay; a part that names a used-up quota is not.
+pub fn a_rate_limit_whose_body_breaks_off_is_retryable_test() {
+  let cut = fn(arrived) {
+    let dropped =
+      http_error.new(
+        http_error.RequestFailed(http_error.PeerClosed),
+        http_error.MaybeSent,
+      )
+    let exchange =
+      http_testing.exchange(
+        http_request.new() |> http_request.set_body(<<>>),
+        http_testing.Respond(
+          response.new(429)
+            |> response.set_header("retry-after", "2")
+            |> response.set_body([bit_array.from_string(arrived)]),
+          http_testing.Aborted(dropped),
+        ),
+      )
+    let assert Ok(client) =
+      http_testing.script([exchange])
+      |> http_testing.matching(fn(_, _) { True })
+      |> http_testing.playback(http_config.default())
+    let assert Error(error) =
+      model_port.call(
+        llm.model(client, openai.new("key") |> openai.config, "m"),
+        request(),
+      )
+    http_gun.stop(client)
+    error
+  }
+  let unknown = cut("{\"error\":{\"mess")
+  model.error_kind(unknown) |> should.equal(model.RateLimited)
+  model.retry_after(unknown) |> should.equal(Some(duration.seconds(2)))
+
+  cut("{\"error\":{\"message\":\"no\",\"code\":\"insufficient_quota\"}}")
+  |> model.error_kind
+  |> should.equal(model.Rejected)
 }
 
 /// The runner waits the provider's delay, not its own shorter backoff,

@@ -16,7 +16,7 @@ sinal = ">= 0.2.0 and < 0.4.0"
 
 [dev-dependencies]
 simplifile = ">= 2.0.0 and < 3.0.0"
-http_gun = ">= 0.4.0 and < 0.6.0"
-llm_wire = ">= 0.8.0 and < 0.9.0"
+http_gun = { git = "https://github.com/gleam-dream/http_gun.git", ref = "e521e5edd07ce561714a0cb749a252a17ba931b3" }
+llm_wire = { git = "https://github.com/gleam-dream/llm_wire.git", ref = "764f405d9973a9b9f3281a52a6e916388ced8460" }
 gleam_json = ">= 3.0.0 and < 4.0.0"
 gleeunit = ">= 1.0.0 and < 2.0.0"
