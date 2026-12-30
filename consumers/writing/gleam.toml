@@ -9,9 +9,9 @@ gleam_stdlib = ">= 0.70.0 and < 2.0.0"
 gleam_erlang = ">= 1.0.0 and < 2.0.0"
 gleam_time = ">= 1.11.0 and < 2.0.0"
 fabric = { path = "../.." }
-http_gun = { git = "https://github.com/gleam-dream/http_gun.git", ref = "e521e5edd07ce561714a0cb749a252a17ba931b3" }
+http_gun = { git = "https://github.com/gleam-dream/http_gun.git", ref = "6a741276348bd2605d96b678fabecb17f1495b1e" }
 json_blueprint = ">= 5.0.0 and < 6.0.0"
-llm_wire = { git = "https://github.com/gleam-dream/llm_wire.git", ref = "764f405d9973a9b9f3281a52a6e916388ced8460" }
+llm_wire = { git = "https://github.com/gleam-dream/llm_wire.git", ref = "5a545d0033c061c9460ff9d58b95afec8f591b19" }
 
 [dev-dependencies]
 gleeunit = ">= 1.0.0 and < 2.0.0"

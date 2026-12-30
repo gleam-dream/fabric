@@ -384,10 +384,12 @@ pub fn a_disconnect_cancels_an_unkeyed_run_test() {
   let assert Ok(mcp) =
     http.new_with_context(desk_server(served(runs, desk)), fn(_) { Ok("ada") })
     |> http.start
-  let assert Ok(config) =
-    client.http("http://127.0.0.1:" <> int.to_string(http.port(mcp)) <> "/")
+  let assert Ok(endpoint) =
+    client.endpoint("http://127.0.0.1:" <> int.to_string(http.port(mcp)) <> "/")
   let assert Ok(peer) =
-    config |> client.with_timeout(duration.seconds(1)) |> client.connect
+    client.http(endpoint)
+    |> client.with_timeout(duration.seconds(1))
+    |> client.connect
   let assert Error(error) = client.call(peer, ask(), Question("slow"))
   let assert client.TimedOut(_) = client.reason(error)
   let assert Ok(Turn(run: id, ..)) = process.receive(turns, 30_000)
