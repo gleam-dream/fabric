@@ -287,8 +287,8 @@ pub fn a_call_never_sent_is_explained_test() {
   // Nothing listens on the discard port, so the connection is refused at
   // once. A short connect timeout would race that refusal on a loaded
   // machine and report `timed_out.not_sent` instead.
-  let assert Ok(config) = client.http("http://127.0.0.1:9/mcp")
-  let assert Ok(unreachable) = client.connect(config)
+  let assert Ok(endpoint) = client.endpoint("http://127.0.0.1:9/mcp")
+  let assert Ok(unreachable) = client.connect(client.http(endpoint))
   let #(_, status) =
     run_once(
       fn() { [relay_tools.tool(reserve(), peer:)] },
@@ -347,8 +347,8 @@ pub fn a_listing_failure_is_reported_test() {
   // Nothing listens on the discard port, so the connection is refused at
   // once. A short connect timeout would race that refusal on a loaded
   // machine and report `timed_out.not_sent` instead.
-  let assert Ok(config) = client.http("http://127.0.0.1:9/mcp")
-  let assert Ok(unreachable) = client.connect(config)
+  let assert Ok(endpoint) = client.endpoint("http://127.0.0.1:9/mcp")
+  let assert Ok(unreachable) = client.connect(client.http(endpoint))
   let assert Error(error) = client.list_tools(unreachable)
   client.evidence(error) |> should.equal(client.NotSent)
 }
