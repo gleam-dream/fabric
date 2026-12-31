@@ -63,7 +63,9 @@
 ////
 //// A deadline that the application set on `client` with
 //// `http_gun.with_deadline` stops the run once it has passed, as `Other`: no
-//// later call through that client can succeed.
+//// later call through that client can succeed. An error status that arrived
+//// before the deadline cut its body keeps its own kind. If that kind is
+//// retried, the next call is refused before it is sent and stops the run.
 
 import fabric/media.{type Media}
 import fabric/model.{type Model, type ModelError, type Reply, type Request}
