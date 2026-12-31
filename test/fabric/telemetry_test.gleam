@@ -357,7 +357,7 @@ pub fn unreported_usage_is_observed_as_unknown_not_zero_test() {
 
 /// An attempt that failed after the provider reported tokens reports them, also
 /// when they end the run on its token budget.
-pub fn a_failed_attempt_reports_the_tokens_it_spent_test() {
+pub fn a_failed_attempt_reports_the_tokens_it_spent_test() -> Nil {
   let events = process.new_subject()
   let attachments = capture(events)
   let busy =

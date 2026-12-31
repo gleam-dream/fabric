@@ -420,7 +420,7 @@ pub fn every_model_attempt_counts_against_the_turn_limit_test() {
 
 /// A failed call that reported tokens spent them: they count in the totals and
 /// are recorded with the attempt, and the error no longer carries them.
-pub fn a_failed_calls_tokens_are_counted_and_recorded_test() {
+pub fn a_failed_calls_tokens_are_counted_and_recorded_test() -> Nil {
   let env = env()
   let assert Some(spent) = usage(40)
   let failed = fn(turn) {
@@ -469,7 +469,7 @@ pub fn a_failed_calls_tokens_are_counted_and_recorded_test() {
 
 /// The tokens of failed calls spend the token budget. A failed call that
 /// reported none is tried again under a budget: nothing says it cost any.
-pub fn failed_calls_spend_the_token_budget_test() {
+pub fn failed_calls_spend_the_token_budget_test() -> Nil {
   let env = env()
   let limits = controller.Limits(..limits(), token_budget: Some(100))
   let assert Some(spent) = usage(60)
@@ -492,7 +492,7 @@ pub fn failed_calls_spend_the_token_budget_test() {
 
 /// A failed call with a count that no provider can have reported is an
 /// unreadable reply, as a successful one is.
-pub fn a_failed_call_with_a_negative_token_count_is_an_invalid_reply_test() {
+pub fn a_failed_call_with_a_negative_token_count_is_an_invalid_reply_test() -> Nil {
   let env = env()
   let busy =
     model.error(model.Overloaded, "busy")

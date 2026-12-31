@@ -230,7 +230,7 @@ fn ending(model: model.Model, max_turns: Int) -> run.Outcome(String) {
 
 /// Anthropic reports the input it has read before it writes an answer. When it
 /// then fails, those tokens are spent, and they count against the run's budget.
-pub fn tokens_of_failed_calls_end_the_run_on_its_budget_test() {
+pub fn tokens_of_failed_calls_end_the_run_on_its_budget_test() -> Nil {
   let overloaded =
     testing.events([
       "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"m1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude\",\"content\":[],\"usage\":{\"input_tokens\":40000,\"output_tokens\":1}}}\n\n",
@@ -270,7 +270,7 @@ pub fn tokens_of_failed_calls_end_the_run_on_its_budget_test() {
 
 /// A model of the application's own that reports a count no provider can have
 /// sent fails its run, and the count reaches neither the totals nor the replies.
-pub fn an_impossible_count_of_a_failed_call_fails_the_run_test() {
+pub fn an_impossible_count_of_a_failed_call_fails_the_run_test() -> Nil {
   let broken =
     model.error(model.Overloaded, "busy")
     |> model.with_usage(model.Usage(-1, 0, None, None, None))
@@ -301,7 +301,7 @@ pub fn an_impossible_count_of_a_failed_call_fails_the_run_test() {
 
 /// A stop reason that LLM Wire does not know fails the call after the provider
 /// has counted the whole answer.
-pub fn an_unrecognized_stop_keeps_its_usage_test() {
+pub fn an_unrecognized_stop_keeps_its_usage_test() -> Nil {
   let stopped =
     testing.unrecognized_stop("pause_turn", "half")
     |> testing.with_usage(message.Usage(30, 7, 37, None, None, None))

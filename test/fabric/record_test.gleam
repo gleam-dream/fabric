@@ -968,7 +968,7 @@ pub fn a_reply_with_more_cached_input_than_input_is_corrupt_test() {
 
 /// A failed call is stored with a mark that an earlier release ignores: it
 /// reads the call as a reply, and its totals still add up.
-pub fn a_failed_call_is_stored_with_its_mark_test() {
+pub fn a_failed_call_is_stored_with_its_mark_test() -> Nil {
   let assert run.EveryReply([first, second, third]) = replied().replies
   let failed = run.ReplyRecord(..second, failed: True)
   let state =
@@ -985,7 +985,7 @@ pub fn a_failed_call_is_stored_with_its_mark_test() {
 }
 
 /// Only a call that reported tokens is kept when it failed.
-pub fn a_failed_call_without_usage_is_corrupt_test() {
+pub fn a_failed_call_without_usage_is_corrupt_test() -> Nil {
   read_with(
     run.RepliesMissing([run.ReplyRecord(..timed(1, None, 5), failed: True)]),
   )

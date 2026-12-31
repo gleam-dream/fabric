@@ -76,8 +76,10 @@ pub fn capped(
         ))
       False -> {
         let result = model.call(inner, request)
+        // An impossible negative count never lowers what has been spent.
         let add = fn(cost) {
-          process.send(spend.subject, Add(option.unwrap(cost, spend.cap)))
+          let cost = option.unwrap(cost, spend.cap) |> float.max(0.0)
+          process.send(spend.subject, Add(cost))
         }
         case result {
           Ok(reply) -> add(price.reply_cost(at, usage(reply)))

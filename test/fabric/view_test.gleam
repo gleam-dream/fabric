@@ -951,7 +951,7 @@ pub fn unreported_usage_shows_as_unknown_test() {
 }
 
 /// A failed call that spent tokens is not shown as a reply.
-pub fn a_failed_call_shows_as_failed_test() {
+pub fn a_failed_call_shows_as_failed_test() -> Nil {
   public.default_status_line(public.Meter(
     turn: 2,
     view_tokens: 100,
