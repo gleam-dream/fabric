@@ -897,7 +897,12 @@ pub fn the_final_view_names_where_its_content_is_kept_test() {
 
 pub fn the_default_status_line_states_facts_test() {
   let reply = fn(turn, usage, ms) {
-    run.ReplyRecord(turn:, usage:, duration: duration.milliseconds(ms))
+    run.ReplyRecord(
+      turn:,
+      usage:,
+      duration: duration.milliseconds(ms),
+      failed: False,
+    )
   }
   public.default_status_line(public.Meter(
     turn: 3,
@@ -927,8 +932,9 @@ pub fn unreported_usage_shows_as_unknown_test() {
           1,
           Some(model.Usage(500, 40, None, None, None)),
           duration.seconds(1),
+          False,
         ),
-        run.ReplyRecord(2, None, duration.milliseconds(300)),
+        run.ReplyRecord(2, None, duration.milliseconds(300), False),
       ]),
     ))
   string.contains(line, "total in ≥500 out ≥40 (1 reply without usage)")
@@ -942,6 +948,27 @@ pub fn unreported_usage_shows_as_unknown_test() {
     replies: run.EveryReply([]),
   ))
   |> should.equal("[status] turn 1 · view ≈100 of 8.0k tokens · no replies yet")
+}
+
+/// A failed call that spent tokens is not shown as a reply.
+pub fn a_failed_call_shows_as_failed_test() -> Nil {
+  public.default_status_line(public.Meter(
+    turn: 2,
+    view_tokens: 100,
+    window: 8000,
+    usage: run.TokenUsage(4000, 3, 0, None, None, None),
+    replies: run.EveryReply([
+      run.ReplyRecord(
+        1,
+        Some(model.Usage(4000, 3, None, None, None)),
+        duration.milliseconds(300),
+        True,
+      ),
+    ]),
+  ))
+  |> should.equal(
+    "[status] turn 2 · view ≈100 of 8.0k tokens · total in 4.0k out 3 · last call failed, in 4.0k out 3, 300 ms · model time 300 ms",
+  )
 }
 
 /// The share of the input a provider read from its cache shows beside the
@@ -958,11 +985,13 @@ pub fn the_status_line_shows_the_cached_share_of_the_input_test() {
         1,
         Some(model.Usage(9300, 600, None, None, Some(3100))),
         duration.milliseconds(7400),
+        False,
       ),
       run.ReplyRecord(
         2,
         Some(model.Usage(3100, 300, None, Some(3000), None)),
         duration.milliseconds(2400),
+        False,
       ),
     ]),
   ))
@@ -984,11 +1013,13 @@ pub fn a_cached_share_below_one_percent_is_left_out_test() {
         1,
         Some(model.Usage(9300, 600, None, Some(100), None)),
         duration.milliseconds(7400),
+        False,
       ),
       run.ReplyRecord(
         2,
         Some(model.Usage(3100, 300, None, Some(0), None)),
         duration.milliseconds(2400),
+        False,
       ),
     ]),
   ))

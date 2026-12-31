@@ -156,6 +156,7 @@ pub fn a_run_is_priced_per_reply_test() {
         cache_write_tokens: None,
       )),
       duration: duration.seconds(1),
+      failed: False,
     )
   }
   let assert option.Some(cost) =
@@ -432,6 +433,59 @@ pub fn the_spend_cap_refuses_calls_once_reached_test() {
   assert !refused.success
   assert string.contains(refused.outcome, "spend cap")
   assert process.receive(sent, 0) == Error(Nil)
+}
+
+/// A failed call that reported tokens counts against the cap at the cost the
+/// run reports for it.
+pub fn the_spend_cap_counts_failed_calls_test() -> Nil {
+  let assert Ok(neon) = price.of("gemini-4-neon")
+  let assert Ok(task) = task.named("lookup")
+  let refused =
+    model.error(model.Rejected, "no")
+    |> model.with_usage(model.Usage(
+      1_000_000,
+      10,
+      option.None,
+      option.None,
+      option.None,
+    ))
+  let assert Ok(spent) = spend.start(1000.0)
+  let row =
+    runner.run(
+      task,
+      View,
+      spend.capped(model.new(fn(_) { Error(refused) }), spent, neon),
+      settings("gemini-4-neon"),
+    )
+  assert !row.success
+  let assert option.Some(cost) = row.cost
+  assert cost >. 0.0
+  assert spend.total(spent) == cost
+}
+
+/// A count that no provider can have reported never gives money back.
+pub fn the_spend_cap_never_falls_test() -> Nil {
+  let assert Ok(neon) = price.of("gemini-4-neon")
+  let assert Ok(task) = task.named("lookup")
+  let broken =
+    model.error(model.Rejected, "no")
+    |> model.with_usage(model.Usage(
+      0,
+      -1_000_000,
+      option.None,
+      option.None,
+      option.None,
+    ))
+  let assert Ok(spent) = spend.start(1000.0)
+  let row =
+    runner.run(
+      task,
+      View,
+      spend.capped(model.new(fn(_) { Error(broken) }), spent, neon),
+      settings("gemini-4-neon"),
+    )
+  assert !row.success
+  assert spend.total(spent) == 0.0
 }
 
 // --- llm_wire's limits ---------------------------------------------------------------

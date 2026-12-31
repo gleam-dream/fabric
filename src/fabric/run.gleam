@@ -582,7 +582,9 @@ pub type ActionRecord {
   )
 }
 
-/// Token totals over every reply. `unreported_replies` counts replies that
+/// Token totals over every reply and every failed model call that reported
+/// tokens. They are what the providers reported: a call that failed before its
+/// last report may have cost more. `unreported_replies` counts replies that
 /// arrived without usage; they are not counted as zero. `input_tokens`
 /// includes cached input and `output_tokens` includes thoughts.
 /// `thought_tokens`, `cache_read_tokens` and `cache_write_tokens` sum the
@@ -608,12 +610,21 @@ pub fn no_tokens() -> TokenUsage {
 /// provider reported for it (`None`: not reported, never zero), and how
 /// long its model call took. Read it by label: Fabric may add fields.
 ///
+/// With `failed`, the call gave no usable reply, and the entry is here for the
+/// tokens the provider reported before it failed; `usage` is then never
+/// `None`. Count the entries that are not `failed` to count replies.
+///
 /// `duration` is measured by the runner's node, on its monotonic clock,
 /// in whole milliseconds, from the start of the model call to its result.
 /// It excludes the wait before a retry and Fabric's own checks before the
 /// call.
 pub type ReplyRecord {
-  ReplyRecord(turn: Int, usage: Option(model.Usage), duration: Duration)
+  ReplyRecord(
+    turn: Int,
+    usage: Option(model.Usage),
+    duration: Duration,
+    failed: Bool,
+  )
 }
 
 /// The model replies a run record keeps. A consumer that needs every reply
@@ -621,9 +632,10 @@ pub type ReplyRecord {
 /// hold them all.
 pub type Replies {
   /// Every reply the run's model made, oldest first, one for each attempt
-  /// whose reply was applied. An attempt has none when its call failed, was
-  /// cancelled or was lost with its runner. The replies' usage adds up to
-  /// the run's `TokenUsage`.
+  /// whose reply was applied, and each failed call that reported tokens. An
+  /// attempt has none when its call failed without a report, was cancelled or
+  /// was lost with its runner. The entries' usage adds up to the run's
+  /// `TokenUsage`.
   EveryReply(replies: List(ReplyRecord))
   /// The record lost replies: it was written, at least once since the run
   /// started its first model attempt, by a Fabric release that kept none

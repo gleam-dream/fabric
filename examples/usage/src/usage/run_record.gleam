@@ -27,9 +27,9 @@ pub type Call {
   Call(turn: Int, tool: String, arguments_json: String, state: run.ActionState)
 }
 
-/// One model reply as the record keeps it.
+/// One model reply as the record keeps it, or a failed call that spent tokens.
 pub type Reply {
-  Reply(turn: Int, usage: Option(model.Usage), milliseconds: Int)
+  Reply(turn: Int, usage: Option(model.Usage), milliseconds: Int, failed: Bool)
 }
 
 /// What the example reads from one ended run.
@@ -91,6 +91,7 @@ pub fn read_snapshot(snapshot: run.Snapshot(String)) -> Read {
       turn: reply.turn,
       usage: reply.usage,
       milliseconds: duration.to_milliseconds(reply.duration),
+      failed: reply.failed,
     )
   }
   let replies = case snapshot.replies {

@@ -355,6 +355,47 @@ pub fn unreported_usage_is_observed_as_unknown_not_zero_test() {
   |> should.equal(dynamic.properties([]))
 }
 
+/// An attempt that failed after the provider reported tokens reports them, also
+/// when they end the run on its token budget.
+pub fn a_failed_attempt_reports_the_tokens_it_spent_test() -> Nil {
+  let events = process.new_subject()
+  let attachments = capture(events)
+  let busy =
+    model.error(model.Overloaded, "busy")
+    |> model.with_usage(model.Usage(20, 5, None, None, None))
+  let agent =
+    agent.new(
+      "agent",
+      model.new(fn(_) { Error(busy) }),
+      [],
+      policy.always_allow(),
+    )
+    |> agent.with_model_retry_delay(duration.milliseconds(1))
+    |> agent.with_token_budget(50)
+    |> support.agent
+  let assert Ok(run) =
+    fabric.start(
+      support.store(),
+      agent,
+      id: run.new_id(),
+      context: Nil,
+      prompt: "weather",
+      correlation: None,
+    )
+  fabric.await(run, within: duration.milliseconds(5000))
+  |> should.equal(Ok(run.Finished(run.BudgetExhausted(run.TokenLimit(50, 50)))))
+  let lines =
+    until(events, "run_finished") |> about(support.text(fabric.id(run)))
+  release(attachments)
+  lines
+  |> should.equal([
+    "run_started R agent parent=none",
+    "model_turn R 1 Retry tokens=25",
+    "model_turn R 2 BudgetStop tokens=25",
+    "run_finished R BudgetExhausted turns=2 tokens=50 unreported=0",
+  ])
+}
+
 /// A handler that returns an error and one that crashes are detached by
 /// Sinal and telemetry; the run completes and other handlers still see
 /// every event.

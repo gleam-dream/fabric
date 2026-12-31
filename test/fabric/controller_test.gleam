@@ -407,20 +407,122 @@ pub fn every_model_attempt_counts_against_the_turn_limit_test() {
       ),
     )
   let flaky = model.error(model.Overloaded, "connection reset")
-  let #(state, effects) = step(env, state, controller.ModelFailed(1, flaky))
+  let #(state, effects) =
+    step(env, state, controller.ModelFailed(1, flaky, duration.milliseconds(5)))
   let assert [CallModel(2, _, _)] = effects
-  let #(state, effects) = step(env, state, controller.ModelFailed(2, flaky))
+  let #(state, effects) =
+    step(env, state, controller.ModelFailed(2, flaky, duration.milliseconds(5)))
   effects |> should.equal([])
   controller.status(state)
   |> should.equal(run.Finished(run.BudgetExhausted(run.TurnLimit(2))))
   controller.snapshot(state).turns_used |> should.equal(2)
 }
 
+/// A failed call that reported tokens spent them: they count in the totals and
+/// are recorded with the attempt, and the error no longer carries them.
+pub fn a_failed_calls_tokens_are_counted_and_recorded_test() -> Nil {
+  let env = env()
+  let assert Some(spent) = usage(40)
+  let failed = fn(turn) {
+    run.ReplyRecord(
+      turn:,
+      usage: Some(spent),
+      duration: duration.milliseconds(5),
+      failed: True,
+    )
+  }
+  let busy = model.error(model.Overloaded, "busy") |> model.with_usage(spent)
+  let #(state, effects) =
+    step(
+      env,
+      begin(env, limits()),
+      controller.ModelFailed(1, busy, duration.milliseconds(5)),
+    )
+  let assert [CallModel(2, _, _)] = effects
+  controller.snapshot(state).usage
+  |> should.equal(run.TokenUsage(39, 1, 0, None, None, None))
+  controller.snapshot(state).replies
+  |> should.equal(run.EveryReply([failed(1)]))
+
+  let refused =
+    model.error(model.Rejected, "no")
+    |> model.with_retry_after(duration.seconds(1))
+  let #(state, effects) =
+    step(
+      env,
+      state,
+      controller.ModelFailed(
+        2,
+        model.with_usage(refused, spent),
+        duration.milliseconds(5),
+      ),
+    )
+  effects |> should.equal([])
+  controller.status(state)
+  |> should.equal(run.Finished(run.Failed(run.ModelFailed(refused))))
+  controller.snapshot(state).usage
+  |> should.equal(run.TokenUsage(78, 2, 0, None, None, None))
+  controller.snapshot(state).replies
+  |> should.equal(run.EveryReply([failed(1), failed(2)]))
+  record.decode(record.encode(state)) |> should.equal(Ok(state))
+}
+
+/// The tokens of failed calls spend the token budget. A failed call that
+/// reported none is tried again under a budget: nothing says it cost any.
+pub fn failed_calls_spend_the_token_budget_test() -> Nil {
+  let env = env()
+  let limits = controller.Limits(..limits(), token_budget: Some(100))
+  let assert Some(spent) = usage(60)
+  let silent = model.error(model.Unreachable, "refused")
+  let busy = model.error(model.Overloaded, "busy") |> model.with_usage(spent)
+  let failed = fn(turn, error) {
+    controller.ModelFailed(turn, error, duration.milliseconds(5))
+  }
+  let #(state, effects) = step(env, begin(env, limits), failed(1, silent))
+  let assert [CallModel(2, _, _)] = effects
+  controller.snapshot(state).replies |> should.equal(run.EveryReply([]))
+  controller.snapshot(state).usage |> should.equal(run.no_tokens())
+  let #(state, effects) = step(env, state, failed(2, busy))
+  let assert [CallModel(3, _, _)] = effects
+  let #(state, effects) = step(env, state, failed(3, busy))
+  effects |> should.equal([])
+  controller.status(state)
+  |> should.equal(run.Finished(run.BudgetExhausted(run.TokenLimit(100, 120))))
+}
+
+/// A failed call with a count that no provider can have reported is an
+/// unreadable reply, as a successful one is.
+pub fn a_failed_call_with_a_negative_token_count_is_an_invalid_reply_test() -> Nil {
+  let env = env()
+  let busy =
+    model.error(model.Overloaded, "busy")
+    |> model.with_usage(Usage(
+      input_tokens: -1,
+      output_tokens: 1,
+      thought_tokens: None,
+      cache_read_tokens: None,
+      cache_write_tokens: None,
+    ))
+  let #(state, effects) =
+    step(
+      env,
+      begin(env, limits()),
+      controller.ModelFailed(1, busy, duration.milliseconds(5)),
+    )
+  effects |> should.equal([])
+  let assert run.Finished(run.Failed(run.ModelFailed(error))) =
+    controller.status(state)
+  model.error_kind(error) |> should.equal(model.InvalidReply)
+  controller.snapshot(state).replies |> should.equal(run.EveryReply([]))
+  controller.snapshot(state).usage |> should.equal(run.no_tokens())
+}
+
 pub fn non_retryable_model_failure_ends_the_run_test() {
   let env = env()
   let state = begin(env, limits())
   let fatal = model.error(model.Other, "401 unauthorized")
-  let assert #(state, []) = step(env, state, controller.ModelFailed(1, fatal))
+  let assert #(state, []) =
+    step(env, state, controller.ModelFailed(1, fatal, duration.milliseconds(5)))
   controller.status(state)
   |> should.equal(run.Finished(run.Failed(run.ModelFailed(fatal))))
 }
@@ -838,6 +940,7 @@ pub fn an_applied_reply_is_recorded_once_with_its_usage_and_duration_test() {
         turn: 1,
         usage: usage(10),
         duration: duration.milliseconds(420),
+        failed: False,
       ),
     ]),
   )
@@ -931,7 +1034,12 @@ pub fn a_reply_applied_to_a_record_that_lost_replies_is_kept_as_partial_test() {
   controller.snapshot(state).replies
   |> should.equal(
     run.RepliesMissing(kept: [
-      run.ReplyRecord(turn: 1, usage: usage(3), duration: duration.seconds(1)),
+      run.ReplyRecord(
+        turn: 1,
+        usage: usage(3),
+        duration: duration.seconds(1),
+        failed: False,
+      ),
     ]),
   )
 }

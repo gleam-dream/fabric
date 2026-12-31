@@ -10,6 +10,8 @@ the usage of one reply reached only the `model_turn` telemetry event, which a
 handler must be attached to receive while the run is live, and no part of
 Fabric recorded how long a model call took.
 
+[ADR 0049](0049-count-the-tokens-of-failed-calls.md#adr-0049) replaces its rule that a failed attempt has no entry.
+
 ## Decision
 
 The run record keeps one entry per recorded model reply.
@@ -152,7 +154,7 @@ another file is named):
   `a_failed_run_keeps_the_replies_before_its_failure_test`,
   `a_cancelled_run_keeps_the_replies_it_recorded_test`,
   `a_handed_over_run_keeps_its_replies_test` and
-  `an_attempt_whose_call_failed_has_no_reply_test`.
+  `an_attempt_that_failed_without_usage_has_no_reply_test`.
 - The replies and the totals:
   `the_replies_of_a_run_add_up_to_its_usage_test`, and for a sub-agent
   `a_sub_agents_replies_are_in_its_own_run_test`

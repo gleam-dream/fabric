@@ -768,7 +768,12 @@ pub fn the_thought_total_is_an_optional_key_of_usage_test() {
 }
 
 fn reply(turn: Int, usage: option.Option(model.Usage)) -> run.ReplyRecord {
-  run.ReplyRecord(turn:, usage:, duration: duration.milliseconds(turn * 10))
+  run.ReplyRecord(
+    turn:,
+    usage:,
+    duration: duration.milliseconds(turn * 10),
+    failed: False,
+  )
 }
 
 /// A run whose record holds its three replies. Their usage adds up to the
@@ -784,13 +789,20 @@ fn replied() -> State {
         turn: 1,
         usage: Some(model.Usage(100, 30, Some(12), None, None)),
         duration: duration.milliseconds(1250),
+        failed: False,
       ),
       run.ReplyRecord(
         turn: 2,
         usage: Some(model.Usage(20, 10, None, None, None)),
         duration: duration.milliseconds(0),
+        failed: False,
       ),
-      run.ReplyRecord(turn: 4, usage: None, duration: duration.milliseconds(7)),
+      run.ReplyRecord(
+        turn: 4,
+        usage: None,
+        duration: duration.milliseconds(7),
+        failed: False,
+      ),
     ]),
   )
 }
@@ -902,7 +914,12 @@ fn timed(
   usage: option.Option(model.Usage),
   milliseconds: Int,
 ) -> run.ReplyRecord {
-  run.ReplyRecord(turn:, usage:, duration: duration.milliseconds(milliseconds))
+  run.ReplyRecord(
+    turn:,
+    usage:,
+    duration: duration.milliseconds(milliseconds),
+    failed: False,
+  )
 }
 
 /// A stored reply cannot have taken negative time or report negative
@@ -947,6 +964,32 @@ pub fn a_reply_with_more_cached_input_than_input_is_corrupt_test() {
         timed(1, Some(model.Usage(10, 0, None, Some(6), Some(4))), 0),
       ]),
     )
+}
+
+/// A failed call is stored with a mark that an earlier release ignores: it
+/// reads the call as a reply, and its totals still add up.
+pub fn a_failed_call_is_stored_with_its_mark_test() -> Nil {
+  let assert run.EveryReply([first, second, third]) = replied().replies
+  let failed = run.ReplyRecord(..second, failed: True)
+  let state =
+    controller.State(
+      ..replied(),
+      replies: run.EveryReply([first, failed, third]),
+    )
+  let encoded = record.encode(state)
+  record.decode(encoded) |> should.equal(Ok(state))
+  let mark = ",\"failed\":true"
+  let assert [_, _] = string.split(encoded, mark)
+  record.decode(string.replace(encoded, mark, ""))
+  |> should.equal(Ok(replied()))
+}
+
+/// Only a call that reported tokens is kept when it failed.
+pub fn a_failed_call_without_usage_is_corrupt_test() -> Nil {
+  read_with(
+    run.RepliesMissing([run.ReplyRecord(..timed(1, None, 5), failed: True)]),
+  )
+  |> should.equal(Error(record.Corrupt("a failed call has no usage")))
 }
 
 /// Each reply answers its own attempt of the run: the turns rise from 1

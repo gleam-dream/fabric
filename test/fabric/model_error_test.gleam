@@ -228,6 +228,88 @@ fn ending(model: model.Model, max_turns: Int) -> run.Outcome(String) {
   outcome
 }
 
+/// Anthropic reports the input it has read before it writes an answer. When it
+/// then fails, those tokens are spent, and they count against the run's budget.
+pub fn tokens_of_failed_calls_end_the_run_on_its_budget_test() -> Nil {
+  let overloaded =
+    testing.events([
+      "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"m1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude\",\"content\":[],\"usage\":{\"input_tokens\":40000,\"output_tokens\":1}}}\n\n",
+      "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}\n\n",
+    ])
+  let provider = fake_provider.start(list.repeat(overloaded, 5))
+  let desk =
+    agent.new(
+      "spender",
+      llm.model(provider.client, fake_provider.anthropic(provider), "m"),
+      [],
+      policy.always_allow(),
+    )
+    |> agent.with_model_retry_delay(duration.milliseconds(1))
+    |> agent.with_token_budget(100_000)
+    |> support.agent
+  let assert Ok(handle) =
+    fabric.start(
+      support.store(),
+      desk,
+      id: run.new_id(),
+      context: Nil,
+      prompt: "hi",
+      correlation: None,
+    )
+  fabric.await(handle, within: duration.seconds(10))
+  |> should.equal(
+    Ok(run.Finished(run.BudgetExhausted(run.TokenLimit(100_000, 120_003)))),
+  )
+  let assert Ok(snapshot) = fabric.snapshot(handle)
+  let assert run.EveryReply(calls) = snapshot.replies
+  list.map(calls, fn(call) { #(call.turn, call.failed) })
+  |> should.equal([#(1, True), #(2, True), #(3, True)])
+  fake_provider.stop(provider)
+}
+
+/// A model of the application's own that reports a count no provider can have
+/// sent fails its run, and the count reaches neither the totals nor the replies.
+pub fn an_impossible_count_of_a_failed_call_fails_the_run_test() -> Nil {
+  let broken =
+    model.error(model.Overloaded, "busy")
+    |> model.with_usage(model.Usage(-1, 0, None, None, None))
+  let desk =
+    agent.new(
+      "broken",
+      model.new(fn(_) { Error(broken) }),
+      [],
+      policy.always_allow(),
+    )
+    |> support.agent
+  let assert Ok(handle) =
+    fabric.start(
+      support.store(),
+      desk,
+      id: run.new_id(),
+      context: Nil,
+      prompt: "hi",
+      correlation: None,
+    )
+  let assert Ok(run.Finished(run.Failed(run.ModelFailed(error)))) =
+    fabric.await(handle, within: duration.seconds(10))
+  model.error_kind(error) |> should.equal(model.InvalidReply)
+  let assert Ok(snapshot) = fabric.snapshot(handle)
+  snapshot.usage |> should.equal(run.TokenUsage(0, 0, 0, None, None, None))
+  snapshot.replies |> should.equal(run.EveryReply([]))
+}
+
+/// A stop reason that LLM Wire does not know fails the call after the provider
+/// has counted the whole answer.
+pub fn an_unrecognized_stop_keeps_its_usage_test() -> Nil {
+  let stopped =
+    testing.unrecognized_stop("pause_turn", "half")
+    |> testing.with_usage(message.Usage(30, 7, 37, None, None, None))
+  let error = failure(client([stopped], None))
+  model.error_kind(error) |> should.equal(model.InvalidReply)
+  model.error_usage(error)
+  |> should.equal(Some(model.Usage(30, 7, None, None, None)))
+}
+
 /// Once a deadline that the application set on its HTTP client has passed, no
 /// later call through that client can succeed: the run ends at the first.
 pub fn a_passed_deadline_of_the_client_ends_the_run_test() {
