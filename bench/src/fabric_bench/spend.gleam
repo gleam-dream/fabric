@@ -58,7 +58,8 @@ pub fn total(spend: Spend) -> Float {
 
 /// `inner`, refusing a call once `spend` reaches its cap and adding each
 /// reply's cost at `price`. A reply without usage cannot be priced: it is
-/// refused as if the cap were reached, since its cost is unknown.
+/// refused as if the cap were reached, since its cost is unknown. A failed call
+/// adds the cost of the tokens it reported, and nothing when it reported none.
 pub fn capped(
   inner: model.Model,
   spend: Spend,
@@ -75,13 +76,16 @@ pub fn capped(
         ))
       False -> {
         let result = model.call(inner, request)
+        let add = fn(cost) {
+          process.send(spend.subject, Add(option.unwrap(cost, spend.cap)))
+        }
         case result {
-          Ok(reply) ->
-            case price.reply_cost(at, usage(reply)) {
-              Some(cost) -> process.send(spend.subject, Add(cost))
-              None -> process.send(spend.subject, Add(spend.cap))
+          Ok(reply) -> add(price.reply_cost(at, usage(reply)))
+          Error(error) ->
+            case model.error_usage(error) {
+              Some(_) as usage -> add(price.reply_cost(at, usage))
+              None -> Nil
             }
-          Error(_) -> Nil
         }
         result
       }

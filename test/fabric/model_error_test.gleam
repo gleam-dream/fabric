@@ -268,6 +268,37 @@ pub fn tokens_of_failed_calls_end_the_run_on_its_budget_test() {
   fake_provider.stop(provider)
 }
 
+/// A model of the application's own that reports a count no provider can have
+/// sent fails its run, and the count reaches neither the totals nor the replies.
+pub fn an_impossible_count_of_a_failed_call_fails_the_run_test() {
+  let broken =
+    model.error(model.Overloaded, "busy")
+    |> model.with_usage(model.Usage(-1, 0, None, None, None))
+  let desk =
+    agent.new(
+      "broken",
+      model.new(fn(_) { Error(broken) }),
+      [],
+      policy.always_allow(),
+    )
+    |> support.agent
+  let assert Ok(handle) =
+    fabric.start(
+      support.store(),
+      desk,
+      id: run.new_id(),
+      context: Nil,
+      prompt: "hi",
+      correlation: None,
+    )
+  let assert Ok(run.Finished(run.Failed(run.ModelFailed(error)))) =
+    fabric.await(handle, within: duration.seconds(10))
+  model.error_kind(error) |> should.equal(model.InvalidReply)
+  let assert Ok(snapshot) = fabric.snapshot(handle)
+  snapshot.usage |> should.equal(run.TokenUsage(0, 0, 0, None, None, None))
+  snapshot.replies |> should.equal(run.EveryReply([]))
+}
+
 /// A stop reason that LLM Wire does not know fails the call after the provider
 /// has counted the whole answer.
 pub fn an_unrecognized_stop_keeps_its_usage_test() {

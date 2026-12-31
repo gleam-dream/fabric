@@ -435,6 +435,34 @@ pub fn the_spend_cap_refuses_calls_once_reached_test() {
   assert process.receive(sent, 0) == Error(Nil)
 }
 
+/// A failed call that reported tokens counts against the cap at the cost the
+/// run reports for it.
+pub fn the_spend_cap_counts_failed_calls_test() {
+  let assert Ok(neon) = price.of("gemini-4-neon")
+  let assert Ok(task) = task.named("lookup")
+  let refused =
+    model.error(model.Rejected, "no")
+    |> model.with_usage(model.Usage(
+      1_000_000,
+      10,
+      option.None,
+      option.None,
+      option.None,
+    ))
+  let assert Ok(spent) = spend.start(1000.0)
+  let row =
+    runner.run(
+      task,
+      View,
+      spend.capped(model.new(fn(_) { Error(refused) }), spent, neon),
+      settings("gemini-4-neon"),
+    )
+  assert !row.success
+  let assert option.Some(cost) = row.cost
+  assert cost >. 0.0
+  assert spend.total(spent) == cost
+}
+
 // --- llm_wire's limits ---------------------------------------------------------------
 
 /// A request over llm_wire's 1 MiB default is refused before it is sent;
