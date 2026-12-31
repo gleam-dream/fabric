@@ -54,6 +54,14 @@ A model of your own can report the tokens of a failed call with `model.with_usag
 
 During a rolling deployment, a node on 0.13 reads a failed call as a reply. If it writes the run, the mark is lost and the tokens stay counted.
 
+### A model learns its time limit
+
+**What changed.** `model.Request` has a new field `timeout`: the agent's `with_model_timeout`, or `None` for `run.Infinity`. `fabric/llm` ends its call by then and reports the tokens the provider had counted. Before, Fabric stopped the call from outside and those tokens were lost. A model that has not returned a second after its timeout is still stopped.
+
+**Who is affected.** Code that builds a `model.Request` with all its fields, such as a test of a model. An agent whose model timeout is shorter than LLM Wire's bound: a call that runs out of time now reports LLM Wire's `whole_call` timer in its error, and its tokens count against the run's budget.
+
+**What to do.** Add `timeout: None` where you build a request. A wrapper that passes the request on needs no change. A model of your own that can end its call in time returns `model.error(model.TimedOut, detail)`, with `model.with_usage` when it knows the tokens.
+
 ### Fabric moves to HTTP Gun 0.6 and LLM Wire 0.9
 
 **What changed.** A body limit on the HTTP client that you give to Fabric (`http_gun.with_body_limit`) now ends a model's reply that passes it. It was ignored without an error. The model call then fails with the kind `model.InvalidReply`, which is not retried.

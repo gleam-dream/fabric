@@ -2486,6 +2486,8 @@ fn call_model(env: Env(context), state: State) -> #(State, List(Effect)) {
           tools:,
           answer: env.answer,
           cache_breakpoints: [],
+          // The runner bounds the call, so it sets the time.
+          timeout: None,
         )
       case env.view {
         None -> #(State(..state, turns_used: turn, phase: AwaitingModel(turn)), [

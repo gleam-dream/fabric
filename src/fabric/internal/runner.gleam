@@ -2862,9 +2862,17 @@ pub fn live_runner(
 @external(erlang, "fabric_ffi", "now_ms")
 fn monotonic_ms() -> Int
 
-/// Calls the model in the calling task, bounded by `timeout` milliseconds
-/// when there is one, with the request `prepare` makes and the status line
-/// it ends with. A call still running at its timeout is stopped and is a
+/// How long after its timeout a model call is stopped, in milliseconds. A
+/// model that keeps the timeout itself needs this time to end its call and
+/// report the tokens it spent.
+const model_timeout_grace = 1000
+
+/// The longest wait a BEAM timer takes, in milliseconds.
+const longest_wait = 4_294_967_295
+
+/// Calls the model in the calling task, with the request `prepare` makes and
+/// the status line it ends with. The request says how long the model has. A
+/// call still running `model_timeout_grace` after that is stopped and is a
 /// retryable failure; a crash is a non-retryable one. The line is returned
 /// beside the result, `None` when the call failed.
 fn call_model(
@@ -2877,7 +2885,8 @@ fn call_model(
   }
   let call = fn() {
     let #(request, line) = prepare()
-    #(line, model_port.call(model, request))
+    let timeout = option.map(timeout, duration.milliseconds)
+    #(line, model_port.call(model, model.Request(..request, timeout:)))
   }
   case timeout {
     None ->
@@ -2887,7 +2896,7 @@ fn call_model(
         Error(crash) -> crashed(crash)
       }
     Some(ms) ->
-      case bounded.call(ms, call) {
+      case bounded.call(int.min(ms + model_timeout_grace, longest_wait), call) {
         Ok(#(line, Ok(reply))) -> #(line, Ok(reply))
         Ok(#(_, Error(error))) -> #(None, Error(error))
         Error(bounded.Crashed(crash)) -> crashed(crash)

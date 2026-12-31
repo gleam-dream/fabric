@@ -79,6 +79,7 @@ pub fn runtime(
               tools: registry.declarations(env.registry),
               answer: env.answer,
               cache_breakpoints: [],
+              timeout: None,
             )
           use reply <- result.try(
             model_port.call(config.model, request)

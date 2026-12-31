@@ -15,10 +15,12 @@ import fabric/support/fake_provider
 import gleam/bit_array
 import gleam/http/request as http_request
 import gleam/http/response
+import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/string
 import gleam/time/duration
+import gleam/time/timestamp
 import gleeunit/should
 import http_gun
 import http_gun/config as http_config
@@ -94,6 +96,7 @@ fn request() -> model.Request {
     tools: [],
     answer: None,
     cache_breakpoints: [],
+    timeout: None,
   )
 }
 
@@ -384,3 +387,79 @@ pub fn a_stored_failure_keeps_its_kind_test() {
 
 @external(erlang, "fabric_ffi", "now_ms")
 fn now() -> Int
+
+/// A provider that reports its input and then stays silent past the agent's
+/// model timeout has spent those tokens. The model learns the timeout, so it
+/// ends the call itself and reports them.
+pub fn tokens_of_timed_out_calls_end_the_run_on_its_budget_test() -> Nil {
+  let provider = fake_provider.start_silent(list.repeat(started(40_000), 5))
+  let desk =
+    agent.new(
+      "silent-provider",
+      llm.model(provider.client, fake_provider.anthropic(provider), "m"),
+      [],
+      policy.always_allow(),
+    )
+    |> agent.with_model_timeout(run.After(duration.milliseconds(300)))
+    |> agent.with_model_retry_delay(duration.milliseconds(1))
+    |> agent.with_token_budget(100_000)
+    |> support.agent
+  let assert Ok(handle) =
+    fabric.start(
+      support.store(),
+      desk,
+      id: run.new_id(),
+      context: Nil,
+      prompt: "hi",
+      correlation: None,
+    )
+  fabric.await(handle, within: duration.seconds(20))
+  |> should.equal(
+    Ok(run.Finished(run.BudgetExhausted(run.TokenLimit(100_000, 120_003)))),
+  )
+  let assert Ok(snapshot) = fabric.snapshot(handle)
+  let assert run.AllKept([
+    run.CallFailed(turn: 1, ..),
+    run.CallFailed(turn: 2, ..),
+    run.CallFailed(turn: 3, ..),
+  ]) = snapshot.model_calls
+  fake_provider.stop(provider)
+}
+
+/// The request's time limit shortens LLM Wire's own bound and never lengthens
+/// it: the smaller of the two ends the call, and its error keeps the usage.
+pub fn the_smaller_of_two_time_limits_ends_the_call_test() -> Nil {
+  let ends_early = fn(wire_limit, request_limit) {
+    let provider = fake_provider.start_silent([started(10)])
+    let config =
+      fake_provider.anthropic(provider)
+      |> llm_wire.with_call_timeout(duration.milliseconds(wire_limit))
+    let began = timestamp.system_time()
+    let assert Error(error) =
+      model_port.call(
+        llm.model(provider.client, config, "m"),
+        model.Request(
+          ..request(),
+          timeout: option.map(request_limit, duration.milliseconds),
+        ),
+      )
+    let took = timestamp.difference(began, timestamp.system_time())
+    fake_provider.stop(provider)
+    assert model.error_kind(error) == model.TimedOut
+    assert model.error_usage(error)
+      == Some(model.Usage(10, 1, None, None, None))
+    duration.to_milliseconds(took) < 10_000
+  }
+  assert ends_early(20_000, Some(250))
+  assert ends_early(250, Some(20_000))
+  assert ends_early(250, None)
+}
+
+/// The start of an Anthropic answer, which reports the input it has read.
+fn started(input_tokens: Int) -> testing.Reply {
+  testing.events([
+    "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"m1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude\",\"content\":[],\"usage\":{\"input_tokens\":"
+    <> int.to_string(input_tokens)
+    <> ",\"output_tokens\":1}}}\n\n",
+  ])
+}

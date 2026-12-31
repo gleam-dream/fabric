@@ -135,6 +135,13 @@ pub type ToolSpec {
 /// They ascend and never repeat a position. A model may use them or ignore
 /// them; `fabric/llm` passes them to llm_wire, which marks them on Anthropic
 /// and leaves them out on OpenAI and Google.
+///
+/// `timeout` is how long the model has for this call, from when its function
+/// is called: the agent's `with_model_timeout`, or `None` when that is
+/// `run.Infinity`. A model that ends its own call by then can report the
+/// tokens the provider had counted (`with_usage`); `fabric/llm` does. A model
+/// that has not returned a little after it is stopped, and its tokens are not
+/// known. A model that calls others one after another divides the time itself.
 pub type Request {
   Request(
     run: RunId,
@@ -145,6 +152,7 @@ pub type Request {
     tools: List(ToolSpec),
     answer: Option(codec.Schema),
     cache_breakpoints: List(CacheBreakpoint),
+    timeout: Option(Duration),
   )
 }
 
