@@ -436,7 +436,7 @@ pub fn the_smaller_of_two_time_limits_ends_the_call_test() -> Nil {
       |> llm_wire.with_call_timeout(duration.milliseconds(wire_limit))
     let began = timestamp.system_time()
     let assert Error(error) =
-      model_port.call(
+      model.call(
         llm.model(provider.client, config, "m"),
         model.Request(
           ..request(),

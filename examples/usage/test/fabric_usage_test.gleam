@@ -224,6 +224,13 @@ pub fn a_wrapped_model_sends_the_changed_request_test() {
   assert prompt == "You help.\nAnswer in one word."
 }
 
+pub fn a_wrapper_shortens_the_time_of_its_model_test() -> Nil {
+  let given = usage_wrapping.time_given(duration.seconds(30), _)
+  assert given(run.After(duration.seconds(10))) == Some(duration.seconds(10))
+  assert given(run.After(duration.seconds(60))) == Some(duration.seconds(30))
+  assert given(run.Infinity) == Some(duration.seconds(30))
+}
+
 pub fn a_conversation_continues_from_the_view_and_recalls_the_page_test() {
   let continued = managed_view.continue_the_conversation()
   continued.answer |> should.equal(managed_view.page())

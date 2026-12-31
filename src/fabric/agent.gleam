@@ -387,7 +387,7 @@ pub fn with_command_timeout(
 /// How long one model call may take, from the moment it is issued (a
 /// retry's delay is not counted). The model learns it from its request
 /// (`model.Request.timeout`), and `fabric/llm` ends its call by then and
-/// reports the tokens the provider had counted. A model that has not returned
+/// keeps any usage the provider had reported. A model that has not returned
 /// a second later is stopped, and its tokens are not known. Either way the
 /// call is a `model.TimedOut` error, retried like any other and spending a
 /// turn. Default 600 s, which is also llm_wire's bound of a whole call.

@@ -138,10 +138,12 @@ pub type ToolSpec {
 ///
 /// `timeout` is how long the model has for this call, from when its function
 /// is called: the agent's `with_model_timeout`, or `None` when that is
-/// `run.Infinity`. A model that ends its own call by then can report the
-/// tokens the provider had counted (`with_usage`); `fabric/llm` does. A model
-/// that has not returned a little after it is stopped, and its tokens are not
-/// known. A model that calls others one after another divides the time itself.
+/// `run.Infinity`. A model that ends its own call by then can put the usage
+/// that the provider had reported on its error (`with_usage`), as `fabric/llm`
+/// does. Tokens that the provider had not reported stay unknown. A model that
+/// has not returned a little after the timeout is stopped, and its tokens are
+/// not known either. A model that calls others one after another divides the
+/// time itself.
 pub type Request {
   Request(
     run: RunId,

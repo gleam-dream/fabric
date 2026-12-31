@@ -4,7 +4,7 @@
 
 Proposed with the change that adds it; the pull request's merge accepts it.
 
-`agent.with_model_timeout` bounds a model call. Fabric applied it by stopping the process that ran the call, and the model did not know the limit. A stopped process reports nothing, so the tokens that the provider had counted were lost. [ADR 0049](0049-count-the-tokens-of-failed-calls.md#adr-0049) named this as a limit. With a provider that reported its input and then stayed silent, a run made every attempt it had and its totals said zero, also under a token budget.
+`agent.with_model_timeout` bounds a model call. Fabric applied it by stopping the process that ran the call, and the model did not know the limit. A stopped process reports nothing, so the usage that the provider had reported was lost. [ADR 0049](0049-count-the-tokens-of-failed-calls.md#adr-0049) named this as a limit. With a provider that reported its input and then stayed silent, a run made every attempt it had and its totals said zero, also under a token budget.
 
 LLM Wire ends its own call at its own bound and returns the usage with the failure. It needs to know the bound.
 
@@ -32,3 +32,4 @@ A provider that reports usage only at the end of an answer has reported none whe
 
 - `test/fabric/model_error_test.gleam`: a loopback provider that reports its input and stays silent, until the run ends on its token budget; and the smaller of the two bounds.
 - `test/fabric/bounds_test.gleam`: the timeout in the request, a model that ends its own call, and a model that ignores its limit.
+- `examples/usage/test/fabric_usage_test.gleam`: a wrapper that gives its model less time, with and without a limit from the agent.

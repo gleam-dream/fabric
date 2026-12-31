@@ -56,7 +56,7 @@ During a rolling deployment, a node on 0.13 reads a failed call as a reply. If i
 
 ### A model learns its time limit
 
-**What changed.** `model.Request` has a new field `timeout`: the agent's `with_model_timeout`, or `None` for `run.Infinity`. `fabric/llm` ends its call by then and reports the tokens the provider had counted. Before, Fabric stopped the call from outside and those tokens were lost. A model that has not returned a second after its timeout is still stopped.
+**What changed.** `model.Request` has a new field `timeout`: the agent's `with_model_timeout`, or `None` for `run.Infinity`. `fabric/llm` ends its call by then and keeps any usage the provider had reported. Before, Fabric stopped the call from outside and that usage was lost. A provider that reports usage only at the end of an answer has reported none by then. A model that has not returned a second after its timeout is still stopped.
 
 **Who is affected.** Code that builds a `model.Request` with all its fields, such as a test of a model. An agent whose model timeout is shorter than LLM Wire's bound: a call that runs out of time now reports LLM Wire's `whole_call` timer in its error, and its tokens count against the run's budget.
 
