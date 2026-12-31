@@ -11,15 +11,18 @@ import fabric/model
 import fabric/policy
 import fabric/run
 import fabric/support
+import fabric/support/fake_provider
 import gleam/bit_array
 import gleam/http/request as http_request
 import gleam/http/response
 import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/string
 import gleam/time/duration
 import gleeunit/should
 import http_gun
 import http_gun/config as http_config
+import http_gun/deadline
 import http_gun/error as http_error
 import http_gun/testing as http_testing
 import llm_wire
@@ -201,6 +204,64 @@ pub fn a_retry_waits_the_providers_delay_test() {
   fabric.await(handle, within: duration.seconds(10))
   |> should.equal(Ok(run.Finished(run.Completed("done"))))
   { now() - started >= 1000 } |> should.be_true
+}
+
+/// How a run of `model` ends when every model call may be tried again at once,
+/// at most `max_turns` times.
+fn ending(model: model.Model, max_turns: Int) -> run.Outcome(String) {
+  let desk =
+    agent.new("ending", model, [], policy.always_allow())
+    |> agent.with_model_retry_delay(duration.milliseconds(1))
+    |> agent.with_max_turns(max_turns)
+    |> support.agent
+  let assert Ok(handle) =
+    fabric.start(
+      support.store(),
+      desk,
+      id: run.new_id(),
+      context: Nil,
+      prompt: "hi",
+      correlation: None,
+    )
+  let assert Ok(run.Finished(outcome)) =
+    fabric.await(handle, within: duration.seconds(10))
+  outcome
+}
+
+/// Once a deadline that the application set on its HTTP client has passed, no
+/// later call through that client can succeed: the run ends at the first.
+pub fn a_passed_deadline_of_the_client_ends_the_run_test() {
+  let provider = fake_provider.start([testing.text("never asked for")])
+  let late =
+    http_gun.with_deadline(
+      provider.client,
+      deadline.after(duration.milliseconds(0)),
+    )
+  let assert run.Failed(run.ModelFailed(error)) =
+    ending(llm.model(late, fake_provider.scripted(provider), "m"), 3)
+  model.error_kind(error) |> should.equal(model.Other)
+  string.contains(model.error_detail(error), "deadline exceeded")
+  |> should.be_true
+  fake_provider.bodies(provider) |> should.equal([])
+  fake_provider.stop(provider)
+}
+
+/// OpenAI's reference puts the code of a streaming `error` event at its top
+/// level. A rate limit reported that way is tried again.
+pub fn a_rate_limit_in_openais_flat_error_event_is_tried_again_test() {
+  let limited =
+    testing.events([
+      "event: error\ndata: {\"type\":\"error\",\"code\":\"rate_limit_exceeded\",\"message\":\"Rate limit reached.\",\"param\":null,\"sequence_number\":1}\n\n",
+    ])
+  let provider =
+    fake_provider.start([
+      limited,
+      testing.events_for(message.OpenAI, testing.text("done")),
+    ])
+  ending(llm.model(provider.client, fake_provider.openai(provider), "m"), 3)
+  |> should.equal(run.Completed("done"))
+  fake_provider.bodies(provider) |> list.length |> should.equal(2)
+  fake_provider.stop(provider)
 }
 
 /// A model function's own error keeps its kind in the stored outcome.

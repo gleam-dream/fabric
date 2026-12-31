@@ -13,14 +13,19 @@ import fabric/run
 import fabric/store
 import fabric/tool
 import gleam/erlang/process
+import gleam/int
 import gleam/list
 import gleam/option.{None, Some}
 import gleam/string
 import gleam/time/duration
 import gleeunit/should
+import http_gun
+import http_gun/config as gun_config
+import http_gun/deadline
 import json/blueprint/codec
 import relay/client
 import relay/content
+import relay/http
 import relay/server
 import relay/testing
 import relay/tool as relay_tool
@@ -279,6 +284,72 @@ pub fn a_lost_call_to_a_read_only_tool_is_explained_test() {
     )
   let assert run.Finished(run.Completed(seen_by_model)) = status
   string.contains(seen_by_model, "the MCP call failed") |> should.be_true
+}
+
+/// The inventory server on HTTP, called through an HTTP Gun client that takes a
+/// connection for lost after 200 milliseconds of silence.
+fn over_http(
+  delay: Int,
+  limit: fn(http_gun.Client) -> http_gun.Client,
+  run: fn(client.Client) -> a,
+) -> a {
+  let assert Ok(listener) =
+    http.start(http.new(inventory(process.new_subject(), delay)))
+  let assert Ok(endpoint) =
+    client.endpoint(
+      "http://127.0.0.1:" <> int.to_string(http.port(listener)) <> "/",
+    )
+  let assert Ok(gun) =
+    gun_config.default()
+    |> gun_config.allow_loopback
+    |> gun_config.with_idle_timeout(
+      gun_config.After(duration.milliseconds(200)),
+    )
+    |> http_gun.start
+  let assert Ok(peer) =
+    endpoint
+    |> client.with_http_client(client.Lent(limit(gun)))
+    |> client.http
+    |> client.connect
+  let outcome = run(peer)
+  client.close(peer)
+  http_gun.stop(gun)
+  http.stop(listener)
+  outcome
+}
+
+/// A remote tool that works in silence is not lost, so a run does not stop for
+/// a person over it.
+pub fn a_remote_tool_may_work_in_silence_test() {
+  use inventory <- over_http(700, fn(gun) { gun })
+  let #(_, status) =
+    run_once(
+      fn() { [relay_tools.tool(reserve(), peer:)] },
+      inventory,
+      "reserve",
+      "{\"sku\":\"AB-1\"}",
+    )
+  status
+  |> should.equal(
+    run.Finished(run.Completed("{\"name\":\"Widget\",\"stock\":3}")),
+  )
+}
+
+/// The model is told that the application's deadline has passed, and not that
+/// the tool was slow.
+pub fn a_passed_deadline_of_the_http_client_is_named_test() {
+  use inventory <- over_http(0, fn(gun) {
+    http_gun.with_deadline(gun, deadline.after(duration.milliseconds(0)))
+  })
+  let #(_, status) =
+    run_once(
+      fn() { [relay_tools.tool(reserve(), peer:)] },
+      inventory,
+      "reserve",
+      "{\"sku\":\"AB-1\"}",
+    )
+  let assert run.Finished(run.Completed(seen_by_model)) = status
+  string.contains(seen_by_model, "deadline_passed.not_sent") |> should.be_true
 }
 
 /// A call the client never sent is a definite failure even for a tool that
