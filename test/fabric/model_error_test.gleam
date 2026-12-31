@@ -261,9 +261,12 @@ pub fn tokens_of_failed_calls_end_the_run_on_its_budget_test() -> Nil {
     Ok(run.Finished(run.BudgetExhausted(run.TokenLimit(100_000, 120_003)))),
   )
   let assert Ok(snapshot) = fabric.snapshot(handle)
-  let assert run.EveryReply(calls) = snapshot.replies
-  list.map(calls, fn(call) { #(call.turn, call.failed) })
-  |> should.equal([#(1, True), #(2, True), #(3, True)])
+  let assert run.AllKept(calls) = snapshot.model_calls
+  let assert [
+    run.CallFailed(turn: 1, ..),
+    run.CallFailed(turn: 2, ..),
+    run.CallFailed(turn: 3, ..),
+  ] = calls
   fake_provider.stop(provider)
 }
 
@@ -295,7 +298,7 @@ pub fn an_impossible_count_of_a_failed_call_fails_the_run_test() -> Nil {
   model.error_kind(error) |> should.equal(model.InvalidReply)
   let assert Ok(snapshot) = fabric.snapshot(handle)
   snapshot.usage |> should.equal(run.TokenUsage(0, 0, 0, None, None, None))
-  snapshot.replies |> should.equal(run.EveryReply([]))
+  snapshot.model_calls |> should.equal(run.AllKept([]))
 }
 
 /// A stop reason that LLM Wire does not know fails the call after the provider

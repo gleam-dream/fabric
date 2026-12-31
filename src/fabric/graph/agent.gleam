@@ -302,7 +302,7 @@ fn tombstone(
       ),
       turns_used: 0,
       usage: run.no_tokens(),
-      replies: run.EveryReply([]),
+      model_calls: run.AllKept([]),
       transcript: [],
       initial_message_count: 0,
       history: [],

@@ -424,12 +424,7 @@ pub fn a_failed_calls_tokens_are_counted_and_recorded_test() -> Nil {
   let env = env()
   let assert Some(spent) = usage(40)
   let failed = fn(turn) {
-    run.ReplyRecord(
-      turn:,
-      usage: Some(spent),
-      duration: duration.milliseconds(5),
-      failed: True,
-    )
+    run.CallFailed(turn:, usage: spent, duration: duration.milliseconds(5))
   }
   let busy = model.error(model.Overloaded, "busy") |> model.with_usage(spent)
   let #(state, effects) =
@@ -441,8 +436,8 @@ pub fn a_failed_calls_tokens_are_counted_and_recorded_test() -> Nil {
   let assert [CallModel(2, _, _)] = effects
   controller.snapshot(state).usage
   |> should.equal(run.TokenUsage(39, 1, 0, None, None, None))
-  controller.snapshot(state).replies
-  |> should.equal(run.EveryReply([failed(1)]))
+  controller.snapshot(state).model_calls
+  |> should.equal(run.AllKept([failed(1)]))
 
   let refused =
     model.error(model.Rejected, "no")
@@ -462,8 +457,8 @@ pub fn a_failed_calls_tokens_are_counted_and_recorded_test() -> Nil {
   |> should.equal(run.Finished(run.Failed(run.ModelFailed(refused))))
   controller.snapshot(state).usage
   |> should.equal(run.TokenUsage(78, 2, 0, None, None, None))
-  controller.snapshot(state).replies
-  |> should.equal(run.EveryReply([failed(1), failed(2)]))
+  controller.snapshot(state).model_calls
+  |> should.equal(run.AllKept([failed(1), failed(2)]))
   record.decode(record.encode(state)) |> should.equal(Ok(state))
 }
 
@@ -480,7 +475,7 @@ pub fn failed_calls_spend_the_token_budget_test() -> Nil {
   }
   let #(state, effects) = step(env, begin(env, limits), failed(1, silent))
   let assert [CallModel(2, _, _)] = effects
-  controller.snapshot(state).replies |> should.equal(run.EveryReply([]))
+  controller.snapshot(state).model_calls |> should.equal(run.AllKept([]))
   controller.snapshot(state).usage |> should.equal(run.no_tokens())
   let #(state, effects) = step(env, state, failed(2, busy))
   let assert [CallModel(3, _, _)] = effects
@@ -513,7 +508,7 @@ pub fn a_failed_call_with_a_negative_token_count_is_an_invalid_reply_test() -> N
   let assert run.Finished(run.Failed(run.ModelFailed(error))) =
     controller.status(state)
   model.error_kind(error) |> should.equal(model.InvalidReply)
-  controller.snapshot(state).replies |> should.equal(run.EveryReply([]))
+  controller.snapshot(state).model_calls |> should.equal(run.AllKept([]))
   controller.snapshot(state).usage |> should.equal(run.no_tokens())
 }
 
@@ -933,14 +928,13 @@ pub fn an_applied_reply_is_recorded_once_with_its_usage_and_duration_test() {
         None,
       ),
     )
-  controller.snapshot(state).replies
+  controller.snapshot(state).model_calls
   |> should.equal(
-    run.EveryReply([
-      run.ReplyRecord(
+    run.AllKept([
+      run.CallReplied(
         turn: 1,
         usage: usage(10),
         duration: duration.milliseconds(420),
-        failed: False,
       ),
     ]),
   )
@@ -969,9 +963,9 @@ pub fn an_applied_reply_is_recorded_once_with_its_usage_and_duration_test() {
         None,
       ),
     )
-  let assert run.EveryReply(replies) = controller.snapshot(state).replies
+  let assert run.AllKept(replies) = controller.snapshot(state).model_calls
   replies
-  |> list.map(fn(reply) { #(reply.turn, reply.usage, reply.duration) })
+  |> list.map(fn(reply) { #(reply.turn, run.call_usage(reply), reply.duration) })
   |> should.equal([
     #(1, usage(10), duration.milliseconds(420)),
     #(2, None, duration.seconds(2)),
@@ -987,13 +981,13 @@ pub fn handoff_and_recovery_keep_the_recorded_replies_test() {
   let #(state, _) = tools_requested(env, state, [weather("w", "Paris")])
   let #(state, _) =
     run_tool(env, state, ActionId(1, "w"), invocation.Returned("\"sunny\"", []))
-  let recorded = controller.snapshot(state).replies
-  let assert run.EveryReply([run.ReplyRecord(turn: 1, ..)]) = recorded
+  let recorded = controller.snapshot(state).model_calls
+  let assert run.AllKept([run.CallReplied(turn: 1, ..)]) = recorded
 
   let handed = controller.hand_off(env, state)
   let assert Ok(read) = record.decode(record.encode(handed))
   let #(recovered, _) = controller.recover(env, read)
-  controller.snapshot(recovered).replies |> should.equal(recorded)
+  controller.snapshot(recovered).model_calls |> should.equal(recorded)
   let #(finished, _) =
     step(
       env,
@@ -1005,13 +999,13 @@ pub fn handoff_and_recovery_keep_the_recorded_replies_test() {
         None,
       ),
     )
-  let assert run.EveryReply(replies) = controller.snapshot(finished).replies
+  let assert run.AllKept(replies) = controller.snapshot(finished).model_calls
   list.map(replies, fn(reply) { reply.turn }) |> should.equal([1, 2])
 
   // A lost call is issued again as a new attempt; the lost one has no reply.
   let #(lost, effects) = controller.recover(env, state)
   let assert [CallModel(3, _, _)] = effects
-  controller.snapshot(lost).replies |> should.equal(recorded)
+  controller.snapshot(lost).model_calls |> should.equal(recorded)
 }
 
 /// A record that lost replies keeps the later ones as kept: applying a reply
@@ -1019,7 +1013,7 @@ pub fn handoff_and_recovery_keep_the_recorded_replies_test() {
 pub fn a_reply_applied_to_a_record_that_lost_replies_is_kept_as_partial_test() {
   let env = env()
   let state =
-    controller.State(..begin(env, limits()), replies: run.RepliesMissing([]))
+    controller.State(..begin(env, limits()), model_calls: run.SomeLost([]))
   let #(state, _) =
     step(
       env,
@@ -1031,15 +1025,10 @@ pub fn a_reply_applied_to_a_record_that_lost_replies_is_kept_as_partial_test() {
         None,
       ),
     )
-  controller.snapshot(state).replies
+  controller.snapshot(state).model_calls
   |> should.equal(
-    run.RepliesMissing(kept: [
-      run.ReplyRecord(
-        turn: 1,
-        usage: usage(3),
-        duration: duration.seconds(1),
-        failed: False,
-      ),
+    run.SomeLost(kept: [
+      run.CallReplied(turn: 1, usage: usage(3), duration: duration.seconds(1)),
     ]),
   )
 }
@@ -1075,7 +1064,7 @@ pub fn a_reply_with_a_negative_token_count_is_a_model_failure_test() {
     controller.status(state)
   model.error_kind(error) |> should.equal(model.InvalidReply)
   let snapshot = controller.snapshot(state)
-  snapshot.replies |> should.equal(run.EveryReply([]))
+  snapshot.model_calls |> should.equal(run.AllKept([]))
   snapshot.usage |> should.equal(controller.snapshot(begun).usage)
   record.decode(record.encode(state)) |> should.equal(Ok(state))
 }
@@ -1110,6 +1099,6 @@ pub fn a_reply_with_more_cached_input_than_input_is_a_model_failure_test() {
     controller.status(state)
   model.error_kind(error) |> should.equal(model.InvalidReply)
   let snapshot = controller.snapshot(state)
-  snapshot.replies |> should.equal(run.EveryReply([]))
+  snapshot.model_calls |> should.equal(run.AllKept([]))
   snapshot.usage |> should.equal(controller.snapshot(begun).usage)
 }

@@ -897,19 +897,14 @@ pub fn the_final_view_names_where_its_content_is_kept_test() {
 
 pub fn the_default_status_line_states_facts_test() {
   let reply = fn(turn, usage, ms) {
-    run.ReplyRecord(
-      turn:,
-      usage:,
-      duration: duration.milliseconds(ms),
-      failed: False,
-    )
+    run.CallReplied(turn:, usage:, duration: duration.milliseconds(ms))
   }
   public.default_status_line(public.Meter(
     turn: 3,
     view_tokens: 2150,
     window: 8000,
     usage: run.TokenUsage(12_400, 900, 0, None, None, None),
-    replies: run.EveryReply([
+    model_calls: run.AllKept([
       reply(1, Some(model.Usage(9300, 600, None, None, None)), 7400),
       reply(2, Some(model.Usage(3100, 300, None, None, None)), 2400),
     ]),
@@ -927,14 +922,13 @@ pub fn unreported_usage_shows_as_unknown_test() {
       view_tokens: 100,
       window: 8000,
       usage: run.TokenUsage(500, 40, 1, None, None, None),
-      replies: run.EveryReply([
-        run.ReplyRecord(
+      model_calls: run.AllKept([
+        run.CallReplied(
           1,
           Some(model.Usage(500, 40, None, None, None)),
           duration.seconds(1),
-          False,
         ),
-        run.ReplyRecord(2, None, duration.milliseconds(300), False),
+        run.CallReplied(2, None, duration.milliseconds(300)),
       ]),
     ))
   string.contains(line, "total in ≥500 out ≥40 (1 reply without usage)")
@@ -945,7 +939,7 @@ pub fn unreported_usage_shows_as_unknown_test() {
     view_tokens: 100,
     window: 8000,
     usage: run.TokenUsage(0, 0, 0, None, None, None),
-    replies: run.EveryReply([]),
+    model_calls: run.AllKept([]),
   ))
   |> should.equal("[status] turn 1 · view ≈100 of 8.0k tokens · no replies yet")
 }
@@ -957,12 +951,11 @@ pub fn a_failed_call_shows_as_failed_test() -> Nil {
     view_tokens: 100,
     window: 8000,
     usage: run.TokenUsage(4000, 3, 0, None, None, None),
-    replies: run.EveryReply([
-      run.ReplyRecord(
+    model_calls: run.AllKept([
+      run.CallFailed(
         1,
-        Some(model.Usage(4000, 3, None, None, None)),
+        model.Usage(4000, 3, None, None, None),
         duration.milliseconds(300),
-        True,
       ),
     ]),
   ))
@@ -980,18 +973,16 @@ pub fn the_status_line_shows_the_cached_share_of_the_input_test() {
     view_tokens: 2150,
     window: 8000,
     usage: run.TokenUsage(12_400, 900, 0, None, Some(3000), Some(3100)),
-    replies: run.EveryReply([
-      run.ReplyRecord(
+    model_calls: run.AllKept([
+      run.CallReplied(
         1,
         Some(model.Usage(9300, 600, None, None, Some(3100))),
         duration.milliseconds(7400),
-        False,
       ),
-      run.ReplyRecord(
+      run.CallReplied(
         2,
         Some(model.Usage(3100, 300, None, Some(3000), None)),
         duration.milliseconds(2400),
-        False,
       ),
     ]),
   ))
@@ -1008,18 +999,16 @@ pub fn a_cached_share_below_one_percent_is_left_out_test() {
     view_tokens: 2150,
     window: 8000,
     usage: run.TokenUsage(12_400, 900, 0, None, Some(100), None),
-    replies: run.EveryReply([
-      run.ReplyRecord(
+    model_calls: run.AllKept([
+      run.CallReplied(
         1,
         Some(model.Usage(9300, 600, None, Some(100), None)),
         duration.milliseconds(7400),
-        False,
       ),
-      run.ReplyRecord(
+      run.CallReplied(
         2,
         Some(model.Usage(3100, 300, None, Some(0), None)),
         duration.milliseconds(2400),
-        False,
       ),
     ]),
   ))

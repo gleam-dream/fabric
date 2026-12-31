@@ -1,24 +1,24 @@
 //// What a retained run says about itself once it rests, read from its
 //// snapshot (`fabric.snapshot`): every tool call in order with the turn it
-//// belonged to and what became of it, every model reply with its reported
-//// usage and duration, and the run's turns, ending and total usage. A run
+//// belonged to and what became of it, every model reply and every failed
+//// model call that reported tokens, with usage and duration, and the run's
+//// turns, ending and total usage. A run
 //// that failed, was cancelled or handed a call over keeps the same record,
 //// so an application reads it the same way whatever the ending.
 ////
-//// The replies are every reply of the run, or the record says it lost some
-//// (`run.RepliesMissing`): a Fabric release that kept no replies wrote the
+//// The record kept all of those model calls, or it says that it lost some
+//// (`run.SomeLost`): a Fabric release that kept none wrote the
 //// record at some point. An application that needs each attempt's cost
 //// matches on that instead of trusting a list that may start late.
 
 import fabric
 import fabric/agent
-import fabric/model
 import fabric/policy
 import fabric/run
 import fabric/store
 import gleam/erlang/process
 import gleam/list
-import gleam/option.{type Option}
+import gleam/option
 import gleam/time/duration
 import usage/support
 
@@ -27,18 +27,19 @@ pub type Call {
   Call(turn: Int, tool: String, arguments_json: String, state: run.ActionState)
 }
 
-/// One model reply as the record keeps it, or a failed call that spent tokens.
-pub type Reply {
-  Reply(turn: Int, usage: Option(model.Usage), milliseconds: Int, failed: Bool)
+/// The run's model calls by how they ended, and the time they took.
+pub type Counted {
+  Counted(replied: Int, failed: Int, milliseconds: Int)
 }
 
 /// What the example reads from one ended run.
 pub type Read {
   Read(
     calls: List(Call),
-    /// Every reply of the run, or, when the record lost some, those it
-    /// kept.
-    replies: Result(List(Reply), List(Reply)),
+    /// How many calls the model replied to and how many failed after the
+    /// provider had reported tokens. `Error` counts only what is left in a
+    /// record that lost some.
+    model_calls: Result(Counted, Counted),
     turns: Int,
     ending: String,
     usage: run.TokenUsage,
@@ -75,7 +76,7 @@ pub fn read() -> Read {
   read_snapshot(snapshot)
 }
 
-/// Reads a rested run's calls, replies and totals from its snapshot.
+/// Reads a rested run's tool calls, model calls and totals from its snapshot.
 pub fn read_snapshot(snapshot: run.Snapshot(String)) -> Read {
   let calls =
     list.map(snapshot.actions, fn(action) {
@@ -86,17 +87,9 @@ pub fn read_snapshot(snapshot: run.Snapshot(String)) -> Read {
         state: action.state,
       )
     })
-  let reply = fn(reply: run.ReplyRecord) {
-    Reply(
-      turn: reply.turn,
-      usage: reply.usage,
-      milliseconds: duration.to_milliseconds(reply.duration),
-      failed: reply.failed,
-    )
-  }
-  let replies = case snapshot.replies {
-    run.EveryReply(replies) -> Ok(list.map(replies, reply))
-    run.RepliesMissing(kept:) -> Error(list.map(kept, reply))
+  let model_calls = case snapshot.model_calls {
+    run.AllKept(calls) -> Ok(count(calls))
+    run.SomeLost(kept:) -> Error(count(kept))
   }
   let ending = case snapshot.status {
     run.Finished(outcome) -> run.describe_outcome(outcome)
@@ -104,9 +97,22 @@ pub fn read_snapshot(snapshot: run.Snapshot(String)) -> Read {
   }
   Read(
     calls:,
-    replies:,
+    model_calls:,
     turns: snapshot.turns_used,
     ending:,
     usage: snapshot.usage,
   )
+}
+
+fn count(calls: List(run.ModelCall)) -> Counted {
+  list.fold(calls, Counted(0, 0, 0), fn(counted, call) {
+    let milliseconds =
+      counted.milliseconds + duration.to_milliseconds(call.duration)
+    case call {
+      run.CallReplied(..) ->
+        Counted(..counted, replied: counted.replied + 1, milliseconds:)
+      run.CallFailed(..) ->
+        Counted(..counted, failed: counted.failed + 1, milliseconds:)
+    }
+  })
 }

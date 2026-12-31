@@ -184,9 +184,9 @@ pub fn run(
     Ok(other) -> #(string.inspect(other), "")
     Error(error) -> #(fabric.describe_error(error), "")
   }
-  let replies = case snapshot.replies {
-    run.EveryReply(replies) -> replies
-    run.RepliesMissing(replies) -> replies
+  let calls = case snapshot.model_calls {
+    run.AllKept(calls) -> calls
+    run.SomeLost(kept) -> kept
   }
   let cache_read = option.unwrap(snapshot.usage.cache_read_tokens, 0)
   let cache_write = option.unwrap(snapshot.usage.cache_write_tokens, 0)
@@ -209,7 +209,7 @@ pub fn run(
     unreported_replies: snapshot.usage.unreported_replies,
     cost: price.of(settings.model_name)
       |> option.from_result
-      |> option.then(price.run_cost(_, snapshot.replies)),
+      |> option.then(price.run_cost(_, snapshot.model_calls)),
     max_view: largest(sizes, 0),
     transcript: arm.estimate(snapshot.transcript),
     view_calls: list.fold(snapshot.transcript, 0, fn(total, message) {
@@ -221,8 +221,8 @@ pub fn run(
       }
     }),
     // A model call's duration includes the pacing gap; leave it out.
-    model_ms: list.fold(replies, 0, fn(total, reply) {
-      total + duration.to_milliseconds(reply.duration) - settings.gap_ms
+    model_ms: list.fold(calls, 0, fn(total, call) {
+      total + duration.to_milliseconds(call.duration) - settings.gap_ms
     }),
     wall_ms: duration.to_milliseconds(wall),
     answer: string.slice(answer, 0, 300),

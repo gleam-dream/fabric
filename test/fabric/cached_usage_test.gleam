@@ -57,8 +57,8 @@ pub fn a_replys_cache_counts_reach_the_reply_and_the_totals_test() {
   let assert Ok(snapshot) = fabric.snapshot(run)
   snapshot.usage
   |> should.equal(run.TokenUsage(100, 7, 0, None, Some(60), Some(30)))
-  let assert run.EveryReply([reply]) = snapshot.replies
-  let assert Some(usage) = reply.usage
+  let assert run.AllKept([reply]) = snapshot.model_calls
+  let assert Some(usage) = run.call_usage(reply)
   #(usage.input_tokens, usage.cache_read_tokens, usage.cache_write_tokens)
   |> should.equal(#(100, Some(60), Some(30)))
 }
@@ -107,8 +107,8 @@ fn answered_state(usage: model.Usage) -> controller.State {
     ..state,
     turns_used: 1,
     usage: controller.add_usage(run.no_tokens(), Some(usage)),
-    replies: run.EveryReply([
-      run.ReplyRecord(1, Some(usage), duration.milliseconds(5), False),
+    model_calls: run.AllKept([
+      run.CallReplied(1, Some(usage), duration.milliseconds(5)),
     ]),
   )
 }
@@ -147,8 +147,8 @@ pub fn an_older_writer_leaves_the_cache_counts_out_test() {
   let assert Ok(ten) = record.writer(10)
   let assert Ok(encoded) = record.encode_as(state, ten)
   let assert Ok(decoded) = record.decode(encoded)
-  #(decoded.usage, decoded.replies)
-  |> should.equal(#(without.usage, without.replies))
+  #(decoded.usage, decoded.model_calls)
+  |> should.equal(#(without.usage, without.model_calls))
 }
 
 pub fn an_older_writer_stores_usage_without_cache_counts_whole_test() {

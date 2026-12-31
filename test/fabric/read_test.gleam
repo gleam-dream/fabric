@@ -176,7 +176,7 @@ pub fn a_repeated_read_is_answered_from_the_record_test() {
   ])
   snapshot.turns_used |> should.equal(3)
   snapshot.usage |> should.equal(run.TokenUsage(40, 15, 0, None, None, None))
-  let assert run.EveryReply(replies) = snapshot.replies
+  let assert run.AllKept(replies) = snapshot.model_calls
   list.map(replies, fn(reply) { reply.turn }) |> should.equal([1, 2, 3])
 }
 

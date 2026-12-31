@@ -17,18 +17,37 @@ Fabric 0.14 is not released yet. This section describes what `main` changes. Fab
 
 ### The tokens of failed model calls count
 
-**What changed.** When a provider reports tokens and the call then fails, Fabric adds them to `Snapshot.usage`. The run's token budget is checked before the call is tried again. The call is an entry of `Snapshot.replies` with the new field `failed`. These tokens were dropped before, so a run could spend more than its budget without a sign of it.
+**What changed.** When a provider reports tokens and the call then fails, Fabric adds them to `Snapshot.usage`. The run's token budget is checked before the call is tried again. These tokens were dropped before, so a run could spend more than its budget without a sign of it.
 
-**Who is affected.** Applications with `agent.with_token_budget`: a run can now end as `BudgetExhausted(TokenLimit)` where it went on trying. Code that builds a `run.ReplyRecord`, or that counts the entries of `Snapshot.replies` to count replies.
+The list that adds up to those totals now holds failed calls too, so it is a list of model calls and no longer of replies:
 
-**What to do.** Add `failed: False` where you build a `ReplyRecord`, and leave out failed entries where you count replies:
+| 0.13                                     | 0.14                                             |
+| ---------------------------------------- | ------------------------------------------------ |
+| `Snapshot.replies`, `view.Meter.replies` | `Snapshot.model_calls`, `view.Meter.model_calls` |
+| `run.Replies`                            | `run.ModelCalls`                                 |
+| `run.EveryReply(replies)`                | `run.AllKept(calls)`                             |
+| `run.RepliesMissing(kept)`               | `run.SomeLost(kept)`                             |
+| `run.ReplyRecord(turn, usage, duration)` | `run.CallReplied(turn, usage, duration)`         |
+| none                                     | `run.CallFailed(turn, usage, duration)`          |
+| `reply.usage`                            | `run.call_usage(call)`, or match the variant     |
+
+`turn` and `duration` are read as before. The stored record keeps its keys.
+
+**Who is affected.** Applications with `agent.with_token_budget`: a run can now end as `BudgetExhausted(TokenLimit)` where it went on trying. Code that reads or builds a run's replies: it stops compiling until it uses the new names.
+
+**What to do.** Rename. To add up tokens or time, treat both variants alike. To count replies, count `CallReplied`:
 
 ```gleam
 // Before
 list.length(replies)
 
 // After
-list.count(replies, fn(reply) { !reply.failed })
+list.count(calls, fn(call) {
+  case call {
+    run.CallReplied(..) -> True
+    run.CallFailed(..) -> False
+  }
+})
 ```
 
 A model of your own can report the tokens of a failed call with `model.with_usage(error, usage)`.

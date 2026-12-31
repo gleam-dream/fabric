@@ -229,9 +229,9 @@ pub type State {
     limits: Limits,
     turns_used: Int,
     usage: TokenUsage,
-    /// The model's replies, oldest first: every one, or those kept by a
-    /// record that lost some (`run.Replies`).
-    replies: run.Replies,
+    /// The model calls that replied or reported tokens, oldest first: all of
+    /// them, or those kept by a record that lost some (`run.ModelCalls`).
+    model_calls: run.ModelCalls,
     transcript: List(Message),
     /// Number of original messages, including the current prompt.
     initial_message_count: Int,
@@ -450,7 +450,7 @@ pub fn start_with_input(
       limits:,
       turns_used: 0,
       usage: run.no_tokens(),
-      replies: run.EveryReply([]),
+      model_calls: run.AllKept([]),
       transcript: messages,
       initial_message_count: list.length(messages),
       history: [],
@@ -1478,7 +1478,7 @@ fn model_replied(
     _, _ -> []
   }
   let usage = reply_usage(reply)
-  let state = recorded(state, turn, usage, took, failed: False)
+  let state = recorded(state, run.CallReplied(turn:, usage:, duration: took))
   case reply {
     model.FinalAnswer(text, usage) -> {
       let rejected =
@@ -2417,7 +2417,7 @@ fn model_failed(
     Some(usage) ->
       case usage_reported(Some(usage)) {
         Ok(Nil) -> #(
-          recorded(state, turn, Some(usage), took, failed: True),
+          recorded(state, run.CallFailed(turn:, usage:, duration: took)),
           without_usage(error),
         )
         Error(unreadable) -> #(state, unreadable)
@@ -2441,7 +2441,7 @@ fn model_failed(
   }
 }
 
-/// `error` as the run's outcome holds it: its usage is in the replies.
+/// `error` as the run's outcome holds it: its usage is in the model calls.
 fn without_usage(error: ModelError) -> ModelError {
   let bare = model.error(model.error_kind(error), model.error_detail(error))
   case model.retry_after(error) {
@@ -2450,21 +2450,16 @@ fn without_usage(error: ModelError) -> ModelError {
   }
 }
 
-/// `state` with one model call added to its totals and its replies.
-fn recorded(
-  state: State,
-  turn: Int,
-  usage: Option(model.Usage),
-  took: Duration,
-  failed failed: Bool,
-) -> State {
+/// `state` with `call` added to its totals and its model calls. A record that
+/// lost calls stays one that lost them.
+fn recorded(state: State, call: run.ModelCall) -> State {
   State(
     ..state,
-    usage: add_usage(state.usage, usage),
-    replies: add_reply(
-      state.replies,
-      run.ReplyRecord(turn:, usage:, duration: took, failed:),
-    ),
+    usage: add_usage(state.usage, run.call_usage(call)),
+    model_calls: case state.model_calls {
+      run.AllKept(calls) -> run.AllKept(list.append(calls, [call]))
+      run.SomeLost(kept) -> run.SomeLost(list.append(kept, [call]))
+    },
   )
 }
 
@@ -2533,7 +2528,7 @@ fn call_model(env: Env(context), state: State) -> #(State, List(Effect)) {
                   view_tokens: built.tokens,
                   window: setting.window,
                   usage: state.usage,
-                  replies: state.replies,
+                  model_calls: state.model_calls,
                 )
               // Fabric's elisions are recorded with the turn, so the next
               // view keeps them until the model recalls the content.
@@ -2751,7 +2746,7 @@ fn add_count(sum: Option(Int), count: Option(Int)) -> Option(Int) {
 /// A reply's usage as a provider can have reported it. A negative token
 /// count is no count, and the cached part of the input cannot exceed the
 /// input: such a reply is unreadable (`model.InvalidReply`, not retried), so
-/// that the totals and the recorded replies never hold one. A failed call that
+/// that the totals and the recorded calls never hold one. A failed call that
 /// reports such a count is unreadable too.
 fn usage_reported(usage: Option(model.Usage)) -> Result(Nil, ModelError) {
   case usage {
@@ -2790,14 +2785,6 @@ fn model_usage_counts(usage: model.Usage) -> List(Int) {
     option.unwrap(usage.cache_read_tokens, 0),
     option.unwrap(usage.cache_write_tokens, 0),
   ]
-}
-
-/// Appends a reply. A record that lost replies stays one that lost them.
-fn add_reply(replies: run.Replies, reply: run.ReplyRecord) -> run.Replies {
-  case replies {
-    run.EveryReply(replies) -> run.EveryReply(list.append(replies, [reply]))
-    run.RepliesMissing(kept) -> run.RepliesMissing(list.append(kept, [reply]))
-  }
 }
 
 fn reply_usage(reply: Reply) -> Option(model.Usage) {
@@ -3141,7 +3128,7 @@ pub fn never_started(
     limits: parent.limits,
     turns_used: 0,
     usage: run.no_tokens(),
-    replies: run.EveryReply([]),
+    model_calls: run.AllKept([]),
     transcript: [],
     initial_message_count: 0,
     history: [],
@@ -3265,7 +3252,7 @@ pub fn snapshot(state: State) -> run.Snapshot(String) {
     usage: state.usage,
     transcript: state.transcript,
     actions: list.append(state.history, current(state)),
-    replies: state.replies,
+    model_calls: state.model_calls,
     view: None,
   )
 }

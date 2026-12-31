@@ -257,8 +257,8 @@ pub fn with_retry_after(error: ModelError, delay: Duration) -> ModelError {
 }
 
 /// The tokens that the provider reported before the call failed. Fabric adds
-/// them to the run's totals and keeps them as a failed entry of
-/// `run.Snapshot.replies`. Without this a failed call counts no tokens: say
+/// them to the run's totals and keeps the call as a `run.CallFailed` in
+/// `run.Snapshot.model_calls`. Without this a failed call counts no tokens: say
 /// nothing about a call whose cost is not known.
 pub fn with_usage(error: ModelError, usage: Usage) -> ModelError {
   ModelError(..error, usage: Some(usage))
@@ -283,7 +283,7 @@ pub fn retry_after(error: ModelError) -> Option(Duration) {
 }
 
 /// The usage set with `with_usage`. The error in a run's outcome has none:
-/// the run's record holds the usage with its replies.
+/// the run's record holds the usage with its model calls.
 pub fn error_usage(error: ModelError) -> Option(Usage) {
   error.usage
 }

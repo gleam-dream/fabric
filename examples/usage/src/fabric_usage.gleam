@@ -62,10 +62,14 @@ pub fn main() -> Nil {
     "run record: "
     <> string.inspect(list.length(record.calls))
     <> " calls, "
-    <> case record.replies {
-      Ok(replies) -> string.inspect(list.length(replies)) <> " replies"
+    <> case record.model_calls {
+      Ok(all) ->
+        string.inspect(all.replied)
+        <> " replies and "
+        <> string.inspect(all.failed)
+        <> " failed model calls"
       Error(kept) ->
-        string.inspect(list.length(kept)) <> " replies kept, others lost,"
+        string.inspect(kept.replied) <> " replies kept, others lost,"
     }
     <> " over "
     <> string.inspect(record.turns)

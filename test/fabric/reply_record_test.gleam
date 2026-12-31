@@ -94,8 +94,8 @@ fn run_with(
 }
 
 /// The turns of the replies of a run whose record holds every reply.
-fn turns(replies: run.Replies) -> List(Int) {
-  let assert run.EveryReply(replies) = replies
+fn turns(model_calls: run.ModelCalls) -> List(Int) {
+  let assert run.AllKept(replies) = model_calls
   list.map(replies, fn(reply) { reply.turn })
 }
 
@@ -112,9 +112,9 @@ pub fn a_completed_run_keeps_each_reply_with_its_usage_and_duration_test() {
     )
   let assert Ok(snapshot) = fabric.snapshot(started)
   snapshot.status |> should.equal(run.Finished(run.Completed("done")))
-  let assert run.EveryReply([first, second] as replies) = snapshot.replies
+  let assert run.AllKept([first, second] as replies) = snapshot.model_calls
   first.turn |> should.equal(1)
-  first.usage
+  run.call_usage(first)
   |> should.equal(
     Some(Usage(
       input_tokens: 12,
@@ -126,7 +126,7 @@ pub fn a_completed_run_keeps_each_reply_with_its_usage_and_duration_test() {
   )
   second.turn |> should.equal(2)
   // An unreported usage stays unreported; it is never zero.
-  second.usage |> should.equal(None)
+  run.call_usage(second) |> should.equal(None)
   list.each(replies, fn(reply) {
     { duration.to_milliseconds(reply.duration) >= 30 } |> should.be_true
   })
@@ -149,7 +149,7 @@ pub fn a_failed_run_keeps_the_replies_before_its_failure_test() {
   let assert Ok(snapshot) = fabric.snapshot(started)
   let assert run.Finished(run.Failed(run.ModelFailed(_))) = snapshot.status
   snapshot.turns_used |> should.equal(2)
-  turns(snapshot.replies) |> should.equal([1])
+  turns(snapshot.model_calls) |> should.equal([1])
 }
 
 pub fn an_attempt_that_failed_without_usage_has_no_reply_test() {
@@ -166,7 +166,7 @@ pub fn an_attempt_that_failed_without_usage_has_no_reply_test() {
   let assert Ok(snapshot) = fabric.snapshot(started)
   snapshot.status |> should.equal(run.Finished(run.Completed("done")))
   snapshot.turns_used |> should.equal(2)
-  turns(snapshot.replies) |> should.equal([2])
+  turns(snapshot.model_calls) |> should.equal([2])
 }
 
 pub fn a_cancelled_run_keeps_the_replies_it_recorded_test() {
@@ -199,7 +199,7 @@ pub fn a_cancelled_run_keeps_the_replies_it_recorded_test() {
   let assert Ok(run.Finished(run.Cancelled)) =
     fabric.await(started, within: duration.seconds(5))
   let assert Ok(snapshot) = fabric.snapshot(started)
-  turns(snapshot.replies) |> should.equal([1])
+  turns(snapshot.model_calls) |> should.equal([1])
 }
 
 pub fn a_handed_over_run_keeps_its_replies_test() {
@@ -232,16 +232,18 @@ pub fn a_handed_over_run_keeps_its_replies_test() {
   let assert Ok(run.Finished(run.HandedOver(..))) =
     fabric.await(started, within: duration.seconds(5))
   let assert Ok(snapshot) = fabric.snapshot(started)
-  turns(snapshot.replies) |> should.equal([1, 2])
+  turns(snapshot.model_calls) |> should.equal([1, 2])
 }
 
 // --- the replies and the totals ------------------------------------------------
 
 /// The totals a run would have if `replies` were all of its replies,
 /// summed here independently of the runtime.
-fn summed(replies: List(run.ReplyRecord)) -> run.TokenUsage {
+fn summed(replies: List(run.ModelCall)) -> run.TokenUsage {
   let reported =
-    list.filter_map(replies, fn(reply) { option.to_result(reply.usage, Nil) })
+    list.filter_map(replies, fn(reply) {
+      option.to_result(run.call_usage(reply), Nil)
+    })
   let thoughts =
     list.filter_map(reported, fn(usage) {
       option.to_result(usage.thought_tokens, Nil)
@@ -326,7 +328,7 @@ pub fn the_replies_of_a_run_add_up_to_its_usage_test() {
   let assert Ok(snapshot) = fabric.snapshot(started)
   snapshot.status |> should.equal(run.Finished(run.Completed("done")))
   snapshot.turns_used |> should.equal(5)
-  let assert run.EveryReply(replies) = snapshot.replies
+  let assert run.AllKept(replies) = snapshot.model_calls
   list.map(replies, fn(reply) { reply.turn }) |> should.equal([1, 3, 4, 5])
   summed(replies) |> should.equal(snapshot.usage)
   snapshot.usage |> should.equal(run.TokenUsage(82, 15, 1, Some(1), None, None))
@@ -366,7 +368,7 @@ pub fn the_wait_before_a_retry_is_outside_a_replys_duration_test() {
       timestamp.system_time(),
     ))
   let assert Ok(snapshot) = fabric.snapshot(started)
-  let assert run.EveryReply([reply]) = snapshot.replies
+  let assert run.AllKept([reply]) = snapshot.model_calls
   reply.turn |> should.equal(2)
   // The run waited before its second attempt, and the reply's duration
   // holds none of that wait.
@@ -463,8 +465,8 @@ pub fn a_reply_whose_commit_was_lost_leaves_neither_reply_nor_usage_test() {
     fabric.await(recovered, within: duration.seconds(5))
   let assert Ok(snapshot) = fabric.snapshot(recovered)
   snapshot.turns_used |> should.equal(3)
-  let assert run.EveryReply(replies) = snapshot.replies
-  list.map(replies, fn(reply) { #(reply.turn, reply.usage) })
+  let assert run.AllKept(replies) = snapshot.model_calls
+  list.map(replies, fn(reply) { #(reply.turn, run.call_usage(reply)) })
   |> should.equal([#(2, Some(first_usage)), #(3, Some(final_usage))])
   snapshot.usage |> should.equal(run.TokenUsage(32, 9, 0, Some(1), None, None))
   summed(replies) |> should.equal(snapshot.usage)
@@ -488,8 +490,8 @@ pub fn a_reply_whose_commit_was_stored_is_kept_once_with_its_usage_test() {
     fabric.await(recovered, within: duration.seconds(5))
   let assert Ok(snapshot) = fabric.snapshot(recovered)
   snapshot.turns_used |> should.equal(2)
-  let assert run.EveryReply(replies) = snapshot.replies
-  list.map(replies, fn(reply) { #(reply.turn, reply.usage) })
+  let assert run.AllKept(replies) = snapshot.model_calls
+  list.map(replies, fn(reply) { #(reply.turn, run.call_usage(reply)) })
   |> should.equal([#(1, Some(first_usage)), #(2, Some(final_usage))])
   snapshot.usage |> should.equal(run.TokenUsage(32, 9, 0, Some(1), None, None))
   summed(replies) |> should.equal(snapshot.usage)
@@ -563,7 +565,7 @@ pub fn a_reply_reporting_a_negative_token_count_is_an_invalid_reply_test() {
       let assert Ok(snapshot) = fabric.snapshot(opened)
       let assert run.Finished(run.Failed(run.ModelFailed(_))) = snapshot.status
       snapshot.turns_used |> should.equal(2)
-      turns(snapshot.replies) |> should.equal([1])
+      turns(snapshot.model_calls) |> should.equal([1])
       snapshot.usage
       |> should.equal(run.TokenUsage(12, 4, 0, Some(1), None, None))
       restart.remove_dir(dir)
