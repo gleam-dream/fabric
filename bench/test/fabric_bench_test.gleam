@@ -156,6 +156,7 @@ pub fn a_run_is_priced_per_reply_test() {
         cache_write_tokens: None,
       )),
       duration: duration.seconds(1),
+      failed: False,
     )
   }
   let assert option.Some(cost) =

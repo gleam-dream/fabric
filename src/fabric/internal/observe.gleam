@@ -136,7 +136,7 @@ fn model_turn(before: Option(State), after: State) -> Nil {
             Some(result) ->
               emit(
                 o.model_turn(),
-                turn_usage(before, after, result),
+                turn_usage(turn, after),
                 o.ModelTurn(
                   after.run,
                   turn,
@@ -153,58 +153,16 @@ fn model_turn(before: Option(State), after: State) -> Nil {
   }
 }
 
-/// The tokens the reply to this attempt reported; `None` when no reply
-/// arrived or it did not report usage, never a zero that was not reported.
-/// The counts are the change in the run's totals, so the thought count is
-/// `None` when the total did not move: a reply that reported no thought
-/// count and one that reported zero after an earlier report read the same.
-fn turn_usage(
-  before: State,
-  after: State,
-  result: o.TurnResult,
-) -> Option(model.Usage) {
-  let replied = case result {
-    o.Retry | o.ModelFailure -> False
-    // A budget stop ends the run either after a reply (whose assistant turn
-    // the transcript then holds) or after a failed or aborted attempt.
-    o.BudgetStop ->
-      list.length(after.transcript) > list.length(before.transcript)
-    o.ToolRequest
-    | o.FinalAnswer
-    | o.AnswerRejected
-    | o.Refusal
-    | o.Truncated
-    | o.ProtocolViolation -> True
+/// The tokens reported for this attempt, by its reply or before it failed;
+/// `None` when none were reported, never a zero that was not reported.
+fn turn_usage(turn: Int, after: State) -> Option(model.Usage) {
+  let recorded = case after.replies {
+    run.EveryReply(replies) -> replies
+    run.RepliesMissing(kept) -> kept
   }
-  let reported =
-    after.usage.unreported_replies == before.usage.unreported_replies
-  case replied && reported {
-    True ->
-      Some(model.Usage(
-        after.usage.input_tokens - before.usage.input_tokens,
-        after.usage.output_tokens - before.usage.output_tokens,
-        count_added(after.usage.thought_tokens, before.usage.thought_tokens),
-        count_added(
-          after.usage.cache_read_tokens,
-          before.usage.cache_read_tokens,
-        ),
-        count_added(
-          after.usage.cache_write_tokens,
-          before.usage.cache_write_tokens,
-        ),
-      ))
-    False -> None
-  }
-}
-
-/// What one reply added to a reported count's total: `None` when it
-/// reported none.
-fn count_added(after: Option(Int), before: Option(Int)) -> Option(Int) {
-  case after, before {
-    Some(total), Some(earlier) if total == earlier -> None
-    Some(total), Some(earlier) -> Some(total - earlier)
-    reported, None -> reported
-    None, Some(_) -> None
+  case list.last(recorded) {
+    Ok(last) if last.turn == turn -> last.usage
+    _ -> None
   }
 }
 

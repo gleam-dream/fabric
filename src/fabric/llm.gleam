@@ -218,13 +218,14 @@ fn execute(
     // A stop reason llm_wire does not recognize says nothing about whether
     // the text is complete, and its calls were never admitted. Fabric takes
     // neither: the reply is unusable and not retried, since the same request
-    // would likely stop the same way. Like every failed model call, its
-    // usage is not counted.
-    Ok(llm_wire.UnrecognizedStop(reason:, partial_text:, partial_calls:, ..)) ->
-      Error(model.error(
+    // would likely stop the same way.
+    Ok(llm_wire.UnrecognizedStop(usage:, reason:, partial_text:, partial_calls:)) ->
+      model.error(
         model.InvalidReply,
         unrecognized_stop(reason, partial_text, partial_calls),
-      ))
+      )
+      |> spent(usage)
+      |> Error
     // A provider's safety stop is a refusal too: the run ends as
     // `run.Refused` with the provider's stage and reason.
     Error(llm_wire.Failure(
@@ -362,6 +363,14 @@ fn usage_of(usage: Option(message.Usage)) -> Option(model.Usage) {
   })
 }
 
+/// `error` with the tokens the provider reported before the call failed.
+fn spent(error: ModelError, usage: Option(message.Usage)) -> ModelError {
+  case usage_of(usage) {
+    Some(usage) -> model.with_usage(error, usage)
+    None -> error
+  }
+}
+
 /// The wire library classifies the cause and Fabric chooses its retry
 /// policy: only a failure that `llm_wire.advise` says another attempt may
 /// help becomes a retryable kind, and its provider delay the error's
@@ -401,7 +410,9 @@ fn failure_of(failure: llm_wire.Failure) -> ModelError {
     -> model.InvalidReply
     _, _ -> model.Other
   }
-  let error = model.error(kind, llm_wire.describe_failure(failure))
+  let error =
+    model.error(kind, llm_wire.describe_failure(failure))
+    |> spent(failure.usage)
   case advice.delay {
     llm_wire.ProviderDelay(delay) -> model.with_retry_after(error, delay)
     llm_wire.Backoff -> error

@@ -321,9 +321,10 @@ pub fn with_max_concurrency(
   Spec(..spec, max_concurrency: tools)
 }
 
-/// Input plus output tokens per run, as the provider reports them. A reply
-/// without usage then stops the run with `run.BudgetUnverifiable`, which
-/// is why there is no default.
+/// Input plus output tokens per run, as the provider reports them, also for a
+/// model call that then failed. A failed call that reported none counts none
+/// and may be tried again. A reply without usage stops the run with
+/// `run.BudgetUnverifiable`, which is why there is no default.
 pub fn with_token_budget(
   spec: Spec(context, answer),
   tokens: Int,
@@ -616,7 +617,7 @@ pub fn with_recall_scope(
 /// every message before it stays the same from one request to the next.
 /// The reply records the line as sent, right before its assistant message,
 /// and later requests repeat it with its exchange: condensing the exchange
-/// drops it, eliding results keeps it. A failed call records nothing, and
+/// drops it, eliding results keeps it. A failed call records no line, and
 /// its retry formats a new line. `fabric.generated_messages`, the final
 /// view and imported history leave the lines out. A store writing a record
 /// version before 12 (`store.with_record_version`) sends the line

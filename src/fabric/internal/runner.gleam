@@ -1368,7 +1368,7 @@ fn receive_next(runner: Runner(context)) -> Nil {
         Runner(..runner, model_task: None, model_failures:, provider_delay:)
       apply(runner, case result {
         Ok(reply) -> controller.ModelReplied(turn, reply, took, status)
-        Error(error) -> controller.ModelFailed(turn, error)
+        Error(error) -> controller.ModelFailed(turn, error, took)
       })
     }
     // Nothing starts once an ancestor stops: a run that finds one
@@ -1640,6 +1640,7 @@ fn exited(
             model.Crashed,
             "the model task exited: " <> executor.describe_exit(reason),
           ),
+          duration.milliseconds(0),
         ),
       )
     _, _, Some(lost) if lost == pid ->

@@ -275,7 +275,9 @@ pub type Event {
   /// The model's reply to attempt `turn`, whose call took `took`. `status`
   /// is the status line the request ended with, if any.
   ModelReplied(turn: Int, reply: Reply, took: Duration, status: Option(String))
-  ModelFailed(turn: Int, error: ModelError)
+  /// Attempt `turn` failed after `took`. The tokens the error reports are
+  /// counted and recorded.
+  ModelFailed(turn: Int, error: ModelError, took: Duration)
   /// The fence: an executor asks to start an action's body.
   ToolStarting(ActionId)
   ToolReported(ActionId, invocation.Outcome)
@@ -605,14 +607,14 @@ fn step_phase(
     Ended(_), _ | NeverStarted, _ -> Error(RunEnded)
 
     AwaitingModel(turn), ModelReplied(t, reply, took, status) if t == turn ->
-      case usage_reported(reply) {
+      case usage_reported(reply_usage(reply)) {
         Ok(Nil) -> Ok(model_replied(env, state, turn, reply, took, status))
         // Nothing of an unreadable reply is applied: no reply is recorded
         // and no token is counted.
-        Error(error) -> Ok(model_failed(env, state, error))
+        Error(error) -> Ok(model_failed(env, state, turn, error, took))
       }
-    AwaitingModel(turn), ModelFailed(t, error) if t == turn ->
-      Ok(model_failed(env, state, error))
+    AwaitingModel(turn), ModelFailed(t, error, took) if t == turn ->
+      Ok(model_failed(env, state, turn, error, took))
     _, Cancel -> cancel(state)
     AwaitingModel(_), FamilyBudgetReached(reason) ->
       Ok(
@@ -1476,15 +1478,7 @@ fn model_replied(
     _, _ -> []
   }
   let usage = reply_usage(reply)
-  let state =
-    State(
-      ..state,
-      usage: add_usage(state.usage, usage),
-      replies: add_reply(
-        state.replies,
-        run.ReplyRecord(turn:, usage:, duration: took),
-      ),
-    )
+  let state = recorded(state, turn, usage, took, failed: False)
   case reply {
     model.FinalAnswer(text, usage) -> {
       let rejected =
@@ -2408,19 +2402,70 @@ fn settle(env: Env(context), state: State) -> #(State, List(Effect)) {
   }
 }
 
+/// Counts and records the tokens a failed call reported, then tries again or
+/// ends the run. A call that reported none leaves the totals as they are:
+/// nothing says that it cost any.
 fn model_failed(
   env: Env(context),
   state: State,
+  turn: Int,
   error: ModelError,
+  took: Duration,
 ) -> #(State, List(Effect)) {
-  case model.is_retryable(error) {
-    // A retry the turn budget refuses ends the run on the budget.
-    True -> call_model(env, state)
-    False -> #(
+  let #(state, error) = case model.error_usage(error) {
+    None -> #(state, error)
+    Some(usage) ->
+      case usage_reported(Some(usage)) {
+        Ok(Nil) -> #(
+          recorded(state, turn, Some(usage), took, failed: True),
+          without_usage(error),
+        )
+        Error(unreadable) -> #(state, unreadable)
+      }
+  }
+  case model.is_retryable(error), state.limits.token_budget {
+    False, _ -> #(
       State(..state, phase: Ended(run.Failed(run.ModelFailed(error)))),
       [],
     )
+    True, Some(budget) ->
+      case tokens_used(state.usage) >= budget {
+        True -> #(
+          State(..state, phase: Ended(token_exhausted(state, budget))),
+          [],
+        )
+        False -> call_model(env, state)
+      }
+    // A retry the turn budget refuses ends the run on the budget.
+    True, None -> call_model(env, state)
   }
+}
+
+/// `error` as the run's outcome holds it: its usage is in the replies.
+fn without_usage(error: ModelError) -> ModelError {
+  let bare = model.error(model.error_kind(error), model.error_detail(error))
+  case model.retry_after(error) {
+    Some(delay) -> model.with_retry_after(bare, delay)
+    None -> bare
+  }
+}
+
+/// `state` with one model call added to its totals and its replies.
+fn recorded(
+  state: State,
+  turn: Int,
+  usage: Option(model.Usage),
+  took: Duration,
+  failed failed: Bool,
+) -> State {
+  State(
+    ..state,
+    usage: add_usage(state.usage, usage),
+    replies: add_reply(
+      state.replies,
+      run.ReplyRecord(turn:, usage:, duration: took, failed:),
+    ),
+  )
 }
 
 /// Every attempted model call counts against the turn limit.
@@ -2676,8 +2721,9 @@ fn update(
   }
 }
 
-/// The run's totals after a reply that reported `usage`: the totals are
-/// this sum over every reply, which a stored record is checked against.
+/// The run's totals after a reply or a failed call that reported `usage`: the
+/// totals are this sum over every recorded one, which a stored record is
+/// checked against.
 pub fn add_usage(total: TokenUsage, usage: Option(model.Usage)) -> TokenUsage {
   case usage {
     Some(model.Usage(input, output, thought, cache_read, cache_write)) ->
@@ -2705,10 +2751,10 @@ fn add_count(sum: Option(Int), count: Option(Int)) -> Option(Int) {
 /// A reply's usage as a provider can have reported it. A negative token
 /// count is no count, and the cached part of the input cannot exceed the
 /// input: such a reply is unreadable (`model.InvalidReply`, not retried), so
-/// that the totals and the recorded replies never hold one. This is the one
-/// place a reply enters the controller.
-fn usage_reported(reply: Reply) -> Result(Nil, ModelError) {
-  case reply_usage(reply) {
+/// that the totals and the recorded replies never hold one. A failed call that
+/// reports such a count is unreadable too.
+fn usage_reported(usage: Option(model.Usage)) -> Result(Nil, ModelError) {
+  case usage {
     None -> Ok(Nil)
     Some(usage) ->
       usage_problem(usage)

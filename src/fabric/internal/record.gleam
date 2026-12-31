@@ -131,8 +131,10 @@
 //// version and in every write: `{"tag": "every", "replies": [...]}` when
 //// the record holds every reply, `{"tag": "missing", "kept": [...]}` when
 //// it lost some. Each reply has its `turn`, its `usage` (`null` when not
-//// reported) and its `duration_ms`. A reader that ignores the key loses
-//// only the replies, and drops the key when it writes. So a record without
+//// reported) and its `duration_ms`. A failed call that reported tokens is one
+//// of them, with `"failed": true`; a reader that ignores that key reads it as
+//// a reply, and the totals still add up. A reader that ignores `"replies"`
+//// loses only the replies, and drops the key when it writes. So a record without
 //// the key was last written by a release that kept no replies: it reads as
 //// `missing` with nothing kept, unless the run has started no model
 //// attempt (`turns_used` 0), when there was no reply to lose and it reads
@@ -140,8 +142,9 @@
 //// no write turns a record that lost replies into one that holds them all.
 //// Decoding refuses a reply with a negative duration or token count, or
 //// with cache reads and writes that add up to more than its input,
-//// replies whose turns do not rise from 1 to at most `turns_used`, and an
-//// `every` list whose usage does not add up to the record's `"usage"`.
+//// replies whose turns do not rise from 1 to at most `turns_used`, an
+//// `every` list whose usage does not add up to the record's `"usage"`, and a
+//// failed call without usage.
 ////
 //// An approval request with a deadline (`agent.with_approval_expiry`)
 //// stores it as `"expires_at"`, in Unix milliseconds, in any version; one
@@ -663,6 +666,10 @@ fn reply(record: run.ReplyRecord, version: Int) -> Json {
       }),
     ),
     #("duration_ms", json.int(duration.to_milliseconds(record.duration))),
+    ..case record.failed {
+      True -> [#("failed", json.bool(True))]
+      False -> []
+    }
   ])
 }
 
@@ -1388,13 +1395,15 @@ fn validate_replies(state: State) -> Result(Nil, String) {
   use Nil <- result.try(
     list.try_each(replies, fn(reply) {
       let usage = case reply.usage {
-        Some(usage) -> controller.usage_problem(usage)
+        Some(usage) ->
+          controller.usage_problem(usage)
+          |> result.map_error(fn(problem) { "a reply reports " <> problem })
+        None if reply.failed -> Error("a failed call has no usage")
         None -> Ok(Nil)
       }
-      case duration.to_milliseconds(reply.duration) < 0, usage {
-        True, _ -> Error("a reply has a negative duration")
-        False, Error(problem) -> Error("a reply reports " <> problem)
-        False, Ok(Nil) -> Ok(Nil)
+      case duration.to_milliseconds(reply.duration) < 0 {
+        True -> Error("a reply has a negative duration")
+        False -> usage
       }
     }),
   )
@@ -1739,10 +1748,12 @@ fn reply_decoder(found: Int) -> Decoder(run.ReplyRecord) {
     }),
   )
   use milliseconds <- decode.field("duration_ms", decode.int)
+  use failed <- decode.optional_field("failed", False, decode.bool)
   decode.success(run.ReplyRecord(
     turn:,
     usage:,
     duration: duration.milliseconds(milliseconds),
+    failed:,
   ))
 }
 

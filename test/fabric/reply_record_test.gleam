@@ -1,7 +1,7 @@
 //// A retained run keeps each model reply it recorded: the attempt it
 //// answered, the usage the provider reported for it, and how long its model
 //// call took. A run that completes, fails or is cancelled keeps them alike,
-//// and an attempt whose call failed has none. A reply and the totals it
+//// and an attempt whose call failed without reporting tokens has none. A reply and the totals it
 //// adds to are committed in one write, so a lost write or a lost runner
 //// loses or keeps both.
 
@@ -152,7 +152,7 @@ pub fn a_failed_run_keeps_the_replies_before_its_failure_test() {
   turns(snapshot.replies) |> should.equal([1])
 }
 
-pub fn an_attempt_whose_call_failed_has_no_reply_test() {
+pub fn an_attempt_that_failed_without_usage_has_no_reply_test() {
   let started =
     run_with(
       fn(turn) {

@@ -108,7 +108,7 @@ fn answered_state(usage: model.Usage) -> controller.State {
     turns_used: 1,
     usage: controller.add_usage(run.no_tokens(), Some(usage)),
     replies: run.EveryReply([
-      run.ReplyRecord(1, Some(usage), duration.milliseconds(5)),
+      run.ReplyRecord(1, Some(usage), duration.milliseconds(5), False),
     ]),
   )
 }

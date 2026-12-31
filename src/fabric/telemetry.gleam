@@ -441,8 +441,8 @@ pub type RunFinished {
   )
 }
 
-/// Totals over the whole run. The token counts sum the replies that
-/// reported usage; `unreported_replies` counts the replies that arrived
+/// Totals over the whole run. The token counts sum the replies and the failed
+/// model calls that reported usage; `unreported_replies` counts the replies that arrived
 /// without it, which are not counted as zero (see `run.TokenUsage`).
 /// `thought_tokens` is the run's thought total, part of `output_tokens`, and
 /// `None` when no reply reported a thought count; the measurement map then
@@ -619,14 +619,11 @@ pub fn renewal_failed() -> Event(Nil, RenewalFailed) {
   })
 }
 
-/// Its measurements are the tokens the provider reported for this attempt:
-/// `None` when the attempt got no reply (`Retry`, `ModelFailure`, a budget
-/// stop before a reply) or the reply did not report usage. A missing report
-/// is never zero; the measurement map then omits `input_tokens` and
-/// `output_tokens`. `thought_tokens`, which `output_tokens` already
-/// includes, is the change in the run's thought total: present when the
-/// reply's count moved the total, and omitted when the reply reported none
-/// or reported zero after an earlier report.
+/// Its measurements are the tokens the provider reported for this attempt,
+/// by its reply, or before the call failed. `None` when none were reported. A
+/// missing report is never zero; the measurement map then omits
+/// `input_tokens` and `output_tokens`. `thought_tokens`, which
+/// `output_tokens` already includes, is omitted when it was not reported.
 pub fn model_turn() -> Event(Option(Usage), ModelTurn) {
   event(["model", "stop"], tokens(), {
     use run <- fields.include(fields.string("run"), get: fn(turn) { turn.run })

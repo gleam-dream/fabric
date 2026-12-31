@@ -200,9 +200,15 @@ pub type Reply {
 /// A failed model call. Build one with `error(kind, detail)`; Fabric reads
 /// its kind to decide whether to try again (`is_retryable`), and waits at
 /// least its `retry_after` before that attempt. Every attempt counts against
-/// the run's turn limit.
+/// the run's turn limit, and the tokens it reports (`with_usage`) against its
+/// token budget.
 pub opaque type ModelError {
-  ModelError(kind: ErrorKind, detail: String, retry_after: Option(Duration))
+  ModelError(
+    kind: ErrorKind,
+    detail: String,
+    retry_after: Option(Duration),
+    usage: Option(Usage),
+  )
 }
 
 /// What went wrong, as a stable classification. The first four kinds are
@@ -240,7 +246,7 @@ pub type ErrorKind {
 /// A model failure of `kind`. `detail` says what happened, for logs and
 /// stored records; it must not carry secrets.
 pub fn error(kind: ErrorKind, detail: String) -> ModelError {
-  ModelError(kind:, detail:, retry_after: None)
+  ModelError(kind:, detail:, retry_after: None, usage: None)
 }
 
 /// The provider's own delay before another attempt (its `Retry-After`).
@@ -248,6 +254,14 @@ pub fn error(kind: ErrorKind, detail: String) -> ModelError {
 /// and at most 10 minutes; a negative delay is no delay.
 pub fn with_retry_after(error: ModelError, delay: Duration) -> ModelError {
   ModelError(..error, retry_after: Some(delay))
+}
+
+/// The tokens that the provider reported before the call failed. Fabric adds
+/// them to the run's totals and keeps them as a failed entry of
+/// `run.Snapshot.replies`. Without this a failed call counts no tokens: say
+/// nothing about a call whose cost is not known.
+pub fn with_usage(error: ModelError, usage: Usage) -> ModelError {
+  ModelError(..error, usage: Some(usage))
 }
 
 pub fn error_kind(error: ModelError) -> ErrorKind {
@@ -266,6 +280,12 @@ pub fn is_retryable(error: ModelError) -> Bool {
 /// The delay set with `with_retry_after`.
 pub fn retry_after(error: ModelError) -> Option(Duration) {
   error.retry_after
+}
+
+/// The usage set with `with_usage`. The error in a run's outcome has none:
+/// the run's record holds the usage with its replies.
+pub fn error_usage(error: ModelError) -> Option(Usage) {
+  error.usage
 }
 
 /// The `detail` the error was built with.

@@ -77,10 +77,12 @@ pub type Meter {
     view_tokens: Int,
     /// The agent's window (`agent.with_view`), in tokens.
     window: Int,
-    /// The run's totals over every reply. Replies whose provider reported no
-    /// usage are counted in `unreported_replies`, not as zero.
+    /// The run's totals over every reply, and over the failed calls that
+    /// reported tokens. Replies whose provider reported no usage are counted in
+    /// `unreported_replies`, not as zero.
     usage: run.TokenUsage,
-    /// Each reply's usage and how long its model call took, oldest first.
+    /// Each reply's usage and how long its model call took, oldest first, and
+    /// the same for each failed call that reported tokens.
     replies: run.Replies,
   )
 }
@@ -110,7 +112,13 @@ pub fn default_status_line(meter: Meter) -> String {
     totals(usage, kept),
     ..case list.last(kept) {
       Ok(last) -> [
-        "last reply " <> reply_usage(last) <> ", " <> seconds(last.duration),
+        case last.failed {
+          True -> "last call failed, "
+          False -> "last reply "
+        }
+          <> reply_usage(last)
+          <> ", "
+          <> seconds(last.duration),
         "model time "
           <> case complete {
           True -> ""

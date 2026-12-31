@@ -13,7 +13,27 @@ This guide has one part for each breaking release, newest first. An application 
 
 ## Migrating from 0.13 to 0.14
 
-Fabric 0.14 is not released yet. This section describes what `main` changes. Fabric 0.14 requires `http_gun >= 0.6.0 and < 0.7.0` and `llm_wire >= 0.9.0 and < 0.10.0`. Fabric's own types and functions, its stored records and its histories are unchanged.
+Fabric 0.14 is not released yet. This section describes what `main` changes. Fabric 0.14 requires `http_gun >= 0.6.0 and < 0.7.0` and `llm_wire >= 0.9.0 and < 0.10.0`. Stored runs need no migration.
+
+### The tokens of failed model calls count
+
+**What changed.** When a provider reports tokens and the call then fails, Fabric adds them to `Snapshot.usage`. The run's token budget is checked before the call is tried again. The call is an entry of `Snapshot.replies` with the new field `failed`. These tokens were dropped before, so a run could spend more than its budget without a sign of it.
+
+**Who is affected.** Applications with `agent.with_token_budget`: a run can now end as `BudgetExhausted(TokenLimit)` where it went on trying. Code that builds a `run.ReplyRecord`, or that counts the entries of `Snapshot.replies` to count replies.
+
+**What to do.** Add `failed: False` where you build a `ReplyRecord`, and leave out failed entries where you count replies:
+
+```gleam
+// Before
+list.length(replies)
+
+// After
+list.count(replies, fn(reply) { !reply.failed })
+```
+
+A model of your own can report the tokens of a failed call with `model.with_usage(error, usage)`.
+
+During a rolling deployment, a node on 0.13 reads a failed call as a reply. If it writes the run, the mark is lost and the tokens stay counted.
 
 ### Fabric moves to HTTP Gun 0.6 and LLM Wire 0.9
 
