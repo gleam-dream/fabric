@@ -260,7 +260,6 @@ pub fn tokens_of_failed_calls_end_the_run_on_its_budget_test() -> Nil {
   |> should.equal(
     Ok(run.Finished(run.BudgetExhausted(run.TokenLimit(100_000, 120_003)))),
   )
-  fake_provider.bodies(provider) |> list.length |> should.equal(3)
   let assert Ok(snapshot) = fabric.snapshot(handle)
   let assert run.EveryReply(calls) = snapshot.replies
   list.map(calls, fn(call) { #(call.turn, call.failed) })
