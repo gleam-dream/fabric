@@ -28,7 +28,9 @@ An error reply whose body breaks off now keeps its status. Fabric reported it by
 | 408, 503 and others that may pass | tried again                                    | tried again, after the provider's `Retry-After`               |
 | 400, 401 and others that will not | tried again                                    | `Rejected`, not tried again                                   |
 
-**Who is affected.** Applications that set a body limit on the client they give to Fabric, applications that name `http_gun` or `llm_wire` in their own `gleam.toml`, and code that uses LLM Wire directly, such as a custom adapter or a custom classification wire.
+A deadline that you set on that client with `http_gun.with_deadline` now ends the run once it has passed, with the kind `model.Other`. It was `TimedOut`, so Fabric repeated calls that could not be sent until the run was out of turns, and the run ended as `BudgetExhausted(TurnLimit)`.
+
+**Who is affected.** Applications that set a body limit or a deadline on the client they give to Fabric, applications that name `http_gun` or `llm_wire` in their own `gleam.toml`, and code that uses LLM Wire directly, such as a custom adapter or a custom classification wire.
 
 **What to do.** Set a body limit only on the client you use for downloads:
 

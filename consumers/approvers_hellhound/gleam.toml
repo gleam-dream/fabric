@@ -10,7 +10,7 @@ gleam = ">= 1.18.0"
 [dependencies]
 gleam_stdlib = ">= 0.70.0 and < 2.0.0"
 fabric = { path = "../.." }
-hellhound = { git = "https://github.com/gleam-dream/hellhound.git", ref = "43eaa6de01cf4ad6e1720a66299d62409ee6b247" }
+hellhound = { git = "https://github.com/gleam-dream/hellhound.git", ref = "095c95a7dde9a3c779bd6e28993db4ffae5a7174" }
 
 [dev-dependencies]
 gleam_erlang = ">= 1.0.0 and < 2.0.0"
