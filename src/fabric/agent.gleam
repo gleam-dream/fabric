@@ -385,11 +385,13 @@ pub fn with_command_timeout(
 }
 
 /// How long one model call may take, from the moment it is issued (a
-/// retry's delay is not counted). A call still running then is stopped and
-/// is a `model.TimedOut` error, retried like any other and spending a turn.
-/// The default, 600 s, matches llm_wire's whole-call deadline, so
-/// `fabric/llm` is never cut short by it. `run.Infinity` leaves a model call
-/// unbounded.
+/// retry's delay is not counted). The model learns it from its request
+/// (`model.Request.timeout`), and `fabric/llm` ends its call by then and
+/// keeps any usage the provider had reported. A model that has not returned
+/// a second later is stopped, and its tokens are not known. Either way the
+/// call is a `model.TimedOut` error, retried like any other and spending a
+/// turn. Default 600 s, which is also llm_wire's bound of a whole call.
+/// `run.Infinity` gives a model no limit.
 pub fn with_model_timeout(
   spec: Spec(context, answer),
   timeout: Timeout,

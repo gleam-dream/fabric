@@ -72,7 +72,7 @@ fn state(
     controller.Limits(5, None, 3, 3),
     1,
     run.TokenUsage(10, 2, 0, None, None, None),
-    run.RepliesMissing([]),
+    run.SomeLost([]),
     [
       model.UserMessage("o cliente enviou: " <> secret),
       model.AssistantMessage(model.AssistantTurn(

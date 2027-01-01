@@ -157,15 +157,15 @@ pub fn reply_cost(price: Price, usage: Option(model.Usage)) -> Option(Float) {
   )
 }
 
-/// What a run's replies cost at `price`, each priced by its own prompt:
-/// `None` when a reply has no usage or the record lost replies, since the
-/// cost is then unknown.
-pub fn run_cost(price: Price, replies: run.Replies) -> Option(Float) {
-  case replies {
-    run.RepliesMissing(_) -> None
-    run.EveryReply(replies) ->
-      list.try_fold(replies, 0.0, fn(sum, reply) {
-        reply_cost(price, reply.usage)
+/// What a run's model calls cost at `price`, each priced by its own prompt,
+/// failed calls that reported tokens included: `None` when a reply has no
+/// usage or the record lost calls, since the cost is then unknown.
+pub fn run_cost(price: Price, model_calls: run.ModelCalls) -> Option(Float) {
+  case model_calls {
+    run.SomeLost(_) -> None
+    run.AllKept(calls) ->
+      list.try_fold(calls, 0.0, fn(sum, call) {
+        reply_cost(price, run.call_usage(call))
         |> option.map(fn(cost) { sum +. cost })
         |> option.to_result(Nil)
       })

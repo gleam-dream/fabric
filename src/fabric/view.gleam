@@ -81,9 +81,9 @@ pub type Meter {
     /// reported tokens. Replies whose provider reported no usage are counted in
     /// `unreported_replies`, not as zero.
     usage: run.TokenUsage,
-    /// Each reply's usage and how long its model call took, oldest first, and
-    /// the same for each failed call that reported tokens.
-    replies: run.Replies,
+    /// The run's model calls with their usage and duration, oldest first
+    /// (`run.ModelCalls`).
+    model_calls: run.ModelCalls,
   )
 }
 
@@ -97,14 +97,14 @@ pub type Meter {
 /// when it rounds down to 0. The share is over all input, so when some
 /// replies report no cache count it is a lower bound.
 pub fn default_status_line(meter: Meter) -> String {
-  let Meter(turn:, view_tokens:, window:, usage:, replies:) = meter
-  let kept = case replies {
-    run.EveryReply(kept) -> kept
-    run.RepliesMissing(kept) -> kept
+  let Meter(turn:, view_tokens:, window:, usage:, model_calls:) = meter
+  let kept = case model_calls {
+    run.AllKept(kept) -> kept
+    run.SomeLost(kept) -> kept
   }
-  let complete = case replies {
-    run.EveryReply(_) -> True
-    run.RepliesMissing(_) -> False
+  let complete = case model_calls {
+    run.AllKept(_) -> True
+    run.SomeLost(_) -> False
   }
   let parts = [
     "turn " <> int.to_string(turn),
@@ -112,11 +112,11 @@ pub fn default_status_line(meter: Meter) -> String {
     totals(usage, kept),
     ..case list.last(kept) {
       Ok(last) -> [
-        case last.failed {
-          True -> "last call failed, "
-          False -> "last reply "
+        case last {
+          run.CallFailed(..) -> "last call failed, "
+          run.CallReplied(..) -> "last reply "
         }
-          <> reply_usage(last)
+          <> usage_text(last)
           <> ", "
           <> seconds(last.duration),
         "model time "
@@ -132,7 +132,7 @@ pub fn default_status_line(meter: Meter) -> String {
   "[status] " <> string.join(parts, " · ")
 }
 
-fn totals(usage: run.TokenUsage, kept: List(run.ReplyRecord)) -> String {
+fn totals(usage: run.TokenUsage, kept: List(run.ModelCall)) -> String {
   case kept, usage.unreported_replies {
     [], 0 -> "no replies yet"
     _, 0 ->
@@ -161,8 +161,8 @@ fn totals(usage: run.TokenUsage, kept: List(run.ReplyRecord)) -> String {
   }
 }
 
-fn reply_usage(reply: run.ReplyRecord) -> String {
-  case reply.usage {
+fn usage_text(call: run.ModelCall) -> String {
+  case run.call_usage(call) {
     Some(usage) ->
       "in "
       <> tokens(usage.input_tokens)
@@ -186,9 +186,9 @@ fn cached(read: Option(Int), input: Int) -> String {
   }
 }
 
-fn model_time(replies: List(run.ReplyRecord)) -> Duration {
-  list.fold(replies, duration.milliseconds(0), fn(total, reply) {
-    duration.add(total, reply.duration)
+fn model_time(calls: List(run.ModelCall)) -> Duration {
+  list.fold(calls, duration.milliseconds(0), fn(total, call) {
+    duration.add(total, call.duration)
   })
 }
 

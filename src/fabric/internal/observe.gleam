@@ -156,12 +156,12 @@ fn model_turn(before: Option(State), after: State) -> Nil {
 /// The tokens reported for this attempt, by its reply or before it failed;
 /// `None` when none were reported, never a zero that was not reported.
 fn turn_usage(turn: Int, after: State) -> Option(model.Usage) {
-  let recorded = case after.replies {
-    run.EveryReply(replies) -> replies
-    run.RepliesMissing(kept) -> kept
+  let recorded = case after.model_calls {
+    run.AllKept(calls) -> calls
+    run.SomeLost(kept) -> kept
   }
   case list.last(recorded) {
-    Ok(last) if last.turn == turn -> last.usage
+    Ok(last) if last.turn == turn -> run.call_usage(last)
     _ -> None
   }
 }

@@ -135,6 +135,15 @@ pub type ToolSpec {
 /// They ascend and never repeat a position. A model may use them or ignore
 /// them; `fabric/llm` passes them to llm_wire, which marks them on Anthropic
 /// and leaves them out on OpenAI and Google.
+///
+/// `timeout` is how long the model has for this call, from when its function
+/// is called: the agent's `with_model_timeout`, or `None` when that is
+/// `run.Infinity`. A model that ends its own call by then can put the usage
+/// that the provider had reported on its error (`with_usage`), as `fabric/llm`
+/// does. Tokens that the provider had not reported stay unknown. A model that
+/// has not returned a little after the timeout is stopped, and its tokens are
+/// not known either. A model that calls others one after another divides the
+/// time itself.
 pub type Request {
   Request(
     run: RunId,
@@ -145,6 +154,7 @@ pub type Request {
     tools: List(ToolSpec),
     answer: Option(codec.Schema),
     cache_breakpoints: List(CacheBreakpoint),
+    timeout: Option(Duration),
   )
 }
 
@@ -257,8 +267,8 @@ pub fn with_retry_after(error: ModelError, delay: Duration) -> ModelError {
 }
 
 /// The tokens that the provider reported before the call failed. Fabric adds
-/// them to the run's totals and keeps them as a failed entry of
-/// `run.Snapshot.replies`. Without this a failed call counts no tokens: say
+/// them to the run's totals and keeps the call as a `run.CallFailed` in
+/// `run.Snapshot.model_calls`. Without this a failed call counts no tokens: say
 /// nothing about a call whose cost is not known.
 pub fn with_usage(error: ModelError, usage: Usage) -> ModelError {
   ModelError(..error, usage: Some(usage))
@@ -283,7 +293,7 @@ pub fn retry_after(error: ModelError) -> Option(Duration) {
 }
 
 /// The usage set with `with_usage`. The error in a run's outcome has none:
-/// the run's record holds the usage with its replies.
+/// the run's record holds the usage with its model calls.
 pub fn error_usage(error: ModelError) -> Option(Usage) {
   error.usage
 }

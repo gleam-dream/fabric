@@ -146,7 +146,7 @@ pub fn haiku_prices_a_long_prompt_at_its_own_tier_test() {
 pub fn a_run_is_priced_per_reply_test() {
   let assert Ok(haiku) = price.of("claude-haiku-5-5")
   let reply = fn(input) {
-    run.ReplyRecord(
+    run.CallReplied(
       turn: 1,
       usage: option.Some(model.Usage(
         input_tokens: input,
@@ -156,18 +156,17 @@ pub fn a_run_is_priced_per_reply_test() {
         cache_write_tokens: None,
       )),
       duration: duration.seconds(1),
-      failed: False,
     )
   }
   let assert option.Some(cost) =
-    price.run_cost(haiku, run.EveryReply([reply(90_000), reply(110_000)]))
+    price.run_cost(haiku, run.AllKept([reply(90_000), reply(110_000)]))
   // 90k at 0.10 and 110k at 0.50, not 200k at either.
   assert price.dollars(cost) == "0.0640"
-  assert price.run_cost(haiku, run.RepliesMissing([reply(1)])) == None
+  assert price.run_cost(haiku, run.SomeLost([reply(1)])) == None
   let assert Ok(neon) = price.of("gemini-4-neon")
   // A model with one tier costs the same per reply as over the run.
   let assert option.Some(split) =
-    price.run_cost(neon, run.EveryReply([reply(400_000), reply(600_000)]))
+    price.run_cost(neon, run.AllKept([reply(400_000), reply(600_000)]))
   assert price.dollars(split)
     == price.dollars(price.cost(
       neon,

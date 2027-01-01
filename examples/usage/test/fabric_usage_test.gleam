@@ -198,17 +198,8 @@ pub fn a_rested_run_reads_its_calls_replies_and_totals_test() {
       state: run.Succeeded("\"hello\"", []),
     ),
   ])
-  let usage =
-    Some(model.Usage(
-      input_tokens: 10,
-      output_tokens: 5,
-      thought_tokens: None,
-      cache_read_tokens: None,
-      cache_write_tokens: None,
-    ))
-  let assert Ok(replies) = read.replies
-  list.map(replies, fn(reply) { #(reply.turn, reply.usage) })
-  |> should.equal([#(1, usage), #(2, usage)])
+  let assert Ok(run_record.Counted(replied: 2, failed: 0, ..)) =
+    read.model_calls
   read.turns |> should.equal(2)
   read.ending |> should.equal("the run completed")
   read.usage |> should.equal(run.TokenUsage(20, 10, 0, None, None, None))
@@ -231,6 +222,13 @@ pub fn a_wrapped_model_sends_the_changed_request_test() {
   let #(answer, prompt) = usage_wrapping.answer_and_prompt()
   assert answer == "done"
   assert prompt == "You help.\nAnswer in one word."
+}
+
+pub fn a_wrapper_shortens_the_time_of_its_model_test() -> Nil {
+  let given = usage_wrapping.time_given(duration.seconds(30), _)
+  assert given(run.After(duration.seconds(10))) == Some(duration.seconds(10))
+  assert given(run.After(duration.seconds(60))) == Some(duration.seconds(30))
+  assert given(run.Infinity) == Some(duration.seconds(30))
 }
 
 pub fn a_conversation_continues_from_the_view_and_recalls_the_page_test() {

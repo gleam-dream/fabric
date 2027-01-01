@@ -73,8 +73,10 @@ import gleam/int
 import gleam/json
 import gleam/list
 import gleam/option.{type Option, None, Some}
+import gleam/order
 import gleam/result
 import gleam/string
+import gleam/time/duration
 import http_gun
 import http_gun/error as http_error
 import json/blueprint/codec
@@ -98,10 +100,15 @@ import llm_wire/tool
 /// its HTTP stream.
 ///
 /// A turn ends at the first of these bounds: the agent's model timeout
-/// (`agent.with_model_timeout`), llm_wire's whole call
+/// (`agent.with_model_timeout`, which reaches the model as
+/// `Request.timeout`), llm_wire's whole call
 /// (`llm_wire.with_call_timeout`, 600 s by default), its wait for the first
 /// token (`llm_wire.with_first_token_timeout`, 180 s by default) and its gap
 /// between provider events (`llm_wire.with_idle_timeout`, 60 s by default).
+/// At each of them the turn's error holds the tokens the provider had
+/// reported by then (`model.error_usage`). Anthropic reports the input when it
+/// starts to answer. A provider that reports only at the end of an answer has
+/// reported none for a turn that is cut.
 /// The whole call replaces the HTTP Gun client's request timeout. Set the
 /// model timeout and the whole call to the longest generation the agent
 /// accepts; an unbounded model timeout still ends at the whole call.
@@ -138,6 +145,7 @@ fn call(
 ) -> Result(Reply, ModelError) {
   use tools <- result.try(list.try_map(request.tools, declaration))
   use messages <- result.try(wire_messages(request))
+  let config = within(config, request.timeout)
   let wire_request =
     llm_wire.request(model_id, messages)
     |> llm_wire.with_generation(settings)
@@ -163,6 +171,22 @@ fn call(
           |> execute(client, config, _, unwrap)
       }
     }
+  }
+}
+
+/// `config` with its whole call bounded by `timeout` too. A configuration that
+/// allows less keeps its own bound.
+fn within(
+  config: llm_wire.Config,
+  timeout: Option(duration.Duration),
+) -> llm_wire.Config {
+  case timeout {
+    None -> config
+    Some(timeout) ->
+      case duration.compare(timeout, llm_wire.call_timeout(config)) {
+        order.Lt -> llm_wire.with_call_timeout(config, timeout)
+        order.Eq | order.Gt -> config
+      }
   }
 }
 
@@ -386,7 +410,7 @@ fn failure_of(failure: llm_wire.Failure) -> ModelError {
         True -> model.RateLimited
         False -> model.Overloaded
       }
-    llm_wire.MayHelp, error.DeadlineExceeded(_) -> model.TimedOut
+    llm_wire.MayHelp, error.TimedOut(_) -> model.TimedOut
     llm_wire.MayHelp, error.Http(http) ->
       case http_error.kind(http) {
         http_error.TimedOut -> model.TimedOut

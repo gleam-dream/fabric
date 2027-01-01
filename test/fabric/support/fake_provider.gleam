@@ -25,7 +25,21 @@ pub fn loopback() -> http_config.Config {
 }
 
 pub fn start(replies: List(testing.Reply)) -> Fake {
-  let server = start_server(list.map(replies, wire))
+  serve(list.map(replies, wire))
+}
+
+/// A provider that sends the events of each reply and then nothing more, and
+/// keeps the connection open.
+pub fn start_silent(replies: List(testing.Reply)) -> Fake {
+  serve(
+    list.map(replies, fn(reply) {
+      #(testing.status(reply), testing.chunks(reply), Stays)
+    }),
+  )
+}
+
+fn serve(replies: List(#(Int, List(String), Ending))) -> Fake {
+  let server = start_server(replies)
   let assert Ok(client) = http_gun.start(loopback())
   Fake(server, client, url(server))
 }
@@ -68,18 +82,29 @@ pub fn google(fake: Fake, key: String) -> llm_wire.Config {
   |> llm_wire.with_endpoint(fake.url <> "/v1beta")
 }
 
+/// What the server does after the last event: it ends the response, drops the
+/// connection, or stays silent until the caller closes it.
+type Ending {
+  Ends
+  Drops
+  Stays
+}
+
 /// Each reply as the server sends it: its status, one chunk per event, and
-/// whether the response ends (`False` drops the connection first).
-fn wire(reply: testing.Reply) -> #(Int, List(String), Bool) {
+/// its ending.
+fn wire(reply: testing.Reply) -> #(Int, List(String), Ending) {
   #(
     testing.status(reply),
     testing.chunks(reply),
-    !testing.is_interrupted(reply),
+    case testing.is_interrupted(reply) {
+      True -> Drops
+      False -> Ends
+    },
   )
 }
 
 @external(erlang, "fabric_fake_provider_ffi", "start")
-fn start_server(replies: List(#(Int, List(String), Bool))) -> Server
+fn start_server(replies: List(#(Int, List(String), Ending))) -> Server
 
 @external(erlang, "fabric_fake_provider_ffi", "url")
 fn url(server: Server) -> String

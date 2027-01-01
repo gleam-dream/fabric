@@ -372,14 +372,14 @@ pub fn a_sub_agents_replies_are_in_its_own_run_test() {
     fabric.await(run, within: duration.milliseconds(5000))
 
   let assert Ok(own) = fabric.snapshot(run)
-  let assert run.EveryReply(replies) = own.replies
-  list.map(replies, fn(reply) { #(reply.turn, reply.usage) })
+  let assert run.AllKept(replies) = own.model_calls
+  list.map(replies, fn(reply) { #(reply.turn, run.call_usage(reply)) })
   |> should.equal([#(1, parent_usage(10)), #(2, parent_usage(20))])
   own.usage |> should.equal(run.TokenUsage(30, 2, 0, None, None, None))
 
   let assert Ok(delegated) = fabric.snapshot(child_of(run))
-  let assert run.EveryReply(replies) = delegated.replies
-  list.map(replies, fn(reply) { #(reply.turn, reply.usage) })
+  let assert run.AllKept(replies) = delegated.model_calls
+  list.map(replies, fn(reply) { #(reply.turn, run.call_usage(reply)) })
   |> should.equal([#(1, child_usage)])
   delegated.usage
   |> should.equal(run.TokenUsage(700, 70, 0, Some(7), None, None))

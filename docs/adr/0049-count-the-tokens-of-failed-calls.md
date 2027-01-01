@@ -3,6 +3,10 @@
 <a id="adr-0049"></a>
 
 Proposed with the change that adds it; the pull request's merge accepts it.
+Superseded in part by [ADR 0050](0050-name-the-failed-calls-of-a-run.md#adr-0050):
+the entries are model calls, and a failed one has a variant of its own.
+Its limit on calls that Fabric stops at the model timeout is lifted for models
+that keep the timeout, by [ADR 0051](0051-tell-the-model-its-time-limit.md#adr-0051).
 
 A provider can report tokens and then fail the call. Anthropic reports the input it has read before it writes an answer, and the stream can break after that. LLM Wire returns those tokens with the failure. Fabric dropped them: they were not in the run's totals, and a retry did not look at the token budget. A run whose calls kept failing this way could spend several times its budget and report no tokens at all.
 

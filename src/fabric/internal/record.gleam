@@ -127,22 +127,22 @@
 //// counts are parts of the input and no budget or limit reads them; only
 //// the status line's cached share goes missing.
 ////
-//// The model's replies (`run.Replies`) are stored as `"replies"`, in any
-//// version and in every write: `{"tag": "every", "replies": [...]}` when
-//// the record holds every reply, `{"tag": "missing", "kept": [...]}` when
-//// it lost some. Each reply has its `turn`, its `usage` (`null` when not
-//// reported) and its `duration_ms`. A failed call that reported tokens is one
-//// of them, with `"failed": true`; a reader that ignores that key reads it as
-//// a reply, and the totals still add up. A reader that ignores `"replies"`
-//// loses only the replies, and drops the key when it writes. So a record without
-//// the key was last written by a release that kept no replies: it reads as
-//// `missing` with nothing kept, unless the run has started no model
-//// attempt (`turns_used` 0), when there was no reply to lose and it reads
-//// as `every` with none. Replies appended later stay under `missing`, so
-//// no write turns a record that lost replies into one that holds them all.
-//// Decoding refuses a reply with a negative duration or token count, or
-//// with cache reads and writes that add up to more than its input,
-//// replies whose turns do not rise from 1 to at most `turns_used`, an
+//// The model calls (`run.ModelCalls`) are stored as `"replies"`, in any
+//// version and in every write; the key is older than the entries for failed
+//// calls. It is `{"tag": "every", "replies": [...]}` when the record kept
+//// every call, `{"tag": "missing", "kept": [...]}` when it lost some. Each
+//// call has its `turn`, its `usage` (`null` when not reported) and its
+//// `duration_ms`. A `run.CallFailed` also has `"failed": true`; a reader that
+//// ignores that key reads it as a reply, and the totals still add up. A
+//// reader that ignores `"replies"` loses only the calls, and drops the key
+//// when it writes. So a record without the key was last written by a release
+//// that kept none: it reads as `missing` with nothing kept, unless the run
+//// has started no model attempt (`turns_used` 0), when there was no call to
+//// lose and it reads as `every` with none. Calls appended later stay under
+//// `missing`, so no write turns a record that lost calls into one that holds
+//// them all. Decoding refuses a call with a negative duration or token
+//// count, or with cache reads and writes that add up to more than its
+//// input, calls whose turns do not rise from 1 to at most `turns_used`, an
 //// `every` list whose usage does not add up to the record's `"usage"`, and a
 //// failed call without usage.
 ////
@@ -636,23 +636,23 @@ fn encode_version(state: State, version: Int, phase: Phase) -> String {
   // release that kept no replies wrote the record last.
   let fields =
     list.append(fields, [
-      #("replies", case state.replies {
-        run.EveryReply(replies) ->
-          tag("every", [#("replies", json.array(replies, reply(_, version)))])
-        run.RepliesMissing(kept) ->
-          tag("missing", [#("kept", json.array(kept, reply(_, version)))])
+      #("replies", case state.model_calls {
+        run.AllKept(calls) ->
+          tag("every", [#("replies", json.array(calls, model_call(_, version)))])
+        run.SomeLost(kept) ->
+          tag("missing", [#("kept", json.array(kept, model_call(_, version)))])
       }),
     ])
   json.object(fields)
   |> json.to_string
 }
 
-fn reply(record: run.ReplyRecord, version: Int) -> Json {
+fn model_call(call: run.ModelCall, version: Int) -> Json {
   json.object([
-    #("turn", json.int(record.turn)),
+    #("turn", json.int(call.turn)),
     #(
       "usage",
-      json.nullable(record.usage, fn(usage) {
+      json.nullable(run.call_usage(call), fn(usage) {
         json.object([
           #("input_tokens", json.int(usage.input_tokens)),
           #("output_tokens", json.int(usage.output_tokens)),
@@ -665,10 +665,10 @@ fn reply(record: run.ReplyRecord, version: Int) -> Json {
         ])
       }),
     ),
-    #("duration_ms", json.int(duration.to_milliseconds(record.duration))),
-    ..case record.failed {
-      True -> [#("failed", json.bool(True))]
-      False -> []
+    #("duration_ms", json.int(duration.to_milliseconds(call.duration))),
+    ..case call {
+      run.CallFailed(..) -> [#("failed", json.bool(True))]
+      run.CallReplied(..) -> []
     }
   ])
 }
@@ -1227,7 +1227,9 @@ fn linked(state: State, found: Int) -> Result(State, DecodeError) {
   use Nil <- result.try(
     validate_initial(state, found) |> result.map_error(Corrupt),
   )
-  use Nil <- result.try(validate_replies(state) |> result.map_error(Corrupt))
+  use Nil <- result.try(
+    validate_model_calls(state) |> result.map_error(Corrupt),
+  )
   use Nil <- result.try(validate_recalls(state) |> result.map_error(Corrupt))
   use Nil <- result.try(validate_callers(state) |> result.map_error(Corrupt))
   use Nil <- result.try(
@@ -1381,36 +1383,36 @@ fn validate_initial(state: State, version: Int) -> Result(Nil, String) {
   }
 }
 
-/// A stored reply has a non-negative duration and token counts, and no
-/// more cached input than input. The replies
-/// answer different attempts of the run, in order: their turns rise, from 1
-/// at least to `turns_used` at most. A record that holds every reply holds
-/// the ones its totals were summed from, so their usage adds up to
-/// `usage`; replies kept by a record that lost some are a part of it.
-fn validate_replies(state: State) -> Result(Nil, String) {
-  let replies = case state.replies {
-    run.EveryReply(replies) -> replies
-    run.RepliesMissing(kept) -> kept
+/// A stored model call has a non-negative duration and token counts, and no
+/// more cached input than input. The calls are different attempts of the run,
+/// in order: their turns rise, from 1 at least to `turns_used` at most. A
+/// record that kept every call holds the ones its totals were summed from, so
+/// their usage adds up to `usage`; calls kept by a record that lost some are a
+/// part of it.
+fn validate_model_calls(state: State) -> Result(Nil, String) {
+  let calls = case state.model_calls {
+    run.AllKept(calls) -> calls
+    run.SomeLost(kept) -> kept
   }
   use Nil <- result.try(
-    list.try_each(replies, fn(reply) {
-      let usage = case reply.usage {
+    list.try_each(calls, fn(call) {
+      let usage = case run.call_usage(call) {
         Some(usage) ->
           controller.usage_problem(usage)
           |> result.map_error(fn(problem) { "a reply reports " <> problem })
-        None if reply.failed -> Error("a failed call has no usage")
+
         None -> Ok(Nil)
       }
-      case duration.to_milliseconds(reply.duration) < 0 {
+      case duration.to_milliseconds(call.duration) < 0 {
         True -> Error("a reply has a negative duration")
         False -> usage
       }
     }),
   )
   use last <- result.try(
-    list.try_fold(replies, 0, fn(previous, reply) {
-      case reply.turn > previous {
-        True -> Ok(reply.turn)
+    list.try_fold(calls, 0, fn(previous, call) {
+      case call.turn > previous {
+        True -> Ok(call.turn)
         False ->
           Error("replies must answer different turns, in order, from turn 1")
       }
@@ -1420,12 +1422,12 @@ fn validate_replies(state: State) -> Result(Nil, String) {
     True -> Ok(Nil)
     False -> Error("a reply answers a turn the run has not used")
   })
-  case state.replies {
-    run.RepliesMissing(_) -> Ok(Nil)
-    run.EveryReply(replies) -> {
+  case state.model_calls {
+    run.SomeLost(_) -> Ok(Nil)
+    run.AllKept(calls) -> {
       let total =
-        list.fold(replies, run.no_tokens(), fn(total, reply) {
-          controller.add_usage(total, reply.usage)
+        list.fold(calls, run.no_tokens(), fn(total, call) {
+          controller.add_usage(total, run.call_usage(call))
         })
       case total == state.usage {
         True -> Ok(Nil)
@@ -1642,17 +1644,17 @@ fn state_decoder(found: Int) -> Decoder(State) {
   )
   let #(root, root_exact) = lineage_root(run, parent, stored_root)
   use ancestors <- ancestors.field(parent)
-  use stored_replies <- decode.optional_field(
+  use stored_calls <- decode.optional_field(
     "replies",
     None,
-    decode.map(replies_decoder(found), Some),
+    decode.map(model_calls_decoder(found), Some),
   )
   // A record without the key was last written by a release that kept no
   // replies. Only a run that started no model attempt had none to lose.
-  let replies = case stored_replies, turns_used {
-    Some(replies), _ -> replies
-    None, 0 -> run.EveryReply([])
-    None, _ -> run.RepliesMissing([])
+  let model_calls = case stored_calls, turns_used {
+    Some(calls), _ -> calls
+    None, 0 -> run.AllKept([])
+    None, _ -> run.SomeLost([])
   }
   use view_elided <- decode.optional_field(
     "view_elided",
@@ -1678,7 +1680,7 @@ fn state_decoder(found: Int) -> Decoder(State) {
     limits:,
     turns_used:,
     usage:,
-    replies:,
+    model_calls:,
     transcript:,
     initial_message_count:,
     history:,
@@ -1694,21 +1696,24 @@ fn state_decoder(found: Int) -> Decoder(State) {
   ))
 }
 
-fn replies_decoder(version: Int) -> Decoder(run.Replies) {
-  use found <- tagged(run.RepliesMissing([]))
+fn model_calls_decoder(version: Int) -> Decoder(run.ModelCalls) {
+  use found <- tagged(run.SomeLost([]))
   case found {
     "every" ->
       Ok({
-        use replies <- decode.field(
+        use calls <- decode.field(
           "replies",
-          decode.list(reply_decoder(version)),
+          decode.list(model_call_decoder(version)),
         )
-        decode.success(run.EveryReply(replies))
+        decode.success(run.AllKept(calls))
       })
     "missing" ->
       Ok({
-        use kept <- decode.field("kept", decode.list(reply_decoder(version)))
-        decode.success(run.RepliesMissing(kept))
+        use kept <- decode.field(
+          "kept",
+          decode.list(model_call_decoder(version)),
+        )
+        decode.success(run.SomeLost(kept))
       })
     _ -> Error(Nil)
   }
@@ -1728,7 +1733,7 @@ fn since_11_count(
   }
 }
 
-fn reply_decoder(found: Int) -> Decoder(run.ReplyRecord) {
+fn model_call_decoder(found: Int) -> Decoder(run.ModelCall) {
   use turn <- decode.field("turn", decode.int)
   use usage <- decode.field(
     "usage",
@@ -1749,12 +1754,17 @@ fn reply_decoder(found: Int) -> Decoder(run.ReplyRecord) {
   )
   use milliseconds <- decode.field("duration_ms", decode.int)
   use failed <- decode.optional_field("failed", False, decode.bool)
-  decode.success(run.ReplyRecord(
-    turn:,
-    usage:,
-    duration: duration.milliseconds(milliseconds),
-    failed:,
-  ))
+  let duration = duration.milliseconds(milliseconds)
+  case failed, usage {
+    False, _ -> decode.success(run.CallReplied(turn:, usage:, duration:))
+    True, Some(usage) ->
+      decode.success(run.CallFailed(turn:, usage:, duration:))
+    True, None ->
+      decode.failure(
+        run.CallReplied(turn:, usage: None, duration:),
+        "the usage of a failed call",
+      )
+  }
 }
 
 /// The root a record names, and whether it is exact: the stored one, the

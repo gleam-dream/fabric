@@ -2,8 +2,10 @@
 -export([start/1, url/1, requests/1, remaining/1, stop/1]).
 
 %% A loopback HTTP/1.1 provider for tests. Each connection carries one
-%% request; replies are served in order as chunked bodies. A reply whose
-%% `Complete` is false closes before the final chunk (a transport failure).
+%% request; replies are served in order as chunked bodies. Its ending
+%% says what follows the last event: `ends` sends the final chunk, `drops`
+%% closes before it (a transport failure), and `stays` sends nothing more
+%% until the client closes the connection.
 %% An exhausted script records the request and closes without a response.
 
 start(Replies) ->
@@ -131,7 +133,7 @@ chunked(Socket, Acc) ->
 
 respond(_Socket, exhausted) ->
     ok;
-respond(Socket, {Status, Chunks, Complete}) ->
+respond(Socket, {Status, Chunks, Ending}) ->
     ok = gen_tcp:send(Socket, [
         <<"HTTP/1.1 ">>, integer_to_binary(Status),
         <<" Fake\r\ncontent-type: text/event-stream\r\n">>,
@@ -141,7 +143,8 @@ respond(Socket, {Status, Chunks, Complete}) ->
         gen_tcp:send(Socket, [integer_to_binary(byte_size(Chunk), 16),
                               <<"\r\n">>, Chunk, <<"\r\n">>])
     end, [Chunk || Chunk <- Chunks, Chunk =/= <<>>]),
-    case Complete of
-        true -> gen_tcp:send(Socket, <<"0\r\n\r\n">>);
-        false -> ok
+    case Ending of
+        ends -> gen_tcp:send(Socket, <<"0\r\n\r\n">>);
+        drops -> ok;
+        stays -> _ = gen_tcp:recv(Socket, 0, 30000), ok
     end.

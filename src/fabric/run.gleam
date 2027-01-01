@@ -9,7 +9,7 @@ import fabric/model.{type Message, type ModelError, type ToolCall}
 import fabric/reviewer.{type Reviewer}
 import gleam/int
 import gleam/list
-import gleam/option.{type Option, None}
+import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/string
 import gleam/time/calendar
@@ -605,45 +605,48 @@ pub fn no_tokens() -> TokenUsage {
   TokenUsage(0, 0, 0, None, None, None)
 }
 
-/// One model reply of a run: the model attempt `turn` it answered (the
-/// `turn` of the actions it requested, `ActionId.turn`), the usage the
-/// provider reported for it (`None`: not reported, never zero), and how
-/// long its model call took. Read it by label: Fabric may add fields.
-///
-/// With `failed`, the call gave no usable reply, and the entry is here for the
-/// tokens the provider reported before it failed; `usage` is then never
-/// `None`. Count the entries that are not `failed` to count replies.
+/// One model call of a run: the model attempt `turn` (the `turn` of the
+/// actions it requested, `ActionId.turn`), the tokens the provider reported,
+/// and how long the call took. Read it by label: Fabric may add fields.
 ///
 /// `duration` is measured by the runner's node, on its monotonic clock,
 /// in whole milliseconds, from the start of the model call to its result.
 /// It excludes the wait before a retry and Fabric's own checks before the
 /// call.
-pub type ReplyRecord {
-  ReplyRecord(
-    turn: Int,
-    usage: Option(model.Usage),
-    duration: Duration,
-    failed: Bool,
-  )
+pub type ModelCall {
+  /// The model replied and Fabric applied the reply. `usage` is `None` when
+  /// the provider reported none; it is never zero for that reason.
+  CallReplied(turn: Int, usage: Option(model.Usage), duration: Duration)
+  /// The call gave no usable reply, and the provider had reported tokens
+  /// before it failed.
+  CallFailed(turn: Int, usage: model.Usage, duration: Duration)
 }
 
-/// The model replies a run record keeps. A consumer that needs every reply
-/// of a run matches `EveryReply`; anything else says the record does not
-/// hold them all.
-pub type Replies {
-  /// Every reply the run's model made, oldest first, one for each attempt
-  /// whose reply was applied, and each failed call that reported tokens. An
-  /// attempt has none when its call failed without a report, was cancelled or
-  /// was lost with its runner. The entries' usage adds up to the run's
+/// The tokens the provider reported for `call`, however the call ended.
+pub fn call_usage(call: ModelCall) -> Option(model.Usage) {
+  case call {
+    CallReplied(usage:, ..) -> usage
+    CallFailed(usage:, ..) -> Some(usage)
+  }
+}
+
+/// The model calls a run record keeps, oldest first: one for each attempt
+/// whose reply was applied, and one for each attempt that failed after the
+/// provider had reported tokens. An attempt that failed without a report,
+/// was cancelled or was lost with its runner has none, so `turns_used` and
+/// not the length of the list is the number of attempts. A consumer that
+/// needs all of them matches `AllKept`.
+pub type ModelCalls {
+  /// The record kept every such call. Their usage adds up to the run's
   /// `TokenUsage`.
-  EveryReply(replies: List(ReplyRecord))
-  /// The record lost replies: it was written, at least once since the run
+  AllKept(calls: List(ModelCall))
+  /// The record lost calls: it was written, at least once since the run
   /// started its first model attempt, by a Fabric release that kept none
   /// (0.6.1 or earlier, as during a rolling deployment). `kept` holds the
-  /// replies recorded since the last such write, oldest first, and may be
-  /// empty. How many are missing is not known; the run's `turns_used` and
-  /// `usage` still cover every reply.
-  RepliesMissing(kept: List(ReplyRecord))
+  /// calls recorded since the last such write, and may be empty. How many are
+  /// missing is not known; the run's `turns_used` and `usage` still cover
+  /// them.
+  SomeLost(kept: List(ModelCall))
 }
 
 /// A run as stored. Read it by label: Fabric may add fields.
@@ -663,9 +666,9 @@ pub type Snapshot(answer) {
     usage: TokenUsage,
     transcript: List(Message),
     actions: List(ActionRecord),
-    /// The model's replies with their usage and duration: every one, or
-    /// those the record kept when it lost some.
-    replies: Replies,
+    /// The model calls with their usage and duration: all of them, or those
+    /// the record kept when it lost some.
+    model_calls: ModelCalls,
     /// For an agent with a model-managed view (`agent.with_view`), the
     /// messages as the run's view shows them now: every view edit
     /// applied, a result the view elided as a stub and condensed exchanges

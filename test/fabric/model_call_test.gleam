@@ -13,6 +13,7 @@ fn request(system) {
     tools: [],
     answer: None,
     cache_breakpoints: [],
+    timeout: None,
   )
 }
 

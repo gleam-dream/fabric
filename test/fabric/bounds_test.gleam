@@ -15,7 +15,7 @@ import fabric/support/scripted
 import fabric/tool
 import gleam/erlang/process
 import gleam/list
-import gleam/option.{None}
+import gleam/option.{None, Some}
 import gleam/string
 import gleam/time/duration
 import gleeunit/should
@@ -167,6 +167,60 @@ pub fn a_slow_model_call_times_out_and_is_retried_test() {
   |> should.equal(Ok(run.Finished(run.Completed("on time"))))
   let assert Ok(snapshot) = fabric.snapshot(handle)
   snapshot.turns_used |> should.equal(2)
+}
+
+/// A request says how long its model has, so that a model can end the call
+/// itself and report what it spent. An unbounded agent says `None`.
+pub fn a_request_carries_the_model_timeout_test() -> Nil {
+  let seen = fn(timeout) {
+    let told = process.new_subject()
+    let desk =
+      agent.new(
+        "told",
+        model.new(fn(request: model.Request) {
+          process.send(told, request.timeout)
+          Ok(model.FinalAnswer("done", None))
+        }),
+        [],
+        policy.always_allow(),
+      )
+      |> agent.with_model_timeout(timeout)
+      |> support.agent
+    let assert Ok(run.Finished(run.Completed("done"))) =
+      fabric.await(start(desk), within: duration.seconds(5))
+    let assert Ok(timeout) = process.receive(told, 1000)
+    timeout
+  }
+  assert seen(After(duration.seconds(7))) == Some(duration.seconds(7))
+  assert seen(Infinity) == None
+}
+
+/// A model that ends its own call at the timeout keeps its error: Fabric stops
+/// a call only when the model has not answered a little later.
+pub fn a_model_that_ends_its_call_at_the_timeout_reports_its_error_test() -> Nil {
+  let usage = model.Usage(20, 1, None, None, None)
+  let desk =
+    agent.new(
+      "punctual",
+      model.new(fn(request: model.Request) {
+        let assert Some(timeout) = request.timeout
+        process.sleep(duration.to_milliseconds(timeout))
+        Error(
+          model.error(model.TimedOut, "out of time") |> model.with_usage(usage),
+        )
+      }),
+      [],
+      policy.always_allow(),
+    )
+    |> agent.with_max_turns(1)
+    |> agent.with_model_timeout(After(duration.milliseconds(50)))
+    |> support.agent
+  let handle = start(desk)
+  let assert Ok(_) = fabric.await(handle, within: duration.seconds(5))
+  let assert Ok(snapshot) = fabric.snapshot(handle)
+  let assert run.AllKept([run.CallFailed(turn: 1, usage: spent, ..)]) =
+    snapshot.model_calls
+  assert spent == usage
 }
 
 /// A model call that times out on every turn ends the run on its turns,

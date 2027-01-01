@@ -17,23 +17,50 @@ Fabric 0.14 is not released yet. This section describes what `main` changes. Fab
 
 ### The tokens of failed model calls count
 
-**What changed.** When a provider reports tokens and the call then fails, Fabric adds them to `Snapshot.usage`. The run's token budget is checked before the call is tried again. The call is an entry of `Snapshot.replies` with the new field `failed`. These tokens were dropped before, so a run could spend more than its budget without a sign of it.
+**What changed.** When a provider reports tokens and the call then fails, Fabric adds them to `Snapshot.usage`. The run's token budget is checked before the call is tried again. These tokens were dropped before, so a run could spend more than its budget without a sign of it.
 
-**Who is affected.** Applications with `agent.with_token_budget`: a run can now end as `BudgetExhausted(TokenLimit)` where it went on trying. Code that builds a `run.ReplyRecord`, or that counts the entries of `Snapshot.replies` to count replies.
+The list that adds up to those totals now holds failed calls too, so it is a list of model calls and no longer of replies:
 
-**What to do.** Add `failed: False` where you build a `ReplyRecord`, and leave out failed entries where you count replies:
+| 0.13                                     | 0.14                                             |
+| ---------------------------------------- | ------------------------------------------------ |
+| `Snapshot.replies`, `view.Meter.replies` | `Snapshot.model_calls`, `view.Meter.model_calls` |
+| `run.Replies`                            | `run.ModelCalls`                                 |
+| `run.EveryReply(replies)`                | `run.AllKept(calls)`                             |
+| `run.RepliesMissing(kept)`               | `run.SomeLost(kept)`                             |
+| `run.ReplyRecord(turn, usage, duration)` | `run.CallReplied(turn, usage, duration)`         |
+| none                                     | `run.CallFailed(turn, usage, duration)`          |
+| `reply.usage`                            | `run.call_usage(call)`, or match the variant     |
+
+`turn` and `duration` are read as before. The stored record keeps its keys.
+
+**Who is affected.** Applications with `agent.with_token_budget`: a run can now end as `BudgetExhausted(TokenLimit)` where it went on trying. Code that reads or builds a run's replies: it stops compiling until it uses the new names.
+
+**What to do.** Rename. To add up tokens or time, treat both variants alike. To count replies, count `CallReplied`:
 
 ```gleam
 // Before
 list.length(replies)
 
 // After
-list.count(replies, fn(reply) { !reply.failed })
+list.count(calls, fn(call) {
+  case call {
+    run.CallReplied(..) -> True
+    run.CallFailed(..) -> False
+  }
+})
 ```
 
 A model of your own can report the tokens of a failed call with `model.with_usage(error, usage)`.
 
 During a rolling deployment, a node on 0.13 reads a failed call as a reply. If it writes the run, the mark is lost and the tokens stay counted.
+
+### A model learns its time limit
+
+**What changed.** `model.Request` has a new field `timeout`: the agent's `with_model_timeout`, or `None` for `run.Infinity`. `fabric/llm` ends its call by then and keeps any usage the provider had reported. Before, Fabric stopped the call from outside and that usage was lost. A provider that reports usage only at the end of an answer has reported none by then. A model that has not returned a second after its timeout is still stopped.
+
+**Who is affected.** Code that builds a `model.Request` with all its fields, such as a test of a model. An agent whose model timeout is shorter than LLM Wire's bound: a call that runs out of time now reports LLM Wire's `whole_call` timer in its error, and its tokens count against the run's budget.
+
+**What to do.** Add `timeout: None` where you build a request. A wrapper that passes the request on needs no change. A model of your own that can end its call in time returns `model.error(model.TimedOut, detail)`, with `model.with_usage` when it knows the tokens.
 
 ### Fabric moves to HTTP Gun 0.6 and LLM Wire 0.9
 
