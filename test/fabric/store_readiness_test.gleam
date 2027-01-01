@@ -285,8 +285,8 @@ pub fn a_delayed_report_cannot_reuse_an_expired_lease_window_test() {
   let assert Ok(Ok(report)) = process.receive(reply, 30_000)
   report.status |> should.equal(store.LeaseUnconfirmed)
   report.runners |> should.equal(1)
-  probe.release(body)
   let assert Ok(_) = fabric.cancel(handle)
+  probe.release(body)
 }
 
 fn queued(owner: process.Pid, remaining: Int) -> Nil {
